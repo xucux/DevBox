@@ -50,7 +50,7 @@ func TestGameChatTargetAndActive(t *testing.T) {
 		t.Fatal("没有牌局时应不活跃")
 	}
 
-	f.gameView = &ddzStateView{GameID: "g1", Players: []string{"self", "a", "b"}}
+	f.gameView = &gameStateView{Kind: roomTypeDDZ, DDZ: &ddzStateView{GameID: "g1", Players: []string{"self", "a", "b"}}}
 	id, players := f.gameChatTargetLocked()
 	if id != "g1" || len(players) != 3 {
 		t.Fatalf("游戏视图应给出牌局与玩家，got %q / %v", id, players)
@@ -63,7 +63,7 @@ func TestGameChatTargetAndActive(t *testing.T) {
 
 func TestHandleGameChatRejectsForeignGame(t *testing.T) {
 	f := &Feature{ident: Identity{NodeID: "self"}}
-	f.gameView = &ddzStateView{GameID: "g1", Players: []string{"self", "a", "b"}}
+	f.gameView = &gameStateView{Kind: roomTypeDDZ, DDZ: &ddzStateView{GameID: "g1", Players: []string{"self", "a", "b"}}}
 
 	f.HandleGameChat("a", gameChatMsg{GameID: "g9", From: "a", Text: "hi"})
 	f.gameMu.Lock()

@@ -19,6 +19,11 @@ func TestParseJavaVersion(t *testing.T) {
 }
 
 // makeJDK 造一个最小的 JDK 目录，供扫描测试使用。
+//
+// 返回值是**解析后的真实路径**：inspectJDK 会对候选目录做 filepath.EvalSymlinks，
+// 而 Windows 的 EvalSymlinks 会把 8.3 短名换成长期名（GitHub runner 的 %TEMP% 恰好是
+// `C:\Users\RUNNER~1\AppData\Local\Temp`）。直接返回 t.TempDir() 的短路径，
+// 「扫描结果的 Home == 期望 Home」在 CI 上恒为假——本机用户名短，看不出来。
 func makeJDK(t *testing.T, parent, name, version string) string {
 	t.Helper()
 	home := filepath.Join(parent, name)
@@ -36,6 +41,9 @@ func makeJDK(t *testing.T, parent, name, version string) string {
 	release := "JAVA_VERSION=\"" + version + "\"\n"
 	if err := os.WriteFile(filepath.Join(home, "release"), []byte(release), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	if resolved, err := filepath.EvalSymlinks(home); err == nil {
+		return resolved
 	}
 	return home
 }

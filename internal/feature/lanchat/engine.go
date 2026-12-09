@@ -551,7 +551,7 @@ func (e *Engine) SendGameRoomOp(hostNodeID string, msg gameRoomOpMsg) bool {
 	return e.sendTo(hostNodeID, frameGameRoomOp, msg)
 }
 
-func (e *Engine) SendGameState(nodeID string, state ddzStateView) bool {
+func (e *Engine) SendGameState(nodeID string, state gameStateView) bool {
 	return e.sendTo(nodeID, frameGameState, gameStateMsg{State: state})
 }
 

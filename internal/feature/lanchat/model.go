@@ -100,12 +100,16 @@ type Conversation struct {
 // Group 是一个群聊资料。Rev 由主节点在落同步日志时盖章，用于覆盖旧版本。
 //
 // Owner 是群主（建群者）；Announcement 是群公告，仅群主可改。
+// Hidden 表示隐藏群：不出现在公开群列表，只能被邀请加入；默认 false = 公开。
+// Avatar 是预设头像 ID，随群资料同步，各节点本地渲染。
 // Disbanded 只用于记录“群已解散”的墓碑，成员列表会被清空，会话随之隐藏。
 type Group struct {
 	ID           string    `json:"id"`
 	Name         string    `json:"name"`
 	Owner        string    `json:"owner"`
 	Announcement string    `json:"announcement,omitempty"`
+	Avatar       string    `json:"avatar,omitempty"`
+	Hidden       bool      `json:"hidden,omitempty"`
 	Members      []string  `json:"members"`
 	Disbanded    bool      `json:"disbanded,omitempty"`
 	CreatedAt    time.Time `json:"createdAt"`
@@ -115,13 +119,16 @@ type Group struct {
 
 // 群操作类型。
 const (
-	GroupOpCreate   = "create"
-	GroupOpInvite   = "invite"
-	GroupOpLeave    = "leave"
-	GroupOpRename   = "rename"
-	GroupOpAnnounce = "announce"
-	GroupOpKick     = "kick"
-	GroupOpDisband  = "disband"
+	GroupOpCreate     = "create"
+	GroupOpInvite     = "invite"
+	GroupOpJoin       = "join"
+	GroupOpLeave      = "leave"
+	GroupOpRename     = "rename"
+	GroupOpAnnounce   = "announce"
+	GroupOpKick       = "kick"
+	GroupOpDisband    = "disband"
+	GroupOpVisibility = "visibility"
+	GroupOpAvatar     = "avatar"
 )
 
 // IsOwner 报告 nodeID 是否是群主。

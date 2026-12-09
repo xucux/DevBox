@@ -727,6 +727,32 @@ func (s *ChatStore) Group(id string) (Group, bool, error) {
 	return group, found, err
 }
 
+// Groups 返回本地已知的全部群资料（含未加入的公开群，用于「可加入」列表）。
+func (s *ChatStore) Groups() ([]Group, error) {
+	if !s.Available() {
+		return nil, errNoChatStore
+	}
+	var groups []Group
+	err := s.db.View(func(tx *corestore.Tx) error {
+		bucket := tx.Bucket(bucketGroups)
+		if bucket == nil {
+			return nil
+		}
+		return bucket.Each(func(_ string, raw []byte) error {
+			var group Group
+			if err := json.Unmarshal(raw, &group); err != nil {
+				return nil
+			}
+			groups = append(groups, group)
+			return nil
+		})
+	})
+	sort.Slice(groups, func(i, j int) bool {
+		return strings.ToLower(groups[i].Name) < strings.ToLower(groups[j].Name)
+	})
+	return groups, err
+}
+
 func (s *ChatStore) saveGroupTx(tx *corestore.Tx, group Group) error {
 	groups, err := tx.CreateBucket(bucketGroups)
 	if err != nil {

@@ -193,13 +193,15 @@ type gameJoinMsg struct {
 type gameActionMsg struct {
 	GameID string `json:"gameId"`
 	Actor  string `json:"actor"`
-	Kind   string `json:"kind"` // bid | play | pass
+	Kind   string `json:"kind"` // ddz: bid|play|pass；gomoku: place；mahjong: discard|hu|gang|peng|pass
 	Value  bool   `json:"value,omitempty"`
 	Cards  []int  `json:"cards,omitempty"`
+	Cell   int    `json:"cell,omitempty"`
+	Tile   int    `json:"tile,omitempty"`
 }
 
 type gameStateMsg struct {
-	State ddzStateView `json:"state"`
+	State gameStateView `json:"state"`
 }
 
 type gameLeaveMsg struct {

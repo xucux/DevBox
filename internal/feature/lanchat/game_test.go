@@ -155,8 +155,8 @@ func TestDDZAcrossNodes(t *testing.T) {
 		t.Fatal("engines did not converge")
 	}
 
-	features[0].createRoom("test room")
-	waitView := func(index int) (ddzStateView, bool) {
+	features[0].createRoom("test room", roomTypeDDZ)
+	waitView := func(index int) (gameStateView, bool) {
 		view, _, active := features[index].gameSnapshot()
 		return view, active
 	}
@@ -194,7 +194,7 @@ func TestDDZAcrossNodes(t *testing.T) {
 	features[0].startRoomGame()
 	if ok := waitFor(t, 10*time.Second, func() bool {
 		view, active := waitView(1)
-		return active && len(view.Hand) == 17
+		return active && view.DDZ != nil && len(view.DDZ.Hand) == 17
 	}); !ok {
 		t.Fatal("player did not receive game state")
 	}
@@ -202,7 +202,7 @@ func TestDDZAcrossNodes(t *testing.T) {
 	features[0].gameAct("bid", true, nil)
 	if ok := waitFor(t, 10*time.Second, func() bool {
 		view, active := waitView(2)
-		return active && view.Phase == ddzPhasePlaying && view.Landlord == 0
+		return active && view.DDZ != nil && view.DDZ.Phase == ddzPhasePlaying && view.DDZ.Landlord == 0
 	}); !ok {
 		t.Fatal("bid did not propagate")
 	}

@@ -390,7 +390,7 @@ func TestRenderLanchatPages(t *testing.T) {
 		game.LastActor = 0
 		game.Message = "本机 出牌"
 	}
-	feature.hostGame = game
+	feature.hostGame = &hostGame{Kind: roomTypeDDZ, DDZ: game}
 	// 选一张牌，验证选中态：双线 "=" 边框 + 主色 + 强调底色。
 	if len(game.Hands[0]) > 3 {
 		feature.gameSelected = map[int]bool{game.Hands[0][3]: true}
@@ -410,6 +410,29 @@ func TestRenderLanchatPages(t *testing.T) {
 	feature.hostGame = nil
 	feature.gameChatLog = nil
 	feature.gameChatGameID = ""
+	feature.gameMu.Unlock()
+
+	// 五子棋与麻将牌桌：确认新增游戏类型能正常渲染。
+	feature.gameMu.Lock()
+	feature.hostGame = &hostGame{Kind: roomTypeGomoku, Gomoku: newGomokuGame("self-node", "本机",
+		[2]string{"self-node", "peer-node"}, [2]string{"本机", "小林"})}
+	feature.gameMu.Unlock()
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	shot(t, session, "lanchat-game-gomoku.png")
+
+	feature.gameMu.Lock()
+	feature.hostGame = &hostGame{Kind: roomTypeMahjong, Mahjong: newMahjongGame("self-node", "本机",
+		[4]string{"self-node", "peer-node", "peer-2", "peer-3"},
+		[4]string{"本机", "小林", "小张", "小王"})}
+	feature.gameMu.Unlock()
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	shot(t, session, "lanchat-game-mahjong.png")
+	feature.gameMu.Lock()
+	feature.hostGame = nil
 	feature.gameMu.Unlock()
 
 	feature.tab = tabSettings

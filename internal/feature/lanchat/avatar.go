@@ -71,21 +71,7 @@ func avatarBitmap(data []byte, size int) *gfx.Bitmap {
 	if err != nil {
 		return nil
 	}
-	resized := resizeBilinear(img, size, size)
-	bounds := resized.Bounds()
-	width, height := bounds.Dx(), bounds.Dy()
-	pix := make([]byte, width*height*4)
-	for y := 0; y < height; y++ {
-		for x := 0; x < width; x++ {
-			r, g, b, a := resized.At(bounds.Min.X+x, bounds.Min.Y+y).RGBA()
-			i := (y*width + x) * 4
-			pix[i+0] = byte(b >> 8)
-			pix[i+1] = byte(g >> 8)
-			pix[i+2] = byte(r >> 8)
-			pix[i+3] = byte(a >> 8)
-		}
-	}
-	return &gfx.Bitmap{Pix: pix, Width: width, Height: height, Stride: width * 4}
+	return bitmapFromImage(img, size)
 }
 
 func resizeBilinear(src image.Image, width, height int) *image.RGBA {
@@ -133,7 +119,7 @@ func resizeBilinear(src image.Image, width, height int) *image.RGBA {
 	return dst
 }
 
-// pickAvatar 打开自绘文件选择器，压缩后保存并广播新版本。
+// pickAvatar 打开自绘图片选择器，压缩后保存并广播新版本。
 func (f *Feature) pickAvatar() {
 	kit.OpenImagePicker(kit.ImagePickerOptions{
 		Title: f.deps.I18n.T("lanchat.avatarPick"),
@@ -147,30 +133,64 @@ func (f *Feature) pickAvatar() {
 					})
 					return
 				}
-				target := filepath.Join(Dir(f.deps.Paths.Root), "avatar", f.ident.NodeID+".png")
-				if writeErr := core.WriteFileAtomic(target, data, 0o644); writeErr != nil {
-					f.post(func() {
-						f.errText = writeErr.Error()
-						f.invalidate()
-					})
-					return
-				}
-				f.post(func() {
-					f.localAvatar = data
-					f.profile.AvatarVer++
-					f.cfg.AvatarFile = target
-					_ = saveProfile(f.deps.Paths.Root, f.profile)
-					_ = SaveConfig(f.deps.Paths.Root, f.cfg)
-					if engine := f.currentEngine(); engine != nil {
-						engine.SetAvatar(f.profile.AvatarVer, data)
-					}
-					f.avatarCache = nil
-					f.noticeText = f.deps.I18n.T("lanchat.saved")
-					f.invalidate()
-				})
+				f.post(func() { f.applyAvatarPNG(data) })
 			}()
 		},
 	})
+}
+
+// applyAvatarPNG 把头像 PNG 落盘、写资料并广播新版本；只在窗口线程调用。
+func (f *Feature) applyAvatarPNG(data []byte) {
+	target := filepath.Join(Dir(f.deps.Paths.Root), "avatar", f.ident.NodeID+".png")
+	if err := core.WriteFileAtomic(target, data, 0o644); err != nil {
+		f.errText = err.Error()
+		f.invalidate()
+		return
+	}
+	f.localAvatar = data
+	f.profile.AvatarVer++
+	f.cfg.AvatarFile = target
+	_ = saveProfile(f.deps.Paths.Root, f.profile)
+	_ = SaveConfig(f.deps.Paths.Root, f.cfg)
+	if engine := f.currentEngine(); engine != nil {
+		engine.SetAvatar(f.profile.AvatarVer, data)
+	}
+	f.avatarCache = nil
+	f.noticeText = f.deps.I18n.T("lanchat.saved")
+	f.invalidate()
+}
+
+// choosePresetAvatar 选中一个预设头像：编码 PNG 后走与本地选图相同的保存链路。
+func (f *Feature) choosePresetAvatar(id string) {
+	data, err := presetAvatarPNG(id)
+	if err != nil {
+		f.errText = err.Error()
+		f.invalidate()
+		return
+	}
+	f.applyAvatarPNG(data)
+	f.avatarPickerOpen = false
+	f.invalidate()
+}
+
+// groupAvatarBitmap 返回群的预设头像位图；没有头像时返回 nil（调用方回落首字占位）。
+func (f *Feature) groupAvatarBitmap(group Group, size int) *gfx.Bitmap {
+	if group.Avatar == "" || !isPresetAvatar(group.Avatar) || size <= 0 {
+		return nil
+	}
+	key := fmt.Sprintf("%s@%d", group.Avatar, size)
+	if bitmap, ok := f.groupAvatarCache[key]; ok {
+		return bitmap
+	}
+	bitmap := presetAvatarBitmap(group.Avatar, size)
+	if bitmap == nil {
+		return nil
+	}
+	if f.groupAvatarCache == nil {
+		f.groupAvatarCache = map[string]*gfx.Bitmap{}
+	}
+	f.groupAvatarCache[key] = bitmap
+	return bitmap
 }
 
 // avatarBitmap 返回某个节点的头像位图；匿名节点不展示头像。

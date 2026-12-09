@@ -1,14 +1,17 @@
 name: ci
 
-# 三平台门禁：每次改动都在 Windows / Linux / macOS 上编译并跑一遍测试。
-# 发版（release.yml）不重复这些步骤，也不允许在没跑过门禁的提交上出包。
+# 三平台门禁：Windows / Linux / macOS 各编译一遍并跑测试。不产物、不发版。
+#
+# 🔴 触发策略：**只有推送 v* tag 才跑任何 workflow**。
+# 本文件不挂 push / pull_request 事件，唯一的自动入口是 release.yml 的 gate job
+# （`uses: ./.github/workflows/ci.yml` → workflow_call），所以门禁跟着发版一起跑，
+# 平时提交、推分支都不烧 runner 分钟（一次三平台矩阵 ≈10 分钟）。
+# 想恢复 PR 上的检查，把下面注释掉的 `pull_request:` 放开即可；分支推送不建议再打开
+# （2026-12-09 就是因为 `push.branches: [main]` 让推分支也触发了一套构建）。
 on:
-  push:
-    branches: [main]
-  pull_request:
-  workflow_dispatch:
-  # release.yml 的 gate job 复用它：发版前必须先在三个平台跑过同一套检查。
   workflow_call:
+  # pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -20,7 +23,7 @@ concurrency:
 jobs:
   version:
     # 版本号有两个来源（viva.toml 与 cmd/devbox/main.go），发版脚本会拦，
-    # 但在 PR 上就暴露出来比等到打 tag 时才发现便宜。
+    # 这里提前在 gate 里拦一次：出包前就知道，不用等三个平台编完才失败。
     name: 版本一致性
     runs-on: ubuntu-latest
     timeout-minutes: 5

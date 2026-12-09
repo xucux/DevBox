@@ -17,12 +17,92 @@ const (
 // 实时对战房间。
 const (
 	roomTypeDDZ     = "ddz"
-	roomCapacityDDZ = 3
+	roomTypeGomoku  = "gomoku"
+	roomTypeMahjong = "mahjong"
 
 	roomPhaseWaiting = "waiting"
 	roomPhasePlaying = "playing"
 	roomPhaseClosed  = "closed"
 )
+
+// roomCapacity 返回游戏类型的座位数。
+func roomCapacity(gameType string) int {
+	switch gameType {
+	case roomTypeGomoku:
+		return 2
+	case roomTypeMahjong:
+		return 4
+	default:
+		return 3
+	}
+}
+
+// isSupportedRoomType 报告房间类型是否被当前版本认识。
+func isSupportedRoomType(gameType string) bool {
+	return gameType == roomTypeDDZ || gameType == roomTypeGomoku || gameType == roomTypeMahjong
+}
+
+// roomTypeLabelKey 返回房间类型名称的 i18n key。
+func roomTypeLabelKey(gameType string) string {
+	switch gameType {
+	case roomTypeGomoku:
+		return "lanchat.game.typeGomoku"
+	case roomTypeMahjong:
+		return "lanchat.game.typeMahjong"
+	default:
+		return "lanchat.game.typeDDZ"
+	}
+}
+
+// gameStateView 是发给单个玩家的通用牌局快照。
+//
+// 每种游戏只填自己那份；旧版本节点无法识别新 Kind，会在 UI 上显示为空牌桌，
+// 不做协议版本兼容（局域网内版本通常一致）。
+type gameStateView struct {
+	Kind    string            `json:"kind"`
+	DDZ     *ddzStateView     `json:"ddz,omitempty"`
+	Gomoku  *gomokuStateView  `json:"gomoku,omitempty"`
+	Mahjong *mahjongStateView `json:"mahjong,omitempty"`
+}
+
+// gameID 返回快照所属牌局 ID。
+func (v gameStateView) gameID() string {
+	switch {
+	case v.DDZ != nil:
+		return v.DDZ.GameID
+	case v.Gomoku != nil:
+		return v.Gomoku.GameID
+	case v.Mahjong != nil:
+		return v.Mahjong.GameID
+	}
+	return ""
+}
+
+// hostNode 返回快照的房主节点。
+func (v gameStateView) hostNode() string {
+	switch {
+	case v.DDZ != nil:
+		return v.DDZ.Host
+	case v.Gomoku != nil:
+		return v.Gomoku.Host
+	case v.Mahjong != nil:
+		return v.Mahjong.Host
+	}
+	return ""
+}
+
+// playersList 返回快照里的玩家节点列表。
+func (v gameStateView) playersList() []string {
+	switch {
+	case v.DDZ != nil:
+		return append([]string(nil), v.DDZ.Players...)
+	case v.Gomoku != nil:
+		return append([]string(nil), v.Gomoku.Players...)
+	case v.Mahjong != nil:
+		return append([]string(nil), v.Mahjong.Players...)
+	}
+	return nil
+}
 
 // 房间操作，成员 → 房主。
 const (
@@ -116,6 +196,82 @@ type ddzStateView struct {
 	LastPlay  []int    `json:"lastPlay,omitempty"`
 	LastActor int      `json:"lastActor"`
 	Message   string   `json:"message,omitempty"`
+}
+
+// hostGame 是房主侧任意一种游戏的权威状态包装。
+type hostGame struct {
+	Kind    string
+	DDZ     *ddzGame
+	Gomoku  *gomokuGame
+	Mahjong *mahjongGame
+}
+
+func (g *hostGame) ID() string {
+	switch {
+	case g.DDZ != nil:
+		return g.DDZ.ID
+	case g.Gomoku != nil:
+		return g.Gomoku.ID
+	case g.Mahjong != nil:
+		return g.Mahjong.ID
+	}
+	return ""
+}
+
+func (g *hostGame) PlayerIndex(nodeID string) int {
+	switch {
+	case g.DDZ != nil:
+		return g.DDZ.playerIndex(nodeID)
+	case g.Gomoku != nil:
+		return g.Gomoku.playerIndex(nodeID)
+	case g.Mahjong != nil:
+		return g.Mahjong.playerIndex(nodeID)
+	}
+	return -1
+}
+
+func (g *hostGame) Players() []string {
+	switch {
+	case g.DDZ != nil:
+		return append([]string(nil), g.DDZ.Players[:]...)
+	case g.Gomoku != nil:
+		return append([]string(nil), g.Gomoku.Players[:]...)
+	case g.Mahjong != nil:
+		return append([]string(nil), g.Mahjong.Players[:]...)
+	}
+	return nil
+}
+
+func (g *hostGame) ViewFor(index int) gameStateView {
+	switch {
+	case g.DDZ != nil:
+		view := g.DDZ.viewFor(index)
+		return gameStateView{Kind: roomTypeDDZ, DDZ: &view}
+	case g.Gomoku != nil:
+		view := g.Gomoku.viewFor(index)
+		return gameStateView{Kind: roomTypeGomoku, Gomoku: &view}
+	case g.Mahjong != nil:
+		view := g.Mahjong.viewFor(index)
+		return gameStateView{Kind: roomTypeMahjong, Mahjong: &view}
+	}
+	return gameStateView{}
+}
+
+// Apply 校验并应用一个动作；actor 是连接层给出的真实节点。
+func (g *hostGame) Apply(actor string, msg gameActionMsg) error {
+	switch {
+	case g.DDZ != nil:
+		return g.DDZ.apply(actor, msg.Kind, msg.Value, msg.Cards)
+	case g.Gomoku != nil:
+		return g.Gomoku.apply(actor, msg.Cell)
+	case g.Mahjong != nil:
+		index := g.Mahjong.playerIndex(actor)
+		if index < 0 {
+			return errors.New("不在牌局中")
+		}
+		return g.Mahjong.apply(index, msg.Kind, msg.Tile)
+	}
+	return errors.New("没有进行中的牌局")
 }
 
 func newDDZGame(host, hostNick string, players [3]string, nicks [3]string) *ddzGame {
@@ -291,7 +447,7 @@ func newGameID(host string) string {
 // 才算“进入了房间”；被移出/房间关闭时清掉本地副本并给一句提示。
 func (f *Feature) HandleGameRoom(fromNode string, msg gameRoomMsg) {
 	room := msg.Room
-	if room.ID == "" || room.Host != fromNode || room.Type != roomTypeDDZ {
+	if room.ID == "" || room.Host != fromNode || !isSupportedRoomType(room.Type) {
 		return
 	}
 	f.gameMu.Lock()
@@ -400,7 +556,7 @@ func (f *Feature) HandleGameRoomOp(fromNode string, msg gameRoomOpMsg) {
 
 func (f *Feature) HandleGameState(fromNode string, msg gameStateMsg) {
 	view := msg.State
-	if view.GameID == "" || view.Host != fromNode {
+	if view.gameID() == "" || view.hostNode() != fromNode {
 		return
 	}
 	f.gameMu.Lock()
@@ -409,9 +565,11 @@ func (f *Feature) HandleGameState(fromNode string, msg gameStateMsg) {
 		return
 	}
 	f.gameView = &view
-	for card := range f.gameSelected {
-		if !containsInt(view.Hand, card) {
-			delete(f.gameSelected, card)
+	if view.DDZ != nil {
+		for card := range f.gameSelected {
+			if !containsInt(view.DDZ.Hand, card) {
+				delete(f.gameSelected, card)
+			}
 		}
 	}
 	f.gameMu.Unlock()
@@ -421,11 +579,11 @@ func (f *Feature) HandleGameState(fromNode string, msg gameStateMsg) {
 func (f *Feature) HandleGameAction(fromNode string, msg gameActionMsg) {
 	f.gameMu.Lock()
 	game := f.hostGame
-	if game == nil || game.ID != msg.GameID || msg.Actor != fromNode {
+	if game == nil || game.ID() != msg.GameID || msg.Actor != fromNode {
 		f.gameMu.Unlock()
 		return
 	}
-	if err := game.apply(msg.Actor, msg.Kind, msg.Value, msg.Cards); err != nil {
+	if err := game.Apply(fromNode, msg); err != nil {
 		f.gameMu.Unlock()
 		return
 	}
@@ -437,12 +595,12 @@ func (f *Feature) HandleGameAction(fromNode string, msg gameActionMsg) {
 func (f *Feature) HandleGameJoin(fromNode string, msg gameJoinMsg) {
 	f.gameMu.Lock()
 	game := f.hostGame
-	if game == nil || game.ID != msg.GameID {
+	if game == nil || game.ID() != msg.GameID {
 		f.gameMu.Unlock()
 		return
 	}
-	index := game.playerIndex(fromNode)
-	view := game.viewFor(index)
+	index := game.PlayerIndex(fromNode)
+	view := game.ViewFor(index)
 	f.gameMu.Unlock()
 	if index >= 0 {
 		if engine := f.currentEngine(); engine != nil {
@@ -453,7 +611,7 @@ func (f *Feature) HandleGameJoin(fromNode string, msg gameJoinMsg) {
 
 func (f *Feature) HandleGameLeave(fromNode string, msg gameLeaveMsg) {
 	f.gameMu.Lock()
-	if f.gameView != nil && f.gameView.GameID == msg.GameID && f.gameView.Host == fromNode {
+	if f.gameView != nil && f.gameView.gameID() == msg.GameID && f.gameView.hostNode() == fromNode {
 		f.gameView = nil
 		f.gameSelected = map[int]bool{}
 		switch msg.Reason {
@@ -471,15 +629,15 @@ func (f *Feature) HandleGameLeave(fromNode string, msg gameLeaveMsg) {
 
 func (f *Feature) HandlePeerConnected(nodeID string) {
 	f.gameMu.Lock()
-	var view *ddzStateView
+	var view *gameStateView
 	var room *GameRoom
 	isHost := f.hostGame != nil
 	if f.hostGame != nil {
-		if index := f.hostGame.playerIndex(nodeID); index >= 0 {
-			state := f.hostGame.viewFor(index)
+		if index := f.hostGame.PlayerIndex(nodeID); index >= 0 {
+			state := f.hostGame.ViewFor(index)
 			view = &state
 		}
-	} else if f.gameView != nil && f.gameView.Host == nodeID {
+	} else if f.gameView != nil && f.gameView.hostNode() == nodeID {
 		state := *f.gameView
 		view = &state
 	}
@@ -502,7 +660,7 @@ func (f *Feature) HandlePeerConnected(nodeID string) {
 		engine.SendGameState(nodeID, *view)
 		return
 	}
-	engine.SendGameJoin(view.Host, gameJoinMsg{GameID: view.GameID})
+	engine.SendGameJoin(view.hostNode(), gameJoinMsg{GameID: view.gameID()})
 }
 
 // ---------- 本机操作 ----------
@@ -560,8 +718,8 @@ func (f *Feature) roomList() []GameRoom {
 	return rooms
 }
 
-// createRoom 创建并进入自己的斗地主房间（3 人）。
-func (f *Feature) createRoom(name string) {
+// createRoom 创建并进入自己的房间；gameType 决定座位数与玩哪种游戏。
+func (f *Feature) createRoom(name, gameType string) {
 	engine := f.currentEngine()
 	if engine == nil {
 		f.setGameNotice(f.deps.I18n.T("lanchat.chat.disabled"))
@@ -571,13 +729,17 @@ func (f *Feature) createRoom(name string) {
 		f.setGameNotice(f.deps.I18n.Tf("lanchat.game.alreadyInRoom", "name", room.Name))
 		return
 	}
+	if !isSupportedRoomType(gameType) {
+		gameType = roomTypeDDZ
+	}
 	nick := strings.TrimSpace(f.displayNick())
 	if nick == "" {
 		nick = f.deps.I18n.T("lanchat.group.me")
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
-		name = f.deps.I18n.Tf("lanchat.game.roomDefaultName", "name", nick)
+		name = f.deps.I18n.Tf("lanchat.game.roomDefaultName", "name", nick,
+			"type", f.deps.I18n.T(roomTypeLabelKey(gameType)))
 	}
 	now := time.Now().UnixMilli()
 	room := &GameRoom{
@@ -585,8 +747,8 @@ func (f *Feature) createRoom(name string) {
 		Host:      f.ident.NodeID,
 		HostNick:  nick,
 		Name:      name,
-		Type:      roomTypeDDZ,
-		Capacity:  roomCapacityDDZ,
+		Type:      gameType,
+		Capacity:  roomCapacity(gameType),
 		Phase:     roomPhaseWaiting,
 		UpdatedAt: now,
 		Members:   []RoomMember{{NodeID: f.ident.NodeID, Nick: nick, Ready: true}},
@@ -715,13 +877,18 @@ func (f *Feature) startRoomGame() {
 		f.setGameNotice(notice)
 		return
 	}
-	players := [3]string{}
-	nicks := [3]string{}
-	for i, member := range room.Members {
-		players[i] = member.NodeID
-		nicks[i] = member.Nick
+	players := make([]string, 0, room.Capacity)
+	nicks := make([]string, 0, room.Capacity)
+	for _, member := range room.Members {
+		players = append(players, member.NodeID)
+		nicks = append(nicks, member.Nick)
 	}
-	game := newDDZGame(f.ident.NodeID, nicks[0], players, nicks)
+	game := newHostGame(room.Type, f.ident.NodeID, nicks[0], players, nicks)
+	if game == nil {
+		f.gameMu.Unlock()
+		f.setGameNotice(f.deps.I18n.T("lanchat.game.unsupported"))
+		return
+	}
 	room.Phase = roomPhasePlaying
 	room.UpdatedAt = time.Now().UnixMilli()
 	snapshot := room
@@ -735,6 +902,39 @@ func (f *Feature) startRoomGame() {
 	f.broadcastRoom(snapshot)
 	f.sendGameStatesLocked(game)
 	f.invalidate()
+}
+
+// newHostGame 按房间类型构造对应的权威牌局；座位顺序与房间成员顺序一致。
+func newHostGame(gameType, host, hostNick string, players, nicks []string) *hostGame {
+	switch gameType {
+	case roomTypeGomoku:
+		if len(players) < 2 || len(nicks) < 2 {
+			return nil
+		}
+		var p [2]string
+		var n [2]string
+		copy(p[:], players)
+		copy(n[:], nicks)
+		return &hostGame{Kind: gameType, Gomoku: newGomokuGame(host, hostNick, p, n)}
+	case roomTypeMahjong:
+		if len(players) < 4 || len(nicks) < 4 {
+			return nil
+		}
+		var p [4]string
+		var n [4]string
+		copy(p[:], players)
+		copy(n[:], nicks)
+		return &hostGame{Kind: gameType, Mahjong: newMahjongGame(host, hostNick, p, n)}
+	default:
+		if len(players) < 3 || len(nicks) < 3 {
+			return nil
+		}
+		var p [3]string
+		var n [3]string
+		copy(p[:], players)
+		copy(n[:], nicks)
+		return &hostGame{Kind: roomTypeDDZ, DDZ: newDDZGame(host, hostNick, p, n)}
+	}
 }
 
 // resetHostRoom 一局结束后由房主重置房间：保留成员，清空准备状态回到等待。
@@ -752,7 +952,8 @@ func (f *Feature) resetHostRoom() {
 	room.Phase = roomPhaseWaiting
 	room.UpdatedAt = time.Now().UnixMilli()
 	snapshot := *room
-	players := game.Players
+	players := game.Players()
+	gameID := game.ID()
 	f.hostGame = nil
 	f.gameSelected = map[int]bool{}
 	f.gameNotice = ""
@@ -765,7 +966,7 @@ func (f *Feature) resetHostRoom() {
 	if engine != nil {
 		for _, player := range players {
 			if player != "" && player != f.ident.NodeID {
-				engine.SendGameLeave(player, gameLeaveMsg{GameID: game.ID, Reason: "again"})
+				engine.SendGameLeave(player, gameLeaveMsg{GameID: gameID, Reason: "again"})
 			}
 		}
 	}
@@ -785,9 +986,11 @@ func (f *Feature) closeRoom() {
 	room.Phase = roomPhaseClosed
 	room.UpdatedAt = time.Now().UnixMilli()
 	snapshot := *room
-	players := [3]string{}
+	var players []string
+	gameID := ""
 	if game != nil {
-		players = game.Players
+		players = game.Players()
+		gameID = game.ID()
 	}
 	f.hostRoom = nil
 	f.hostGame = nil
@@ -802,7 +1005,7 @@ func (f *Feature) closeRoom() {
 	if engine := f.currentEngine(); engine != nil && game != nil {
 		for _, player := range players {
 			if player != "" && player != f.ident.NodeID {
-				engine.SendGameLeave(player, gameLeaveMsg{GameID: game.ID, Reason: "close"})
+				engine.SendGameLeave(player, gameLeaveMsg{GameID: gameID, Reason: "close"})
 			}
 		}
 	}
@@ -852,23 +1055,40 @@ func removeRoomMember(members []RoomMember, nodeID string) []RoomMember {
 }
 
 // sendGameStatesLocked 生成各家视图并发送；调用方必须持有 gameMu。
-func (f *Feature) sendGameStatesLocked(game *ddzGame) {
+func (f *Feature) sendGameStatesLocked(game *hostGame) {
 	engine := f.currentEngine()
 	if engine == nil {
 		return
 	}
-	for i, player := range game.Players {
+	for i, player := range game.Players() {
 		if player == f.ident.NodeID {
 			continue
 		}
-		engine.SendGameState(player, game.viewFor(i))
+		engine.SendGameState(player, game.ViewFor(i))
 	}
 }
 
 func (f *Feature) gameAct(kind string, value bool, cards []int) {
+	f.submitGameAction(gameActionMsg{Kind: kind, Value: value, Cards: cards})
+}
+
+// gamePlace 提交五子棋落子。
+func (f *Feature) gamePlace(cell int) {
+	f.submitGameAction(gameActionMsg{Kind: "place", Cell: cell})
+}
+
+// mahjongAct 提交麻将动作（discard/hu/gang/peng/pass）。
+func (f *Feature) mahjongAct(kind string, tile int) {
+	f.submitGameAction(gameActionMsg{Kind: kind, Tile: tile})
+}
+
+// submitGameAction 本机是房主就直接应用，否则把动作发给房主。
+func (f *Feature) submitGameAction(msg gameActionMsg) {
+	msg.Actor = f.ident.NodeID
 	f.gameMu.Lock()
 	if f.hostGame != nil {
-		if err := f.hostGame.apply(f.ident.NodeID, kind, value, cards); err != nil {
+		msg.GameID = f.hostGame.ID()
+		if err := f.hostGame.Apply(f.ident.NodeID, msg); err != nil {
 			f.gameNotice = err.Error()
 			f.gameMu.Unlock()
 			f.invalidate()
@@ -890,7 +1110,8 @@ func (f *Feature) gameAct(kind string, value bool, cards []int) {
 	if engine == nil {
 		return
 	}
-	engine.SendGameAction(view.Host, gameActionMsg{GameID: view.GameID, Actor: f.ident.NodeID, Kind: kind, Value: value, Cards: cards})
+	msg.GameID = view.gameID()
+	engine.SendGameAction(view.hostNode(), msg)
 	f.invalidate()
 }
 
@@ -906,7 +1127,7 @@ func (f *Feature) closeGame() {
 	}
 	if view != nil {
 		if engine := f.currentEngine(); engine != nil {
-			engine.SendGameLeave(view.Host, gameLeaveMsg{GameID: view.GameID, Reason: "bye"})
+			engine.SendGameLeave(view.hostNode(), gameLeaveMsg{GameID: view.gameID(), Reason: "bye"})
 		}
 	}
 	f.gameMu.Lock()
@@ -918,17 +1139,17 @@ func (f *Feature) closeGame() {
 }
 
 // gameSnapshot 返回当前牌局视图；isHost 表示本机是否有权威状态。
-func (f *Feature) gameSnapshot() (ddzStateView, bool, bool) {
+func (f *Feature) gameSnapshot() (gameStateView, bool, bool) {
 	f.gameMu.Lock()
 	defer f.gameMu.Unlock()
 	if f.hostGame != nil {
-		index := f.hostGame.playerIndex(f.ident.NodeID)
-		return f.hostGame.viewFor(index), true, true
+		index := f.hostGame.PlayerIndex(f.ident.NodeID)
+		return f.hostGame.ViewFor(index), true, true
 	}
 	if f.gameView != nil {
 		return *f.gameView, false, true
 	}
-	return ddzStateView{}, false, false
+	return gameStateView{}, false, false
 }
 
 func (f *Feature) peerLabelByID(nodeID string) string {

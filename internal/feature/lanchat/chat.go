@@ -124,6 +124,18 @@ func (f *Feature) HandleGroupOp(op groupOpMsg) Group {
 				group.Members = append(group.Members, member)
 			}
 		}
+	case GroupOpJoin:
+		// 公开群可自助加入；隐藏群只能在邀请链路里进人。
+		if !exists {
+			return Group{}
+		}
+		if group.Disbanded || group.Hidden {
+			// 回传权威资料：发起方会用它覆盖本机乐观加入的副本。
+			return group
+		}
+		if !group.HasMember(op.Actor) {
+			group.Members = append(group.Members, op.Actor)
+		}
 	case GroupOpLeave:
 		if !exists || !group.HasMember(op.Actor) {
 			return Group{}
@@ -151,6 +163,16 @@ func (f *Feature) HandleGroupOp(op groupOpMsg) Group {
 			return Group{}
 		}
 		group.Announcement = strings.TrimSpace(op.Group.Announcement)
+	case GroupOpVisibility:
+		if !exists || !group.IsOwner(op.Actor) {
+			return Group{}
+		}
+		group.Hidden = op.Group.Hidden
+	case GroupOpAvatar:
+		if !exists || !group.IsOwner(op.Actor) {
+			return Group{}
+		}
+		group.Avatar = strings.TrimSpace(op.Group.Avatar)
 	case GroupOpKick:
 		if !exists || !group.IsOwner(op.Actor) {
 			return Group{}
@@ -739,6 +761,8 @@ func (f *Feature) createGroup() {
 		Name:      name,
 		Owner:     f.ident.NodeID,
 		Members:   members,
+		Hidden:    f.groupHidden,
+		Avatar:    f.groupAvatar,
 		CreatedAt: now,
 		UpdatedAt: now,
 		Rev:       now.UnixMilli(),
@@ -754,6 +778,8 @@ func (f *Feature) createGroup() {
 	f.groupCreating = false
 	f.groupName = ""
 	f.groupPicks = nil
+	f.groupHidden = false
+	f.groupAvatar = ""
 	f.tab = tabChat
 	// 新建群后目标会话变了：先前的待发送附件不再适用。
 	f.clearPending()
@@ -924,6 +950,69 @@ func (f *Feature) disbandGroup() {
 	}
 	f.reloadChat()
 	f.invalidate()
+}
+
+// joinPublicGroup 自助加入一个公开群：本机乐观落库，主节点校验后广播权威资料。
+func (f *Feature) joinPublicGroup(group Group) {
+	if f.chat == nil || group.ID == "" || group.Hidden || group.Disbanded || group.HasMember(f.ident.NodeID) {
+		return
+	}
+	if f.currentEngine() == nil {
+		f.errText = f.deps.I18n.T("lanchat.chat.disabled")
+		f.invalidate()
+		return
+	}
+	group.Members = append(group.Members, f.ident.NodeID)
+	if !f.submitGroupOp(group, GroupOpJoin, Group{}) {
+		f.errText = f.groupErr
+		f.groupErr = ""
+		return
+	}
+	f.tab = tabChat
+	f.activeConv = GroupConvID(group.ID)
+	f.clearPending()
+	f.reloadChat()
+	f.msgList.ScrollToEnd()
+	f.invalidate()
+}
+
+// publicGroups 返回可自助加入的公开群（未加入、未解散、非隐藏）。
+func (f *Feature) publicGroups() []Group {
+	if f.chat == nil {
+		return nil
+	}
+	groups, err := f.chat.Groups()
+	if err != nil {
+		return nil
+	}
+	out := make([]Group, 0, len(groups))
+	for _, group := range groups {
+		if group.Disbanded || group.Hidden || group.HasMember(f.ident.NodeID) {
+			continue
+		}
+		out = append(out, group)
+	}
+	return out
+}
+
+// setGroupVisibility 群主切换公开/隐藏。
+func (f *Feature) setGroupVisibility(hidden bool) {
+	group, ok := f.groupForConv(f.groupDialogConv)
+	if !ok || !group.IsOwner(f.ident.NodeID) || group.Hidden == hidden {
+		return
+	}
+	group.Hidden = hidden
+	f.submitGroupOp(group, GroupOpVisibility, Group{Hidden: hidden})
+}
+
+// setGroupAvatar 群主选择预设群头像。
+func (f *Feature) setGroupAvatar(preset string) {
+	group, ok := f.groupForConv(f.groupDialogConv)
+	if !ok || !group.IsOwner(f.ident.NodeID) || !isPresetAvatar(preset) || group.Avatar == preset {
+		return
+	}
+	group.Avatar = preset
+	f.submitGroupOp(group, GroupOpAvatar, Group{Avatar: preset})
 }
 
 // startReply 记录待引用的消息快照。

@@ -88,10 +88,10 @@ func (f *Feature) sendGameChat(text string) {
 // 调用方必须持有 gameMu。
 func (f *Feature) gameChatTargetLocked() (string, []string) {
 	if f.hostGame != nil {
-		return f.hostGame.ID, append([]string(nil), f.hostGame.Players[:]...)
+		return f.hostGame.ID(), f.hostGame.Players()
 	}
 	if f.gameView != nil {
-		return f.gameView.GameID, append([]string(nil), f.gameView.Players...)
+		return f.gameView.gameID(), f.gameView.playersList()
 	}
 	return "", nil
 }
