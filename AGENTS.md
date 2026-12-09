@@ -79,7 +79,7 @@ DevBox/
 6. **禁用 `Select`/`Choice`/`Tabs` 用 `if` 包起来**，链式 `.Disabled()` 对 `Choice` 无效。
 7. **虚拟化优先**：进程表、剪贴板历史、速查手册条目一律用 `ui.Table` / `ui.List`，禁止一次性声明上千行。
 8. 主题颜色只从 `c.Theme()` 令牌取，禁止在页面里写死 hex；需要扩展时在 `kit/theme.go` 增加令牌。
-9. 新增平台相关代码，先改 `internal/platform/platform.go` 接口，再写两个实现，**缺一个平台就编译不过**（借编译器兜底）。
+9. 新增平台相关代码，先改 `internal/platform/platform.go` 接口，再写三个实现，**缺一个平台就编译不过**（借编译器兜底）。
 10. **`ui.Button` 的文字居中，`Justify(ui.Start)` 对它不生效**。侧栏导航、列表行这类「左对齐 + 选中高亮」的条目用
     `Row + Hit(ui.ID(cc), label) + Hover(ui.Look{}) + Background + Clicked()`，行必须 `c.KeyInt(...)`；
     代价是不进 Tab 焦点链，与 keymap 一起补。
@@ -145,7 +145,15 @@ handoff.Send(target FeatureID, p Payload) // Payload{Kind, Text, Meta}
 
 ## 7. 平台差异
 
-- 文件命名：`process_windows.go` / `process_linux.go`，接口在 `platform.go`。
+- 文件命名：`process_windows.go` / `process_linux.go` / `process_darwin.go`，接口在 `platform.go`。
+- 🔴 **文件名后缀本身就是 build 约束，`//go:build linux` 拦不住 `_linux.go` 的隐式限制**：
+  `fileperm_linux.go` 就算写 `//go:build !windows`，darwin 上也照样不参与编译。
+  想覆盖「所有 Unix」，文件名得去掉 OS 后缀（`fileperm_unix.go` + `!windows`），
+  或另写 `_darwin.go`——`fixdoc/2026-12-09-macOS平台层缺失导致门禁失败.md`。
+- macOS 的平台层是**exec 级实现**（`ps` / `lsof` / `netstat` / `launchctl` / `ioreg`），
+  不引 cgo，符合 §3 的「只依赖 x/sys 与标准库」。能力边界要照实告知用户，别装作和 Windows 一样：
+  取色不支持；环境变量写在 launchd 域（重启失效、无整机级）；端口表非 root 只看到自己的进程；
+  路由表没有 metric；定时关机需要 root。
 - 条件渲染：`WindowsFileExplorerRestart` 工具仅 Windows 出现在工具列表；实现方式为
   `platform.Capabilities().ExplorerRestart`，Linux 返回 false 而**不是**用 build tag 藏 UI 代码
   （UI 层保持单一代码路径，便于测试）。
