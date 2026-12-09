@@ -328,6 +328,13 @@ func TestRenderLanchatPages(t *testing.T) {
 		t.Error("群公告没有渲染")
 	}
 	shot(t, session, "lanchat-group-chat.png")
+	// 收起公告后，右侧功能按钮必须仍靠右。
+	feature.annCollapsed["g-demo"] = true
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	shot(t, session, "lanchat-group-chat-collapsed.png")
+	feature.annCollapsed["g-demo"] = false
 
 	feature.tab = tabGame
 	if err := session.Frame(); err != nil {
@@ -667,7 +674,7 @@ func shot(t *testing.T, session *headless.Session, name string) {
 	t.Logf("截图已写入 %s", filepath.Join(dir, name))
 }
 
-// TestRenderRevokeMenu 验证气泡菜单里的「撤销」：1 分钟内的自己消息才有，点了立刻变撤回态。
+// TestRenderRevokeMenu 验证气泡菜单里的「撤销」：3 分钟内的自己消息才有，点了立刻变撤回态。
 func TestRenderRevokeMenu(t *testing.T) {
 	i18n, err := kit.NewI18n(kit.LangZH)
 	if err != nil {
@@ -729,7 +736,7 @@ func TestRenderRevokeMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !session.HasText("撤销") {
-		t.Fatal("1 分钟内的自己消息，菜单里应有「撤销」")
+		t.Fatal("3 分钟内的自己消息，菜单里应有「撤销」")
 	}
 	shot(t, session, "lanchat-revoke-menu.png")
 

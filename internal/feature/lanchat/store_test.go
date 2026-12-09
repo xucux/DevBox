@@ -57,6 +57,30 @@ func TestChatStoreMessageAndConversation(t *testing.T) {
 	}
 }
 
+// MarkReadChanged 只在真的清掉未读时返回 true：H5 拉消息靠它避免无变化刷新，
+// 否则 reloadChat 会再广播 changed，手机端反复重拉形成死循环。
+func TestMarkReadChangedOnlyFirstTime(t *testing.T) {
+	store := openTestStore(t, "self")
+	convID := DirectConvID("self", "peer")
+	msg := Message{
+		ID: "m1", ConvID: convID,
+		From: "peer", To: "self", Kind: MsgKindText, Text: "hi",
+		TS: time.Now(), State: MsgStateReceive,
+	}
+	if _, err := store.SaveMessage(msg, true); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := store.MarkReadChanged(convID); err != nil || !changed {
+		t.Fatalf("first MarkReadChanged = %v/%v, want true", changed, err)
+	}
+	if changed, err := store.MarkReadChanged(convID); err != nil || changed {
+		t.Fatalf("second MarkReadChanged = %v/%v, want false", changed, err)
+	}
+	if changed, err := store.MarkReadChanged("missing"); err != nil || changed {
+		t.Fatalf("missing conversation = %v/%v, want false", changed, err)
+	}
+}
+
 // TestChatStoreSetConversationTitle 守住「对方改昵称后会话标题能被校正」：
 // 只改标题，不碰 UpdatedAt（否则仅改名就把会话顶到列表最前），也不新建会话。
 func TestChatStoreSetConversationTitle(t *testing.T) {

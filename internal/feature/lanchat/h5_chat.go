@@ -114,7 +114,9 @@ func (f *Feature) h5Messages(session *h5Session, convID string, limit int) ([]h5
 		return nil, err
 	}
 	// 手机打开会话即视为已读，桌面端的未读角标与托盘红点同步清零。
-	if err := f.chat.MarkRead(convID); err == nil {
+	// 只有真正清掉了未读才刷新桌面：否则 reloadChat 会再广播 changed，
+	// 手机端收到后重新拉取，形成「一直滚到底部」的死循环。
+	if changed, err := f.chat.MarkReadChanged(convID); err == nil && changed {
 		f.post(f.reloadChat)
 	}
 	assistant := convID == f.assistantConvID()

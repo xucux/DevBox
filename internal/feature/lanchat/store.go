@@ -280,10 +280,20 @@ func (s *ChatStore) SetConversationTitle(convID, title string) error {
 
 // MarkRead 清除某个会话的未读数。
 func (s *ChatStore) MarkRead(convID string) error {
+	_, err := s.MarkReadChanged(convID)
+	return err
+}
+
+// MarkReadChanged 清空会话未读，返回是否真的写入了变化。
+//
+// 返回 bool 是为了避免「未读本来就是 0」时也触发界面刷新：H5 拉取消息会
+// 调用它，无变化却刷新会再广播一次 changed，手机端重新拉取后形成死循环。
+func (s *ChatStore) MarkReadChanged(convID string) (bool, error) {
 	if !s.Available() {
-		return errNoChatStore
+		return false, errNoChatStore
 	}
-	return s.db.Update(func(tx *corestore.Tx) error {
+	changed := false
+	err := s.db.Update(func(tx *corestore.Tx) error {
 		convs := tx.Bucket(bucketConvs)
 		raw := convs.Get(convID)
 		if raw == nil {
@@ -301,8 +311,10 @@ func (s *ChatStore) MarkRead(convID string) error {
 		if err != nil {
 			return err
 		}
+		changed = true
 		return convs.Put(convID, updated)
 	})
+	return changed, err
 }
 
 // AppendSyncRecord 由主节点调用：给消息分配全局序号并写入同步日志与收件箱。

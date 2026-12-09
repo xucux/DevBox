@@ -144,7 +144,7 @@ func TestApplySyncRevokeGroup(t *testing.T) {
 	}
 }
 
-// 只有自己发的、1 分钟内、未撤销的消息才允许撤销。
+// 只有自己发的、3 分钟内、未撤销的消息才允许撤销。
 func TestCanRevoke(t *testing.T) {
 	f := &Feature{ident: Identity{NodeID: "self"}}
 	now := time.Now()
@@ -154,7 +154,8 @@ func TestCanRevoke(t *testing.T) {
 		want bool
 	}{
 		{"刚发出", Message{From: "self", Kind: MsgKindText, TS: now.Add(-30 * time.Second)}, true},
-		{"超过窗口", Message{From: "self", Kind: MsgKindText, TS: now.Add(-61 * time.Second)}, false},
+		{"窗口内", Message{From: "self", Kind: MsgKindText, TS: now.Add(-150 * time.Second)}, true},
+		{"超过窗口", Message{From: "self", Kind: MsgKindText, TS: now.Add(-181 * time.Second)}, false},
 		{"别人的消息", Message{From: "peer", Kind: MsgKindText, TS: now}, false},
 		{"已撤销", Message{From: "self", Kind: MsgKindText, TS: now, Revoked: true}, false},
 		{"控制消息", Message{From: "self", Kind: MsgKindRevoked, TS: now}, false},
@@ -206,7 +207,7 @@ func TestRevokeMessageLocally(t *testing.T) {
 	f.activeConv = convID
 
 	fresh := Message{ID: "m1", ConvID: convID, From: "self", Kind: MsgKindText, Text: "手滑", TS: time.Now(), State: MsgStateSent}
-	stale := Message{ID: "m2", ConvID: convID, From: "self", Kind: MsgKindText, Text: "两分钟前", TS: time.Now().Add(-2 * time.Minute), State: MsgStateSent}
+	stale := Message{ID: "m2", ConvID: convID, From: "self", Kind: MsgKindText, Text: "四分钟前", TS: time.Now().Add(-4 * time.Minute), State: MsgStateSent}
 	for _, msg := range []Message{fresh, stale} {
 		if _, err := store.SaveMessage(msg, false); err != nil {
 			t.Fatal(err)
@@ -225,7 +226,7 @@ func TestRevokeMessageLocally(t *testing.T) {
 		byID[msg.ID] = msg
 	}
 	if !byID["m1"].Revoked {
-		t.Fatal("1 分钟内的消息没有被撤销")
+		t.Fatal("3 分钟内的消息没有被撤销")
 	}
 	if byID["m2"].Revoked {
 		t.Fatal("超过窗口的消息不该被撤销")

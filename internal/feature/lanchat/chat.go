@@ -573,7 +573,7 @@ func (f *Feature) sendChatText(text string) bool {
 	return true
 }
 
-// canRevoke 报告这条消息现在还能不能撤销：只有自己发的、未撤销、且在 1 分钟内。
+// canRevoke 报告这条消息现在还能不能撤销：只有自己发的、未撤销、且在 3 分钟内。
 func (f *Feature) canRevoke(msg Message) bool {
 	if msg.Revoked || msg.Kind == MsgKindRevoked || msg.From != f.ident.NodeID {
 		return false

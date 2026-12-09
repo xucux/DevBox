@@ -26,7 +26,7 @@ const (
 )
 
 // revokeWindow 是允许撤销的时间窗口：超过后气泡菜单不再出现「撤销」。
-const revokeWindow = time.Minute
+const revokeWindow = 3 * time.Minute
 
 // previewRevoked 是会话列表里已撤销消息的预览文案，与 "[文件]"/"[图片]" 风格一致。
 const previewRevoked = "[消息已撤回]"

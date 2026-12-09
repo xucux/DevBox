@@ -961,16 +961,19 @@ func (f *Feature) groupAnnouncementBar(c ui.C, group Group, text string) {
 	i18n := f.deps.I18n
 	theme := c.Theme()
 	if f.annCollapsed[group.ID] {
-		label := i18n.T("lanchat.group.announcement")
-		btn := ui.Button(c.Key("lanchat.ann."+group.ID+".expand"), label).
-			Icon(kit.IconActionDown).Ghost().Small().Tooltip(i18n.T("lanchat.group.announcementExpand"))
-		if btn.Clicked() {
-			if f.annCollapsed == nil {
-				f.annCollapsed = map[string]bool{}
+		// 收起态也要占满中间剩余宽度，否则右侧功能按钮会被带到左边。
+		ui.Row(c.Key("lanchat.ann." + group.ID + ".collapsed")).Grow(1).Children(func() {
+			label := i18n.T("lanchat.group.announcement")
+			btn := ui.Button(c.Key("lanchat.ann."+group.ID+".expand"), label).
+				Icon(kit.IconActionDown).Ghost().Small().Tooltip(i18n.T("lanchat.group.announcementExpand"))
+			if btn.Clicked() {
+				if f.annCollapsed == nil {
+					f.annCollapsed = map[string]bool{}
+				}
+				f.annCollapsed[group.ID] = false
+				f.invalidate()
 			}
-			f.annCollapsed[group.ID] = false
-			f.invalidate()
-		}
+		})
 		return
 	}
 	key := c.Key("lanchat.ann." + group.ID)
@@ -1577,7 +1580,7 @@ func (f *Feature) bubble(c ui.C, msg Message, own bool, menuAnchor *ui.Box) {
 	})
 }
 
-// messageMenu 是气泡三点菜单：撤销（1 分钟内）/ 引用回复 / 复制 / 收藏。
+// messageMenu 是气泡三点菜单：撤销（3 分钟内）/ 引用回复 / 复制 / 收藏。
 func (f *Feature) messageMenu(c ui.C, msg Message) {
 	i18n := f.deps.I18n
 	theme := c.Theme()

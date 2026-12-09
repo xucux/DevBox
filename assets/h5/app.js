@@ -1,4 +1,4 @@
-const { createApp, ref, computed, onMounted, nextTick, watch } = Vue;
+const { createApp, ref, computed, onMounted, nextTick } = Vue;
 
 const app = createApp({
   setup() {
@@ -196,7 +196,7 @@ const app = createApp({
       sending.value = true;
       try {
         await http.post('/api/send', { conv: activeId.value, text: '[贴图:' + id + ']' });
-        await loadMessages();
+        await loadMessages(true);
         await loadConversations();
       } catch (error) {
         showToast(error.response ? String(error.response.data) : '发送失败');
@@ -297,7 +297,7 @@ const app = createApp({
       if (!activeId.value && conversations.value.length) {
         activeId.value = conversations.value[0].id;
       }
-      await loadMessages();
+      await loadMessages(true);
       connectWS();
     }
 
@@ -312,17 +312,20 @@ const app = createApp({
       }
     }
 
-    async function loadMessages(scroll = true) {
+    // force 为真时强制滚到底部；否则仅当刷新前就在底部附近才跟随，
+    // 避免看历史消息时被后台刷新强行拽回底部。
+    async function loadMessages(force = false) {
       if (!activeId.value) {
         messages.value = [];
         return;
       }
+      const stick = force || nearBottom();
       try {
         const { data } = await http.get('/api/messages', {
           params: { conv: activeId.value, limit: 300 },
         });
         messages.value = Array.isArray(data) ? data : [];
-        if (scroll) {
+        if (stick) {
           nextTick(scrollBottom);
         }
       } catch (error) {
@@ -330,6 +333,12 @@ const app = createApp({
           showToast('消息加载失败');
         }
       }
+    }
+
+    function nearBottom() {
+      const el = messagesEl.value;
+      if (!el) return true;
+      return el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     }
 
     function scrollBottom() {
@@ -341,7 +350,7 @@ const app = createApp({
       activeId.value = id;
       localStorage.setItem('devbox.conv', id);
       sidebarOpen.value = false;
-      await loadMessages();
+      await loadMessages(true);
       await loadConversations();
     }
 
@@ -352,7 +361,7 @@ const app = createApp({
       try {
         await http.post('/api/send', { conv: activeId.value, text: body });
         text.value = '';
-        await loadMessages();
+        await loadMessages(true);
         await loadConversations();
       } catch (error) {
         showToast(error.response ? String(error.response.data) : '发送失败');
@@ -376,7 +385,7 @@ const app = createApp({
           timeout: 0,
         });
         showToast('上传完成');
-        await loadMessages();
+        await loadMessages(true);
         await loadConversations();
       } catch (error) {
         showToast(error.response ? String(error.response.data) : '上传失败');
@@ -404,7 +413,7 @@ const app = createApp({
       clearTimeout(refetchTimer);
       refetchTimer = setTimeout(async () => {
         await loadConversations();
-        await loadMessages(false);
+        await loadMessages();
       }, 160);
     }
 
@@ -479,8 +488,6 @@ const app = createApp({
       if (kind === 'device') return '与电脑互传';
       return '单聊';
     }
-
-    watch(messages, () => nextTick(scrollBottom));
 
     onMounted(async () => {
       const hash = location.hash || '';
