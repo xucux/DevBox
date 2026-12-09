@@ -1,0 +1,523 @@
+package core
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+// ConfigVersion 是当前配置结构版本。新增字段不改版本（靠默认值兼容），
+// 只有语义变化（重命名、改类型、拆结构）才升版本并写迁移函数。
+const ConfigVersion = 1
+
+// Config 是 config.json 的根结构。
+type Config struct {
+	Version   int             `json:"version"`
+	UI        UIConfig        `json:"ui"`
+	Notes     NotesConfig     `json:"notes"`
+	Clipboard ClipboardConfig `json:"clipboard"`
+	Env       EnvConfig       `json:"env"`
+	Manual    ManualConfig    `json:"manual"`
+	Recommend RecommendConfig `json:"recommend"`
+	Backup    BackupConfig    `json:"backup"`
+	AIChat    AIChatConfig    `json:"aichat"`
+	Log       LogConfig       `json:"log"`
+}
+
+// AIChat 的调用模式。
+const (
+	AIChatModeHTTP = "http"
+	AIChatModeSSE  = "sse"
+)
+
+// AI 供应商的协议族。i-code 的 providerType 种类更多，导入时未知类型统一落到 custom，
+// 原始值保留在 ICodeRaw 里，导出时合并回去。
+const (
+	AIProtocolOpenAI    = "openai"
+	AIProtocolAnthropic = "anthropic"
+	AIProtocolCustom    = "custom"
+)
+
+// DefaultTranslatePrompt 是快速翻译的默认提示词；{target} 与 {text} 由调用方替换。
+const DefaultTranslatePrompt = "把下面的内容翻译成{target}，只输出译文，不要解释：\n{text}"
+
+// AIChatConfig 是 AI 助手的持久化偏好。
+//
+// 供应商只存元信息与模型清单；apiKey 进系统密钥链，这里只留 KeyRef。
+type AIChatConfig struct {
+	Providers      []AIProvider `json:"providers,omitempty"`
+	LastProviderID string       `json:"lastProviderId,omitempty"`
+	LastModelID    string       `json:"lastModelId,omitempty"`
+	Mode           string       `json:"mode"`
+	// Temperature 为 0 时按默认 0.7 处理（配置里无法区分「未设置」与「0」）。
+	Temperature     float64 `json:"temperature"`
+	TranslatePrompt string  `json:"translatePrompt"`
+	TranslateTarget string  `json:"translateTarget"`
+}
+
+// AIProvider 是一个供应商。ID 为本地稳定标识，Slug 是导入导出兼容 i-code 的标识。
+type AIProvider struct {
+	ID            string            `json:"id"`
+	Slug          string            `json:"slug"`
+	Name          string            `json:"name"`
+	Type          string            `json:"type"` // openai | anthropic | custom
+	BaseURL       string            `json:"baseUrl"`
+	UseRawBaseURL bool              `json:"useRawBaseUrl"`
+	KeyRef        string            `json:"keyRef,omitempty"`
+	Headers       map[string]string `json:"headers,omitempty"`
+	Body          map[string]any    `json:"body,omitempty"`
+	Remark        string            `json:"remark,omitempty"`
+	Enabled       bool              `json:"enabled"`
+	SortOrder     int               `json:"sortOrder"`
+	Models        []AIModel         `json:"models,omitempty"`
+	// ICodeRaw 保存导入时的原始导出 JSON，用于「导入 → 导出」不丢字段。
+	ICodeRaw json.RawMessage `json:"icodeRaw,omitempty"`
+}
+
+// AIModel 是供应商下的一个模型。
+type AIModel struct {
+	ID          string  `json:"id"`
+	Name        string  `json:"name,omitempty"`
+	ContextMax  int     `json:"contextMax,omitempty"`
+	OutputMax   int     `json:"outputMax,omitempty"`
+	Stream      bool    `json:"stream"`
+	Temperature float64 `json:"temperature,omitempty"`
+	PricePer1M  float64 `json:"pricePer1m,omitempty"`
+}
+
+// WithDefaults 归一化供应商：补齐标识、协议与排序，模型去空去重。
+func (p AIProvider) WithDefaults(index int) AIProvider {
+	p.ID = strings.TrimSpace(p.ID)
+	p.Slug = strings.TrimSpace(p.Slug)
+	p.Name = strings.TrimSpace(p.Name)
+	if p.Slug == "" {
+		p.Slug = p.ID
+	}
+	if p.ID == "" {
+		p.ID = p.Slug
+	}
+	if p.Name == "" {
+		p.Name = p.Slug
+	}
+	p.Type = NormalizeAIProtocol(p.Type)
+	p.BaseURL = strings.TrimRight(strings.TrimSpace(p.BaseURL), "/")
+	if p.KeyRef == "" {
+		p.KeyRef = p.Slug
+	}
+	if p.SortOrder == 0 {
+		p.SortOrder = index
+	}
+	models := make([]AIModel, 0, len(p.Models))
+	seen := make(map[string]bool, len(p.Models))
+	for _, m := range p.Models {
+		m.ID = strings.TrimSpace(m.ID)
+		if m.ID == "" || seen[m.ID] {
+			continue
+		}
+		seen[m.ID] = true
+		if strings.TrimSpace(m.Name) == "" {
+			m.Name = m.ID
+		}
+		if m.ContextMax < 0 {
+			m.ContextMax = 0
+		}
+		if m.OutputMax < 0 {
+			m.OutputMax = 0
+		}
+		if m.PricePer1M < 0 {
+			m.PricePer1M = 0
+		}
+		if m.Temperature < 0 || m.Temperature > 2 {
+			m.Temperature = 0
+		}
+		models = append(models, m)
+	}
+	p.Models = models
+	return p
+}
+
+// NormalizeAIProtocol 把外部类型归一化成三种协议族。
+func NormalizeAIProtocol(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case AIProtocolOpenAI, "openai-compatible", "azure-openai", "azure":
+		return AIProtocolOpenAI
+	case AIProtocolAnthropic, "claude":
+		return AIProtocolAnthropic
+	}
+	return AIProtocolCustom
+}
+
+// WithDefaults 补齐调用偏好并归一化供应商清单。
+//
+// slug/id 冲突时自动加数字后缀；顺序按 SortOrder 稳定排序。
+func (c AIChatConfig) WithDefaults() AIChatConfig {
+	switch strings.ToLower(strings.TrimSpace(c.Mode)) {
+	case AIChatModeHTTP:
+		c.Mode = AIChatModeHTTP
+	default:
+		c.Mode = AIChatModeSSE
+	}
+	if c.Temperature <= 0 || c.Temperature > 2 {
+		c.Temperature = 0.7
+	}
+	if strings.TrimSpace(c.TranslatePrompt) == "" {
+		c.TranslatePrompt = DefaultTranslatePrompt
+	}
+	if strings.TrimSpace(c.TranslateTarget) == "" {
+		c.TranslateTarget = "中文"
+	}
+
+	normalized := make([]AIProvider, 0, len(c.Providers))
+	for i, raw := range c.Providers {
+		p := raw.WithDefaults(i)
+		if p.ID == "" {
+			continue
+		}
+		normalized = append(normalized, p)
+	}
+	// 先按用户给定顺序排好，再去重：SortOrder 小的供应商保留原始 slug。
+	sort.SliceStable(normalized, func(i, j int) bool { return normalized[i].SortOrder < normalized[j].SortOrder })
+
+	providers := make([]AIProvider, 0, len(normalized))
+	seenID := make(map[string]bool, len(normalized))
+	seenSlug := make(map[string]bool, len(normalized))
+	for _, p := range normalized {
+		baseID, baseSlug := p.ID, p.Slug
+		for suffix := 2; seenID[p.ID]; suffix++ {
+			p.ID = fmt.Sprintf("%s-%d", baseID, suffix)
+		}
+		for suffix := 2; seenSlug[p.Slug]; suffix++ {
+			p.Slug = fmt.Sprintf("%s-%d", baseSlug, suffix)
+		}
+		if p.KeyRef == baseSlug {
+			p.KeyRef = p.Slug
+		}
+		seenID[p.ID] = true
+		seenSlug[p.Slug] = true
+		if p.KeyRef == "" {
+			p.KeyRef = p.Slug
+		}
+		providers = append(providers, p)
+	}
+	c.Providers = providers
+	if c.LastProviderID != "" && !seenID[c.LastProviderID] {
+		c.LastProviderID = ""
+		c.LastModelID = ""
+	}
+	return c
+}
+
+// ManualConfig 是速查手册的收藏。
+type ManualConfig struct {
+	// Favorites 是条目 id 列表；加载时会丢弃已不存在的手册条目。
+	Favorites []string `json:"favorites,omitempty"`
+}
+
+// WithDefaults 去空白、去重并限制数量。
+func (m ManualConfig) WithDefaults() ManualConfig {
+	out := make([]string, 0, len(m.Favorites))
+	seen := make(map[string]bool, len(m.Favorites))
+	for _, id := range m.Favorites {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+		if len(out) == 500 {
+			break
+		}
+	}
+	m.Favorites = out
+	return m
+}
+
+// RecommendConfig 是推荐软件远程更新的设置。
+type RecommendConfig struct {
+	// URL 是 Markdown 原文地址（GitHub raw）；为空时用内置默认。
+	URL string `json:"url"`
+}
+
+// BackupConfig 是 WebDAV 备份设置。
+type BackupConfig struct {
+	WebDAV           WebDAVConfig `json:"webdav"`
+	IncludeClipboard bool         `json:"includeClipboard"`
+	// AutoHours 是自动上传间隔（小时）；0 表示关闭。上限 168（一周）。
+	AutoHours int `json:"autoHours"`
+	// LastUpload 是上次成功上传时间，用于自动上传的节流。
+	LastUpload time.Time `json:"lastUpload,omitempty"`
+}
+
+// WebDAVConfig 是连接参数；密码单独存系统密钥链，不在这里。
+type WebDAVConfig struct {
+	URL       string `json:"url"`
+	Username  string `json:"username"`
+	RemoteDir string `json:"remoteDir"`
+}
+
+// DefaultRecommendURL 是推荐软件列表的默认远程地址。
+const DefaultRecommendURL = "https://raw.githubusercontent.com/xucux/devbox/main/assets/recommend/software.md"
+
+// WithDefaults 补齐 WebDAV 默认目录并夹住自动上传间隔。
+func (b BackupConfig) WithDefaults() BackupConfig {
+	if strings.TrimSpace(b.WebDAV.RemoteDir) == "" {
+		b.WebDAV.RemoteDir = "/DevBox"
+	}
+	if b.AutoHours < 0 {
+		b.AutoHours = 0
+	}
+	if b.AutoHours > 168 {
+		b.AutoHours = 168
+	}
+	return b
+}
+
+// EnvConfig 是环境变量页的记忆项。
+type EnvConfig struct {
+	// ManualJDKs 是用户手动添加的 JDK 根目录，重启后仍参与扫描。
+	ManualJDKs []string `json:"manualJDKs,omitempty"`
+}
+
+// WithDefaults 归一化手动 JDK 列表：去空白、去重、限制条目数。
+//
+// 不截断路径长度：JDK 可能装在很深的目录里，截断后目录就失效了。
+func (e EnvConfig) WithDefaults() EnvConfig {
+	out := make([]string, 0, len(e.ManualJDKs))
+	seen := make(map[string]bool, len(e.ManualJDKs))
+	for _, path := range e.ManualJDKs {
+		path = strings.TrimSpace(path)
+		if path == "" {
+			continue
+		}
+		key := strings.ToLower(path)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, path)
+		if len(out) == 32 {
+			break
+		}
+	}
+	e.ManualJDKs = out
+	return e
+}
+
+// ClipboardConfig 是剪贴板历史的保留策略。
+//
+// 不加密落盘是既定决策（D-07），敏感内容的保护靠「备份默认排除」（D-02）；
+// 这里只控制容量，避免复制大日志/大截图把 data.db 撑爆。
+type ClipboardConfig struct {
+	// MaxEntries 是非置顶条目的保留上限，超出按时间淘汰。
+	MaxEntries int `json:"maxEntries"`
+	// MaxTextKB 是单条文本的存储上限，超出截断并标记。
+	MaxTextKB int `json:"maxTextKB"`
+	// Paused 为真时暂停收录新内容，已有历史保留。
+	//
+	// 反向命名（而不是 Enabled）：旧配置文件没有这个字段时零值必须是「正在记录」，
+	// 否则升级后剪贴板会「默认关闭」——这类缺省即关闭的坑别再踩（D-16）。
+	Paused bool `json:"paused"`
+	// IgnoreApps 是来源进程的可执行文件名（如 keepass.exe），不区分大小写。
+	IgnoreApps []string `json:"ignoreApps,omitempty"`
+	// SkipSecrets 打开后跳过疑似私钥/令牌的文本；默认关，启发式会有误杀（D-16）。
+	SkipSecrets bool `json:"skipSecrets"`
+}
+
+// WithDefaults 补齐越界/缺失的值，并归一化忽略应用列表。
+func (c ClipboardConfig) WithDefaults() ClipboardConfig {
+	if c.MaxEntries < 50 || c.MaxEntries > 100000 {
+		c.MaxEntries = 2000
+	}
+	if c.MaxTextKB < 8 || c.MaxTextKB > 16384 {
+		c.MaxTextKB = 1024
+	}
+	c.IgnoreApps = NormalizeAppNames(c.IgnoreApps)
+	return c
+}
+
+// NormalizeAppNames 去空白、去空项、忽略大小写去重，最多保留 64 项。
+//
+// 不强制转小写：展示时保留用户输入的样子，比较时由调用方统一小写。
+func NormalizeAppNames(names []string) []string {
+	out := make([]string, 0, len(names))
+	seen := make(map[string]bool, len(names))
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if runes := []rune(name); len(runes) > 128 {
+			name = string(runes[:128])
+		}
+		key := strings.ToLower(name)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, name)
+		if len(out) == 64 {
+			break
+		}
+	}
+	return out
+}
+
+// NotesConfig 是笔记模块的界面记忆。
+type NotesConfig struct {
+	// LastOpened 是上次打开的笔记相对路径，启动时自动恢复。
+	LastOpened string `json:"lastOpened,omitempty"`
+}
+
+// UIConfig 是界面偏好。
+type UIConfig struct {
+	Lang             string          `json:"lang"` // zh-CN | en-US
+	Theme            string          `json:"theme"`
+	Mode             string          `json:"mode"` // light | dark | system
+	SidebarCollapsed bool            `json:"sidebarCollapsed"`
+	MiniPanel        MiniPanelConfig `json:"miniPanel"`
+}
+
+// MiniPanelConfig 是迷你便签面板的尺寸、位置与透明度（D-06：记忆上次位置）。
+type MiniPanelConfig struct {
+	Opacity     float32 `json:"opacity"` // 0.5 ~ 1.0
+	Width       int     `json:"width"`   // 逻辑像素
+	Height      int     `json:"height"`
+	AlwaysOnTop bool    `json:"alwaysOnTop"`
+	// X/Y 是上次的屏幕坐标；HasPos 为 false 时交给系统摆放。
+	X      int  `json:"x"`
+	Y      int  `json:"y"`
+	HasPos bool `json:"hasPos"`
+}
+
+// WithDefaults 补齐越界/缺失的面板参数。
+func (m MiniPanelConfig) WithDefaults() MiniPanelConfig {
+	if m.Opacity < 0.5 || m.Opacity > 1 {
+		m.Opacity = 0.92
+	}
+	if m.Width < 240 || m.Width > 900 {
+		m.Width = 340
+	}
+	if m.Height < 240 || m.Height > 1200 {
+		m.Height = 460
+	}
+	return m
+}
+
+// LogConfig 是日志设置。
+type LogConfig struct {
+	Level string `json:"level"` // debug | info | warn | error
+}
+
+// Default 返回出厂配置。
+func Default() *Config {
+	return &Config{
+		Version: ConfigVersion,
+		UI: UIConfig{
+			Lang:      "zh-CN",
+			Theme:     "mono",
+			Mode:      "dark",
+			MiniPanel: MiniPanelConfig{Opacity: 0.92, Width: 340, Height: 460, AlwaysOnTop: true},
+		},
+		Clipboard: ClipboardConfig{MaxEntries: 2000, MaxTextKB: 1024},
+		Recommend: RecommendConfig{URL: DefaultRecommendURL},
+		Backup:    BackupConfig{WebDAV: WebDAVConfig{RemoteDir: "/DevBox"}},
+		AIChat: AIChatConfig{
+			Mode:            AIChatModeSSE,
+			Temperature:     0.7,
+			TranslatePrompt: DefaultTranslatePrompt,
+			TranslateTarget: "中文",
+		},
+		Log: LogConfig{Level: "info"},
+	}
+}
+
+// Load 读取配置；文件不存在时写入默认配置，损坏时备份原文件并回落默认值。
+func Load(p Paths) (*Config, error) {
+	raw, err := os.ReadFile(p.ConfigPath())
+	if os.IsNotExist(err) {
+		cfg := Default()
+		if saveErr := Save(p, cfg); saveErr != nil {
+			return cfg, fmt.Errorf("写入默认配置失败: %w", saveErr)
+		}
+		return cfg, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("读取配置失败: %w", err)
+	}
+
+	cfg := Default()
+	if err := json.Unmarshal(raw, cfg); err != nil {
+		broken := p.ConfigPath() + ".broken"
+		_ = os.WriteFile(broken, raw, 0o644)
+		return Default(), fmt.Errorf("配置解析失败（已备份到 %s）: %w", broken, err)
+	}
+	if err := migrate(cfg); err != nil {
+		return Default(), err
+	}
+	applyDefaults(cfg)
+	return cfg, nil
+}
+
+// Save 原子写配置：先写同目录临时文件再 rename，避免断电留下半截 JSON。
+func Save(p Paths, cfg *Config) error {
+	cfg.Version = ConfigVersion
+	raw, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return fmt.Errorf("序列化配置失败: %w", err)
+	}
+	target := p.ConfigPath()
+	tmp := filepath.Join(p.Root, ConfigFile+".tmp")
+	if err := os.WriteFile(tmp, append(raw, '\n'), 0o644); err != nil {
+		return fmt.Errorf("写入临时配置失败: %w", err)
+	}
+	if err := os.Rename(tmp, target); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("替换配置失败: %w", err)
+	}
+	return nil
+}
+
+// migrate 按版本顺序升级；目前只有 v1，占位保持调用点稳定。
+func migrate(cfg *Config) error {
+	if cfg.Version > ConfigVersion {
+		return fmt.Errorf("配置版本 %d 高于程序支持的 %d，请升级 DevBox", cfg.Version, ConfigVersion)
+	}
+	// 未来：for cfg.Version < 2 { ...; cfg.Version = 2 }
+	return nil
+}
+
+// applyDefaults 补齐空字段，保证旧文件与新字段共存。
+func applyDefaults(cfg *Config) {
+	def := Default()
+	if cfg.UI.Lang == "" {
+		cfg.UI.Lang = def.UI.Lang
+	}
+	if cfg.UI.Theme == "" {
+		cfg.UI.Theme = def.UI.Theme
+	}
+	if cfg.UI.Mode == "" {
+		cfg.UI.Mode = def.UI.Mode
+	}
+	if cfg.Log.Level == "" {
+		cfg.Log.Level = def.Log.Level
+	}
+	if cfg.UI.MiniPanel == (MiniPanelConfig{}) {
+		cfg.UI.MiniPanel = def.UI.MiniPanel
+	}
+	cfg.UI.MiniPanel = cfg.UI.MiniPanel.WithDefaults()
+	cfg.Clipboard = cfg.Clipboard.WithDefaults()
+	cfg.Env = cfg.Env.WithDefaults()
+	cfg.Manual = cfg.Manual.WithDefaults()
+	if cfg.Recommend.URL == "" {
+		cfg.Recommend.URL = DefaultRecommendURL
+	}
+	cfg.Backup = cfg.Backup.WithDefaults()
+	cfg.AIChat = cfg.AIChat.WithDefaults()
+	if cfg.Version == 0 {
+		cfg.Version = ConfigVersion
+	}
+}

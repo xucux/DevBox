@@ -1,0 +1,83 @@
+name: ci
+
+# 三平台门禁：每次改动都在 Windows / Linux / macOS 上编译并跑一遍测试。
+# 发版（release.yml）不重复这些步骤，也不允许在没跑过门禁的提交上出包。
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  # release.yml 的 gate job 复用它：发版前必须先在三个平台跑过同一套检查。
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  version:
+    # 版本号有两个来源（viva.toml 与 cmd/devbox/main.go），发版脚本会拦，
+    # 但在 PR 上就暴露出来比等到打 tag 时才发现便宜。
+    name: 版本一致性
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: viva.toml 与 main.go 的 version 必须相同
+        run: |
+          toml=$(sed -n 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' viva.toml | head -1)
+          src=$(sed -n 's/^var version = "\([^"]*\)".*/\1/p' cmd/devbox/main.go | head -1)
+          echo "viva.toml=$toml"
+          echo "main.go=$src"
+          test -n "$toml" || { echo "读不到 viva.toml 的 [app] version" >&2; exit 1; }
+          test "$toml" = "$src" || {
+            echo "版本不一致：把 viva.toml 与 cmd/devbox/main.go 改成同一个（用 version.cmd）" >&2
+            exit 1
+          }
+
+  build:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Windows 的 PIE 测试二进制要用外部链接（fixdoc/2026-12-06-平台包测试二进制异常退出.md）
+          - os: windows-latest
+            test_flags: -ldflags=-linkmode=external
+          - os: ubuntu-latest
+            test_flags: ""
+          # macos-14 已于 2026-11-02 退役，只能用 15 及以上
+          - os: macos-15
+            test_flags: ""
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # viva 的 Linux 后端在 cgo 打开时要 X11 / GL 的头文件。
+      # viva build 自己会关 cgo，但 go build ./... 用系统默认值，装上更稳。
+      - name: Linux 依赖（X11 / GL 头文件）
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgl1-mesa-dev xorg-dev
+
+      - name: 编译
+        run: go build ./...
+
+      - name: 单测
+        run: go test -count=1 ${{ matrix.test_flags }} ./...
+
+      - name: vet（含 visual tag 的截图工具，防止悄悄腐烂）
+        run: go vet -tags visual ./...
+
+      - name: viva vet（循环缺 Key 一类的框架级检查）
+        run: go tool viva vet ./...

@@ -1,0 +1,30 @@
+{
+  "version": "1.0",
+  "exportedAt": "2026-01-02T03:04:05Z",
+  "provider": {
+    "slug": "legacy",
+    "displayName": "Legacy",
+    "providerType": "anthropic",
+    "baseUrl": "https://api.anthropic.com",
+    "useRawBaseUrl": false,
+    "authJson": "{\"method\":\"api-key\",\"apiKey\":\"sk-ant-test\"}",
+    "isEnabled": true,
+    "sortOrder": 0
+  },
+  "models": [
+    {
+      "gatewayModel": {
+        "modelId": "claude-sonnet-4",
+        "displayName": "Claude Sonnet 4",
+        "source": "manual",
+        "isExposed": true
+      },
+      "modelConfig": {
+        "name": "claude-sonnet-4",
+        "maxInputTokens": 200000,
+        "maxOutputTokens": 8192,
+        "stream": true
+      }
+    }
+  ]
+}

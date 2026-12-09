@@ -1,0 +1,28 @@
+{
+  "version": "1.1",
+  "exportedAt": "2026-12-05T10:00:00Z",
+  "provider": {
+    "slug": "deepseek",
+    "displayName": "DeepSeek",
+    "providerType": "openai",
+    "baseUrl": "https://api.deepseek.com",
+    "useRawBaseUrl": false,
+    "authJson": "{\"method\":\"api-key\",\"label\":\"API Key\",\"apiKey\":\"\"}",
+    "isEnabled": true,
+    "sortOrder": 0
+  },
+  "models": [
+    {
+      "gatewayModel": {
+        "modelId": "deepseek-chat",
+        "displayName": "DeepSeek Chat",
+        "source": "manual",
+        "isExposed": true
+      },
+      "modelConfig": {
+        "name": "deepseek-chat",
+        "stream": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,635 @@
+package aichat
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/vivaui/viva/ui"
+
+	"github.com/xucux/devbox/internal/core"
+	"github.com/xucux/devbox/internal/kit"
+)
+
+// providerView 声明供应商配置子页。
+func (f *Feature) providerView(c ui.C) {
+	i18n := f.deps.I18n
+	cfg := f.deps.Cfg
+	if cfg == nil {
+		f.emptyView(c, i18n.T("aichat.provider.noConfig"), "", nil)
+		return
+	}
+	providers := cfg.AIChat.Providers
+	if f.selID == "" || findProvider(cfg, f.selID) < 0 {
+		if len(providers) > 0 {
+			f.selID = providers[0].ID
+			f.syncForm()
+		} else {
+			f.selID = ""
+			f.form = providerForm{}
+		}
+	}
+
+	ui.Row(c).Grow(1).FillWidth().Children(func() {
+		ui.Column(c).Width(270).FillHeight().Children(func() {
+			ui.Row(c).FillWidth().PadX(10).PadY(8).Gap(6).Items(ui.Center).Children(func() {
+				ui.Text(c, i18n.T("aichat.provider.list")).FontSize(12).Bold()
+				ui.Spacer(c).Grow(1)
+				if ui.Button(c, i18n.T("aichat.import.title")).Ghost().Small().Clicked() {
+					f.importOpen = true
+					f.importText = ""
+					f.importPreview = nil
+					f.importErr = ""
+				}
+				if ui.Button(c, i18n.T("aichat.provider.add")).Small().Clicked() {
+					f.addProvider()
+				}
+			})
+			ui.Divider(c)
+			if len(providers) == 0 {
+				ui.Column(c).Grow(1).FillWidth().Items(ui.Center).Children(func() {
+					ui.Text(c, i18n.T("aichat.provider.empty")).FontSize(12).Muted().Pad(16)
+				})
+				return
+			}
+			ui.List(c, &f.providerL, len(providers), func(row ui.ListRow) {
+				f.providerRow(row)
+			}).Grow(1).FillWidth()
+			if idx := f.providerL.Selected(); idx >= 0 && idx < len(providers) && providers[idx].ID != f.selID {
+				f.selID = providers[idx].ID
+				f.keyDraft = ""
+				f.syncForm()
+				f.invalidate()
+			}
+		})
+		ui.Divider(c)
+		f.providerDetail(c)
+	})
+}
+
+// providerRow 是左侧供应商的一行。
+func (f *Feature) providerRow(row ui.ListRow) {
+	i18n := f.deps.I18n
+	cfg := f.deps.Cfg
+	if cfg == nil || row.Index < 0 || row.Index >= len(cfg.AIChat.Providers) {
+		return
+	}
+	p := cfg.AIChat.Providers[row.Index]
+	theme := row.C.Theme()
+	row.Element.PadX(10).PadY(8).Gap(8).Items(ui.Center)
+	if p.ID == f.selID {
+		row.Element.Background(theme.Secondary)
+	}
+	row.Element.Children(func() {
+		ui.Column(row.C).Grow(1).Gap(2).Children(func() {
+			ui.Text(row.C, p.Name).FontSize(12).Bold().Ellipsis()
+			ui.Text(row.C, p.Type+" · "+shortURL(p.BaseURL)).FontSize(10).Muted().Ellipsis()
+		})
+		if !p.Enabled {
+			ui.Badge(row.C, i18n.T("aichat.provider.disabled"))
+		} else if f.keyChecked[p.ID] && !f.keyState[p.ID] {
+			ui.Badge(row.C, i18n.T("aichat.provider.noKey"))
+		}
+		if ui.Switch(row.C, &cfg.AIChat.Providers[row.Index].Enabled, "").
+			Hit(ui.ID(row.C), p.Name).Changed() {
+			if err := f.saveConfig(); err != nil {
+				f.fail(err)
+			}
+			f.ensureChatSelection()
+			f.invalidate()
+		}
+	})
+}
+
+// providerDetail 是右侧详情表单。
+func (f *Feature) providerDetail(c ui.C) {
+	i18n := f.deps.I18n
+	if f.form.ID == "" {
+		ui.Column(c).Grow(1).FillHeight().Items(ui.Center).Children(func() {
+			ui.Text(c, i18n.T("aichat.provider.pick")).FontSize(12).Muted()
+		})
+		return
+	}
+
+	ui.Column(c).Grow(1).FillHeight().Children(func() {
+		ui.Row(c).FillWidth().PadX(kit.PagePad).PadY(8).Gap(8).Items(ui.Center).Children(func() {
+			ui.Text(c, i18n.T("aichat.provider.detail")).FontSize(12).Bold()
+			ui.Spacer(c).Grow(1)
+			if f.testing {
+				ui.Spinner(c)
+			}
+			if ui.Button(c, i18n.T("aichat.provider.test")).Outline().Small().Loading(f.testing).Clicked() {
+				f.testConnection()
+			}
+			if ui.Button(c, i18n.T("aichat.provider.save")).Small().Clicked() {
+				f.saveProvider()
+			}
+		})
+		ui.Divider(c)
+		ui.Scroll(c).Grow(1).Scrollbars().Children(func() {
+			ui.Column(c).FillWidth().Pad(kit.PagePad).Gap(10).Children(func() {
+				ui.TextField(c, &f.form.Name, i18n.T("aichat.provider.name"), "")
+				ui.TextField(c, &f.form.Slug, i18n.T("aichat.provider.slug"), "").ReadOnly(true)
+				ui.Text(c, i18n.T("aichat.provider.slugHint")).FontSize(10).Muted()
+
+				ui.Text(c, i18n.T("aichat.provider.type")).FontSize(11).Muted()
+				types := []string{core.AIProtocolOpenAI, core.AIProtocolAnthropic, core.AIProtocolCustom}
+				ui.Choice(c, &f.form.Type, types, func(t string) string {
+					switch t {
+					case core.AIProtocolOpenAI:
+						return "OpenAI"
+					case core.AIProtocolAnthropic:
+						return "Anthropic"
+					}
+					return i18n.T("aichat.provider.type.custom")
+				}).FillWidth()
+
+				ui.TextField(c, &f.form.BaseURL, i18n.T("aichat.provider.baseURL"), i18n.T("aichat.provider.baseURLHint"))
+				ui.Switch(c, &f.form.RawURL, i18n.T("aichat.provider.rawURL"))
+				ui.Text(c, i18n.T("aichat.provider.rawURLHint")).FontSize(10).Muted()
+				ui.Switch(c, &f.form.Enabled, i18n.T("aichat.provider.enabled"))
+
+				ui.TextField(c, &f.keyDraft, i18n.T("aichat.provider.apiKey"), f.keyPlaceholder()).
+					Secure().FillWidth()
+				ui.Row(c).Gap(8).Items(ui.Center).Children(func() {
+					if f.keyState[f.form.ID] {
+						ui.Text(c, i18n.T("aichat.provider.keySaved")).FontSize(10).Muted()
+						if ui.Button(c, i18n.T("aichat.provider.clearKey")).Ghost().Small().Clicked() {
+							f.clearKey()
+						}
+					} else {
+						ui.Text(c, i18n.T("aichat.provider.keyMissing")).FontSize(10).Muted()
+					}
+				})
+
+				ui.TextField(c, &f.form.Remark, i18n.T("aichat.provider.remark"), "")
+				ui.TextArea(c, &f.form.Headers, i18n.T("aichat.provider.headers"), i18n.T("aichat.provider.jsonHint")).
+					Mono().Height(70).FillWidth()
+				ui.TextArea(c, &f.form.Body, i18n.T("aichat.provider.body"), i18n.T("aichat.provider.jsonHint")).
+					Mono().Height(90).FillWidth()
+
+				f.modelSection(c)
+
+				ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+					if ui.Button(c, i18n.T("aichat.provider.moveUp")).Outline().Small().Clicked() {
+						f.moveProvider(-1)
+					}
+					if ui.Button(c, i18n.T("aichat.provider.moveDown")).Outline().Small().Clicked() {
+						f.moveProvider(1)
+					}
+					if ui.Button(c, i18n.T("aichat.export.title")).Outline().Small().Clicked() {
+						f.openExport()
+					}
+					ui.Spacer(c).Grow(1)
+					if ui.Button(c, i18n.T("aichat.provider.delete")).DestructiveOutline().Small().Clicked() {
+						f.deleteID = f.form.ID
+						f.deleteOpen = true
+					}
+				})
+			})
+		})
+	})
+}
+
+// modelSection 是详情表单里的模型清单。
+func (f *Feature) modelSection(c ui.C) {
+	i18n := f.deps.I18n
+	ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+		ui.Text(c, i18n.T("aichat.provider.models")).FontSize(12).Bold()
+		ui.Text(c, fmt.Sprintf("%d", len(f.form.Models))).FontSize(10).Muted()
+		ui.Spacer(c).Grow(1)
+		if ui.Button(c, i18n.T("aichat.provider.addModel")).Small().Clicked() {
+			f.openModelDialog(-1)
+		}
+	})
+	if len(f.form.Models) == 0 {
+		ui.Text(c, i18n.T("aichat.provider.noModels")).FontSize(11).Muted()
+		return
+	}
+	ui.List(c, &f.modelL, len(f.form.Models), func(row ui.ListRow) {
+		if row.Index < 0 || row.Index >= len(f.form.Models) {
+			return
+		}
+		m := f.form.Models[row.Index]
+		row.Element.PadX(8).PadY(6).Gap(8).Items(ui.Center)
+		row.Element.Children(func() {
+			ui.Column(row.C).Grow(1).Gap(2).Children(func() {
+				ui.Text(row.C, chooseName(m.Name, m.ID)).FontSize(12).Ellipsis()
+				ui.Text(row.C, modelMeta(m)).FontSize(10).Muted().Ellipsis()
+			})
+			if ui.Button(row.C, i18n.T("aichat.provider.editModel")).Ghost().Small().Clicked() {
+				f.openModelDialog(row.Index)
+			}
+			if ui.Button(row.C, i18n.T("common.delete")).Ghost().Small().IconOnly().
+				Icon(kit.IconActionDelete).Tooltip(i18n.T("common.delete")).Clicked() {
+				idx := row.Index
+				row.C.After(func() { f.deleteModel(idx) })
+			}
+		})
+	}).Height(190).FillWidth()
+	if idx, ok := f.modelL.Submitted(); ok && idx >= 0 && idx < len(f.form.Models) {
+		f.openModelDialog(idx)
+	}
+}
+
+// syncForm 从选中的供应商刷新表单。
+func (f *Feature) syncForm() {
+	cfg := f.deps.Cfg
+	idx := findProvider(cfg, f.selID)
+	if cfg == nil || idx < 0 {
+		f.form = providerForm{}
+		return
+	}
+	p := cfg.AIChat.Providers[idx]
+	f.form = providerForm{
+		ID:      p.ID,
+		Slug:    p.Slug,
+		Name:    p.Name,
+		Type:    p.Type,
+		BaseURL: p.BaseURL,
+		RawURL:  p.UseRawBaseURL,
+		Enabled: p.Enabled,
+		Remark:  p.Remark,
+		Headers: jsonText(p.Headers),
+		Body:    jsonText(p.Body),
+		Models:  append([]core.AIModel(nil), p.Models...),
+	}
+	f.keyDraft = ""
+}
+
+// addProvider 新建一个空白供应商并立即选中。
+func (f *Feature) addProvider() {
+	cfg := f.deps.Cfg
+	if cfg == nil {
+		return
+	}
+	slug, _ := uniqueSlug("provider", cfg.AIChat.Providers)
+	p := core.AIProvider{
+		ID:        newID("p"),
+		Slug:      slug,
+		Name:      f.deps.I18n.T("aichat.provider.newName"),
+		Type:      core.AIProtocolCustom,
+		KeyRef:    slug,
+		Enabled:   true,
+		SortOrder: len(cfg.AIChat.Providers),
+	}
+	cfg.AIChat.Providers = append(cfg.AIChat.Providers, p)
+	f.selID = p.ID
+	f.keyDraft = ""
+	f.syncForm()
+	if err := f.saveConfig(); err != nil {
+		f.fail(err)
+		return
+	}
+	f.providerL.Select(len(cfg.AIChat.Providers) - 1)
+	f.toaster.Show(f.deps.I18n.T("aichat.provider.added"), "", ui.ToastSuccess)
+	f.invalidate()
+}
+
+// providerFromForm 把表单转成供应商；JSON 字段不合法时返回错误。
+func (f *Feature) providerFromForm() (core.AIProvider, error) {
+	headers := map[string]string(nil)
+	if strings.TrimSpace(f.form.Headers) != "" {
+		if err := json.Unmarshal([]byte(f.form.Headers), &headers); err != nil {
+			return core.AIProvider{}, fmt.Errorf("附加请求头不是合法的 JSON 对象: %w", err)
+		}
+	}
+	body := map[string]any(nil)
+	if strings.TrimSpace(f.form.Body) != "" {
+		if err := json.Unmarshal([]byte(f.form.Body), &body); err != nil {
+			return core.AIProvider{}, fmt.Errorf("附加请求体不是合法的 JSON 对象: %w", err)
+		}
+	}
+	return core.AIProvider{
+		ID:            f.form.ID,
+		Slug:          f.form.Slug,
+		Name:          strings.TrimSpace(f.form.Name),
+		Type:          f.form.Type,
+		BaseURL:       strings.TrimRight(strings.TrimSpace(f.form.BaseURL), "/"),
+		UseRawBaseURL: f.form.RawURL,
+		KeyRef:        f.form.Slug,
+		Headers:       headers,
+		Body:          body,
+		Remark:        strings.TrimSpace(f.form.Remark),
+		Enabled:       f.form.Enabled,
+		Models:        append([]core.AIModel(nil), f.form.Models...),
+	}, nil
+}
+
+// saveProvider 把详情表单写回配置。
+func (f *Feature) saveProvider() {
+	if f.deps.Cfg == nil {
+		return
+	}
+	idx := findProvider(f.deps.Cfg, f.form.ID)
+	if idx < 0 {
+		return
+	}
+	updated, err := f.providerFromForm()
+	if err != nil {
+		f.fail(err)
+		return
+	}
+	old := f.deps.Cfg.AIChat.Providers[idx]
+	updated.Slug = old.Slug
+	updated.KeyRef = old.KeyRef
+	updated.ICodeRaw = old.ICodeRaw
+	updated.SortOrder = old.SortOrder
+	f.deps.Cfg.AIChat.Providers[idx] = updated
+	f.deps.Cfg.AIChat = f.deps.Cfg.AIChat.WithDefaults()
+
+	if key := strings.TrimSpace(f.keyDraft); key != "" {
+		if err := f.storeSecret(updated, key); err != nil {
+			f.fail(err)
+			return
+		}
+		f.markKey(updated.ID, true)
+		f.keyDraft = ""
+	}
+	// WithDefaults 可能重排，按 ID 找回。
+	f.selID = updated.ID
+	f.syncForm()
+	if err := f.saveConfig(); err != nil {
+		f.fail(err)
+		return
+	}
+	f.syncForm()
+	f.ensureChatSelection()
+	f.toaster.Show(f.deps.I18n.T("aichat.provider.saved"), "", ui.ToastSuccess)
+	f.invalidate()
+}
+
+// keyPlaceholder 返回密钥输入框的占位提示。
+func (f *Feature) keyPlaceholder() string {
+	if f.keyState[f.form.ID] {
+		return f.deps.I18n.T("aichat.provider.apiKeyKeep")
+	}
+	return f.deps.I18n.T("aichat.provider.apiKeyHint")
+}
+
+// clearKey 删除已保存的密钥。
+func (f *Feature) clearKey() {
+	cfg := f.deps.Cfg
+	idx := findProvider(cfg, f.form.ID)
+	if cfg == nil || idx < 0 {
+		return
+	}
+	if err := f.deleteSecret(cfg.AIChat.Providers[idx]); err != nil {
+		f.fail(err)
+		return
+	}
+	f.keyDraft = ""
+	f.markKey(f.form.ID, false)
+	f.toaster.Show(f.deps.I18n.T("aichat.provider.keyCleared"), "", ui.ToastSuccess)
+	f.invalidate()
+}
+
+// moveProvider 调整供应商顺序（-1 上移，1 下移）。
+func (f *Feature) moveProvider(delta int) {
+	cfg := f.deps.Cfg
+	if cfg == nil {
+		return
+	}
+	idx := findProvider(cfg, f.form.ID)
+	to := idx + delta
+	if idx < 0 || to < 0 || to >= len(cfg.AIChat.Providers) {
+		return
+	}
+	providers := cfg.AIChat.Providers
+	providers[idx], providers[to] = providers[to], providers[idx]
+	for i := range providers {
+		providers[i].SortOrder = i
+	}
+	if err := f.saveConfig(); err != nil {
+		f.fail(err)
+		return
+	}
+	f.providerL.Select(to)
+	f.invalidate()
+}
+
+// testConnection 用当前表单值做一次连通性测试。
+func (f *Feature) testConnection() {
+	if f.testing {
+		return
+	}
+	p, err := f.providerFromForm()
+	if err != nil {
+		f.fail(err)
+		return
+	}
+	model, ok := firstModel(p)
+	if !ok {
+		f.failText(f.deps.I18n.T("aichat.provider.noModelsTest"))
+		return
+	}
+	key := strings.TrimSpace(f.keyDraft)
+	if key == "" {
+		existing := f.providerAt(findProvider(f.deps.Cfg, p.ID))
+		key, err = f.loadSecret(existing)
+		if err != nil {
+			f.fail(err)
+			return
+		}
+	}
+	f.testing = true
+	f.invalidate()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		err := TestConnection(ctx, f.client(), p, key, model.ID)
+		f.post(func() {
+			f.testing = false
+			if err != nil {
+				f.toaster.Show(f.deps.I18n.Tf("aichat.provider.testFail", "err", kit.Humanize(err)), "", ui.ToastError)
+			} else {
+				f.toaster.Show(f.deps.I18n.T("aichat.provider.testOK"), "", ui.ToastSuccess)
+			}
+			f.invalidate()
+		})
+	}()
+}
+
+// openModelDialog 打开新增（idx<0）或编辑模型的弹窗。
+func (f *Feature) openModelDialog(idx int) {
+	f.modelOpen = true
+	f.modelEdit = idx >= 0
+	f.modelIndex = idx
+	if idx >= 0 && idx < len(f.form.Models) {
+		m := f.form.Models[idx]
+		f.modelForm = modelForm{
+			ID:          m.ID,
+			Name:        m.Name,
+			Context:     intText(m.ContextMax),
+			Output:      intText(m.OutputMax),
+			Stream:      m.Stream,
+			Temperature: floatText(m.Temperature),
+		}
+		return
+	}
+	f.modelForm = modelForm{Stream: true}
+}
+
+// deleteModel 从表单草稿里移除一个模型。
+func (f *Feature) deleteModel(idx int) {
+	if idx < 0 || idx >= len(f.form.Models) {
+		return
+	}
+	f.form.Models = append(f.form.Models[:idx], f.form.Models[idx+1:]...)
+	f.modelL = ui.ListState{}
+	f.invalidate()
+}
+
+// commitModel 保存模型弹窗。
+func (f *Feature) commitModel() {
+	form := f.modelForm
+	id := strings.TrimSpace(form.ID)
+	if id == "" {
+		f.failText(f.deps.I18n.T("aichat.model.idRequired"))
+		return
+	}
+	model := core.AIModel{
+		ID:          id,
+		Name:        strings.TrimSpace(form.Name),
+		ContextMax:  parsePositive(form.Context),
+		OutputMax:   parsePositive(form.Output),
+		Stream:      form.Stream,
+		Temperature: parseTemperature(form.Temperature),
+	}
+	if f.modelEdit && f.modelIndex >= 0 && f.modelIndex < len(f.form.Models) {
+		for i, existing := range f.form.Models {
+			if i != f.modelIndex && existing.ID == id {
+				f.failText(f.deps.I18n.T("aichat.model.duplicate"))
+				return
+			}
+		}
+		f.form.Models[f.modelIndex] = model
+	} else {
+		for _, existing := range f.form.Models {
+			if existing.ID == id {
+				f.failText(f.deps.I18n.T("aichat.model.duplicate"))
+				return
+			}
+		}
+		f.form.Models = append(f.form.Models, model)
+	}
+	f.modelOpen = false
+	f.modelL = ui.ListState{}
+	f.invalidate()
+}
+
+// deleteProvider 删除所选供应商及其密钥。
+func (f *Feature) deleteProvider(id string) {
+	cfg := f.deps.Cfg
+	if cfg == nil {
+		return
+	}
+	idx := findProvider(cfg, id)
+	if idx < 0 {
+		return
+	}
+	p := cfg.AIChat.Providers[idx]
+	cfg.AIChat.Providers = append(cfg.AIChat.Providers[:idx], cfg.AIChat.Providers[idx+1:]...)
+	for i := range cfg.AIChat.Providers {
+		cfg.AIChat.Providers[i].SortOrder = i
+	}
+	_ = f.deleteSecret(p)
+	delete(f.keyState, id)
+	delete(f.keyChecked, id)
+	if err := f.saveConfig(); err != nil {
+		f.fail(err)
+		return
+	}
+	f.selID = ""
+	f.form = providerForm{}
+	f.deleteOpen = false
+	f.ensureChatSelection()
+	if len(cfg.AIChat.Providers) > 0 {
+		f.selID = cfg.AIChat.Providers[0].ID
+		f.syncForm()
+		f.providerL.Select(0)
+	} else {
+		f.resetProviderList()
+	}
+	f.invalidate()
+}
+
+// modelMeta 是模型行的副标题。
+func modelMeta(m core.AIModel) string {
+	parts := []string{m.ID}
+	if m.ContextMax > 0 {
+		parts = append(parts, fmt.Sprintf("ctx %d", m.ContextMax))
+	}
+	if m.OutputMax > 0 {
+		parts = append(parts, fmt.Sprintf("out %d", m.OutputMax))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func chooseName(name, fallback string) string {
+	if strings.TrimSpace(name) == "" {
+		return fallback
+	}
+	return name
+}
+
+func shortURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	raw = strings.TrimPrefix(raw, "https://")
+	raw = strings.TrimPrefix(raw, "http://")
+	return raw
+}
+
+func jsonText(v any) string {
+	if v == nil {
+		return ""
+	}
+	switch value := v.(type) {
+	case map[string]string:
+		if len(value) == 0 {
+			return ""
+		}
+	case map[string]any:
+		if len(value) == 0 {
+			return ""
+		}
+	}
+	raw, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+func intText(v int) string {
+	if v <= 0 {
+		return ""
+	}
+	return strconv.Itoa(v)
+}
+
+func floatText(v float64) string {
+	if v <= 0 {
+		return ""
+	}
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+func parsePositive(raw string) int {
+	v, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || v < 0 {
+		return 0
+	}
+	return v
+}
+
+func parseTemperature(raw string) float64 {
+	v, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || v < 0 || v > 2 {
+		return 0
+	}
+	return v
+}

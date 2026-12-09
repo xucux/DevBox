@@ -1,0 +1,945 @@
+package lanchat
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	corestore "github.com/xucux/devbox/internal/core/store"
+)
+
+// bbolt 桶名；lanchat.db 与 data.db 完全隔离（D-24）。
+const (
+	bucketMessages = "messages"
+	bucketMsgIDs   = "msgids"
+	bucketConvs    = "convs"
+	bucketGroups   = "groups"
+	bucketSync     = "sync"
+	bucketSyncIDs  = "syncids"
+	bucketInbox    = "inbox"
+	bucketMeta     = "meta"
+
+	metaSeq        = "seq"
+	metaSyncCursor = "syncCursor"
+)
+
+var errNoChatStore = errors.New("聊天数据库不可用")
+
+// ChatStore 是 lanchat.db 的读写封装。
+//
+// 只做数据，不碰 UI；网络 goroutine 与窗口线程都会调用，bbolt 自己保证
+// 并发安全（单写多读）。
+type ChatStore struct {
+	db        *corestore.DB
+	self      string
+	pruneMu   sync.Mutex
+	lastPrune time.Time
+}
+
+// NewChatStore 构造存储；db 可为 nil（页面显示不可用）。
+func NewChatStore(db *corestore.DB, self string) *ChatStore {
+	return &ChatStore{db: db, self: self}
+}
+
+// Available 报告数据库是否可用。
+func (s *ChatStore) Available() bool { return s != nil && s.db != nil }
+
+// SaveMessage 保存一条消息并更新会话；已存在同 ID 时返回 false。
+func (s *ChatStore) SaveMessage(msg Message, incrementUnread bool) (bool, error) {
+	if !s.Available() {
+		return false, errNoChatStore
+	}
+	if msg.TS.IsZero() {
+		msg.TS = time.Now()
+	}
+	var inserted bool
+	err := s.db.Update(func(tx *corestore.Tx) error {
+		var err error
+		inserted, err = s.saveMessageTx(tx, msg, incrementUnread)
+		return err
+	})
+	return inserted, err
+}
+
+func (s *ChatStore) saveMessageTx(tx *corestore.Tx, msg Message, incrementUnread bool) (bool, error) {
+	messages, err := tx.CreateBucket(bucketMessages)
+	if err != nil {
+		return false, err
+	}
+	ids, err := tx.CreateBucket(bucketMsgIDs)
+	if err != nil {
+		return false, err
+	}
+	convs, err := tx.CreateBucket(bucketConvs)
+	if err != nil {
+		return false, err
+	}
+	if ids.Get(msg.ID) != nil {
+		return false, nil
+	}
+
+	raw, err := json.Marshal(msg)
+	if err != nil {
+		return false, fmt.Errorf("序列化消息失败: %w", err)
+	}
+	key := messageKey(msg)
+	if err := messages.Put(key, raw); err != nil {
+		return false, err
+	}
+	if err := ids.Put(msg.ID, []byte(key)); err != nil {
+		return false, err
+	}
+
+	conv := Conversation{ID: msg.ConvID, Kind: ConvKindDirect}
+	if GroupIDFromConv(msg.ConvID) != "" {
+		conv.Kind = ConvKindGroup
+	} else if strings.HasPrefix(msg.ConvID, "m:") {
+		conv.Kind = ConvKindDevice
+	}
+	if rawConv := convs.Get(msg.ConvID); rawConv != nil {
+		if err := json.Unmarshal(rawConv, &conv); err != nil {
+			conv = Conversation{ID: msg.ConvID, Kind: ConvKindDirect}
+		}
+	}
+	if conv.Kind == "" {
+		conv.Kind = ConvKindDirect
+	}
+	if title := s.convTitle(msg); title != "" {
+		conv.Title = title
+	}
+	if conv.LastAt.IsZero() || !msg.TS.Before(conv.LastAt) {
+		conv.LastText = previewText(msg)
+		conv.LastAt = msg.TS
+	}
+	if conv.UpdatedAt.IsZero() || msg.TS.After(conv.UpdatedAt) {
+		conv.UpdatedAt = msg.TS
+	}
+	if incrementUnread {
+		conv.Unread++
+	}
+	rawConv, err := json.Marshal(conv)
+	if err != nil {
+		return false, fmt.Errorf("序列化会话失败: %w", err)
+	}
+	if err := convs.Put(conv.ID, rawConv); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// Messages 返回某会话最近的 limit 条消息，按时间升序。
+func (s *ChatStore) Messages(convID string, limit int) ([]Message, error) {
+	if !s.Available() {
+		return nil, errNoChatStore
+	}
+	var out []Message
+	err := s.db.View(func(tx *corestore.Tx) error {
+		bucket := tx.Bucket(bucketMessages)
+		prefix := convID + "|"
+		return bucket.Each(func(key string, val []byte) error {
+			if !strings.HasPrefix(key, prefix) {
+				return nil
+			}
+			var msg Message
+			if err := json.Unmarshal(val, &msg); err == nil {
+				out = append(out, msg)
+			}
+			return nil
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[len(out)-limit:]
+	}
+	return out, nil
+}
+
+// Files 返回某会话的文件/图片消息，按时间倒序（最近的在前）。
+func (s *ChatStore) Files(convID string, limit int) ([]Message, error) {
+	if !s.Available() {
+		return nil, errNoChatStore
+	}
+	var out []Message
+	err := s.db.View(func(tx *corestore.Tx) error {
+		bucket := tx.Bucket(bucketMessages)
+		prefix := convID + "|"
+		return bucket.Each(func(key string, val []byte) error {
+			if !strings.HasPrefix(key, prefix) {
+				return nil
+			}
+			var msg Message
+			if err := json.Unmarshal(val, &msg); err == nil && msg.File != nil {
+				out = append(out, msg)
+			}
+			return nil
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	for left, right := 0, len(out)-1; left < right; left, right = left+1, right-1 {
+		out[left], out[right] = out[right], out[left]
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// Conversations 返回会话列表，最近更新的在前。
+func (s *ChatStore) Conversations() ([]Conversation, error) {
+	if !s.Available() {
+		return nil, errNoChatStore
+	}
+	var out []Conversation
+	err := s.db.View(func(tx *corestore.Tx) error {
+		return tx.Bucket(bucketConvs).Each(func(_ string, val []byte) error {
+			var conv Conversation
+			if err := json.Unmarshal(val, &conv); err == nil && conv.ID != "" {
+				out = append(out, conv)
+			}
+			return nil
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if !out[i].UpdatedAt.Equal(out[j].UpdatedAt) {
+			return out[i].UpdatedAt.After(out[j].UpdatedAt)
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
+}
+
+// EnsureConversation 创建空会话（设备互联的「文件传输助手」用），已存在则不动。
+func (s *ChatStore) EnsureConversation(conv Conversation) error {
+	if !s.Available() {
+		return errNoChatStore
+	}
+	return s.db.Update(func(tx *corestore.Tx) error {
+		bucket, err := tx.CreateBucket(bucketConvs)
+		if err != nil {
+			return err
+		}
+		if bucket.Get(conv.ID) != nil {
+			return nil
+		}
+		if conv.Kind == "" {
+			conv.Kind = ConvKindDirect
+		}
+		now := time.Now()
+		if conv.UpdatedAt.IsZero() {
+			conv.UpdatedAt = now
+		}
+		raw, err := json.Marshal(conv)
+		if err != nil {
+			return err
+		}
+		return bucket.Put(conv.ID, raw)
+	})
+}
+
+// SetConversationTitle 只更新会话标题，不动 UpdatedAt / LastText。
+//
+// 直聊标题是在消息落库时写死的；对方改昵称后没有新消息就不会刷新，
+// 列表与聊天头部会一直显示旧名字。窗口线程在每次渲染前用实时昵称校正。
+func (s *ChatStore) SetConversationTitle(convID, title string) error {
+	if !s.Available() || convID == "" || title == "" {
+		return nil
+	}
+	return s.db.Update(func(tx *corestore.Tx) error {
+		convs := tx.Bucket(bucketConvs)
+		raw := convs.Get(convID)
+		if raw == nil {
+			return nil
+		}
+		var conv Conversation
+		if err := json.Unmarshal(raw, &conv); err != nil {
+			return nil
+		}
+		if conv.Title == title {
+			return nil
+		}
+		conv.Title = title
+		updated, err := json.Marshal(conv)
+		if err != nil {
+			return err
+		}
+		return convs.Put(convID, updated)
+	})
+}
+
+// MarkRead 清除某个会话的未读数。
+func (s *ChatStore) MarkRead(convID string) error {
+	if !s.Available() {
+		return errNoChatStore
+	}
+	return s.db.Update(func(tx *corestore.Tx) error {
+		convs := tx.Bucket(bucketConvs)
+		raw := convs.Get(convID)
+		if raw == nil {
+			return nil
+		}
+		var conv Conversation
+		if err := json.Unmarshal(raw, &conv); err != nil {
+			return nil
+		}
+		if conv.Unread == 0 {
+			return nil
+		}
+		conv.Unread = 0
+		updated, err := json.Marshal(conv)
+		if err != nil {
+			return err
+		}
+		return convs.Put(convID, updated)
+	})
+}
+
+// AppendSyncRecord 由主节点调用：给消息分配全局序号并写入同步日志与收件箱。
+func (s *ChatStore) AppendSyncRecord(msg Message) (uint64, error) {
+	if !s.Available() {
+		return 0, errNoChatStore
+	}
+	var seq uint64
+	err := s.db.Update(func(tx *corestore.Tx) error {
+		syncBucket, err := tx.CreateBucket(bucketSync)
+		if err != nil {
+			return err
+		}
+		ids, err := tx.CreateBucket(bucketSyncIDs)
+		if err != nil {
+			return err
+		}
+		meta, err := tx.CreateBucket(bucketMeta)
+		if err != nil {
+			return err
+		}
+		inbox, err := tx.CreateBucket(bucketInbox)
+		if err != nil {
+			return err
+		}
+		if existing := ids.Get(msg.ID); existing != nil {
+			seq = parseUint(string(existing))
+			return nil
+		}
+		seq = parseUint(string(meta.Get(metaSeq))) + 1
+		payload, err := json.Marshal(msg)
+		if err != nil {
+			return err
+		}
+		record := SyncRecord{
+			Seq:     seq,
+			Kind:    "dm",
+			Entity:  msg.ID,
+			Scope:   "private:" + msg.To,
+			TS:      msg.TS.UnixMilli(),
+			Node:    msg.From,
+			Payload: payload,
+		}
+		raw, err := json.Marshal(record)
+		if err != nil {
+			return err
+		}
+		if err := syncBucket.Put(seqKey(seq), raw); err != nil {
+			return err
+		}
+		if err := ids.Put(msg.ID, []byte(strconv.FormatUint(seq, 10))); err != nil {
+			return err
+		}
+		if err := meta.Put(metaSeq, []byte(strconv.FormatUint(seq, 10))); err != nil {
+			return err
+		}
+		if msg.To != "" {
+			if err := inbox.Put(inboxKey(msg.To, seq), payload); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		s.maybePruneInbox(time.Now())
+	}
+	return seq, err
+}
+
+// maybePruneInbox 每小时最多清理一次过期收件箱，避免每条消息都扫全表。
+func (s *ChatStore) maybePruneInbox(now time.Time) {
+	s.pruneMu.Lock()
+	if !s.lastPrune.IsZero() && now.Sub(s.lastPrune) < time.Hour {
+		s.pruneMu.Unlock()
+		return
+	}
+	s.lastPrune = now
+	s.pruneMu.Unlock()
+	_ = s.PruneInbox(now.Add(-7 * 24 * time.Hour))
+}
+
+// PruneInbox 删除早于 cutoff 的离线收件箱条目（同步日志保留，供新节点追赶）。
+func (s *ChatStore) PruneInbox(cutoff time.Time) error {
+	if !s.Available() {
+		return errNoChatStore
+	}
+	return s.db.Update(func(tx *corestore.Tx) error {
+		inbox := tx.Bucket(bucketInbox)
+		var expired []string
+		err := inbox.Each(func(key string, val []byte) error {
+			var msg Message
+			if json.Unmarshal(val, &msg) == nil && !msg.TS.IsZero() && msg.TS.Before(cutoff) {
+				expired = append(expired, key)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		for _, key := range expired {
+			if err := inbox.Delete(key); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// RecordsSince 返回序号大于 since 的记录（最多 limit 条）与建议游标。
+func (s *ChatStore) RecordsSince(since uint64, limit int) ([]SyncRecord, uint64, error) {
+	if !s.Available() {
+		return nil, since, errNoChatStore
+	}
+	if limit <= 0 {
+		limit = 200
+	}
+	var records []SyncRecord
+	upto := since
+	err := s.db.View(func(tx *corestore.Tx) error {
+		bucket := tx.Bucket(bucketSync)
+		maxSeq := parseUint(string(tx.Bucket(bucketMeta).Get(metaSeq)))
+		stop := errors.New("stop")
+		iterErr := bucket.Each(func(key string, val []byte) error {
+			seq := parseUint(key)
+			if seq <= since {
+				return nil
+			}
+			if len(records) >= limit {
+				return stop
+			}
+			var record SyncRecord
+			if err := json.Unmarshal(val, &record); err != nil {
+				return nil
+			}
+			records = append(records, record)
+			if seq > upto {
+				upto = seq
+			}
+			return nil
+		})
+		if iterErr != nil && !errors.Is(iterErr, stop) {
+			return iterErr
+		}
+		if len(records) == 0 && maxSeq > upto {
+			upto = maxSeq
+		}
+		return nil
+	})
+	return records, upto, err
+}
+
+// ApplySync 应用主节点下发的记录，返回新的同步游标。
+//
+// 所有记录都会存一份副本（主节点故障后新主可续号）；只有 scope 指向本机的
+// 私聊才会写进会话与消息表，其他节点的私聊在界面上不可见。
+func (s *ChatStore) ApplySync(records []SyncRecord, upto uint64, self string) (uint64, error) {
+	if !s.Available() {
+		return 0, errNoChatStore
+	}
+	var cursor uint64
+	err := s.db.Update(func(tx *corestore.Tx) error {
+		syncBucket, err := tx.CreateBucket(bucketSync)
+		if err != nil {
+			return err
+		}
+		ids, err := tx.CreateBucket(bucketSyncIDs)
+		if err != nil {
+			return err
+		}
+		meta, err := tx.CreateBucket(bucketMeta)
+		if err != nil {
+			return err
+		}
+		cursor = parseUint(string(meta.Get(metaSyncCursor)))
+		maxSeq := parseUint(string(meta.Get(metaSeq)))
+		for _, record := range records {
+			raw, err := json.Marshal(record)
+			if err != nil {
+				continue
+			}
+			if err := syncBucket.Put(seqKey(record.Seq), raw); err != nil {
+				return err
+			}
+			if record.Entity != "" {
+				if err := ids.Put(record.Entity, []byte(strconv.FormatUint(record.Seq, 10))); err != nil {
+					return err
+				}
+			}
+			if record.Seq > maxSeq {
+				maxSeq = record.Seq
+			}
+			if record.Seq > cursor {
+				cursor = record.Seq
+			}
+			switch record.Kind {
+			case "dm":
+				if record.Scope != "private:"+self {
+					continue
+				}
+				var msg Message
+				if err := json.Unmarshal(record.Payload, &msg); err != nil {
+					continue
+				}
+				// 撤销是控制消息：只改目标消息的标记，不写消息表。
+				if msg.Kind == MsgKindRevoked {
+					if _, _, err := s.revokeMessageTx(tx, msg.Text, msg.From); err != nil {
+						return err
+					}
+					continue
+				}
+				if _, err := s.saveMessageTx(tx, msg, true); err != nil {
+					return err
+				}
+			case "gmsg":
+				var msg Message
+				if err := json.Unmarshal(record.Payload, &msg); err != nil {
+					continue
+				}
+				if msg.Kind == MsgKindRevoked {
+					// 群控制消息同样要求自己是成员，避免退群后还被远端改数据。
+					group, ok := groupTx(tx, GroupIDFromConv(msg.ConvID))
+					if !ok || !group.HasMember(self) {
+						continue
+					}
+					if _, _, err := s.revokeMessageTx(tx, msg.Text, msg.From); err != nil {
+						return err
+					}
+					continue
+				}
+				group, ok := groupTx(tx, GroupIDFromConv(msg.ConvID))
+				if !ok || !group.HasMember(self) {
+					continue
+				}
+				if _, err := s.saveMessageTx(tx, msg, true); err != nil {
+					return err
+				}
+			case "group":
+				var group Group
+				if err := json.Unmarshal(record.Payload, &group); err != nil {
+					continue
+				}
+				if err := s.saveGroupTx(tx, group); err != nil {
+					return err
+				}
+			}
+		}
+		if upto > cursor {
+			cursor = upto
+		}
+		if maxSeq < cursor {
+			maxSeq = cursor
+		}
+		if err := meta.Put(metaSyncCursor, []byte(strconv.FormatUint(cursor, 10))); err != nil {
+			return err
+		}
+		return meta.Put(metaSeq, []byte(strconv.FormatUint(maxSeq, 10)))
+	})
+	return cursor, err
+}
+
+// SyncCursor 返回本机已应用到哪一条同步记录。
+func (s *ChatStore) SyncCursor() (uint64, error) {
+	if !s.Available() {
+		return 0, errNoChatStore
+	}
+	var cursor uint64
+	err := s.db.View(func(tx *corestore.Tx) error {
+		cursor = parseUint(string(tx.Bucket(bucketMeta).Get(metaSyncCursor)))
+		return nil
+	})
+	return cursor, err
+}
+
+// MessageByID 按消息 ID 读取一条消息。
+func (s *ChatStore) MessageByID(id string) (Message, bool, error) {
+	if !s.Available() {
+		return Message{}, false, errNoChatStore
+	}
+	var msg Message
+	found := false
+	err := s.db.View(func(tx *corestore.Tx) error {
+		key := tx.Bucket(bucketMsgIDs).Get(id)
+		if key == nil {
+			return nil
+		}
+		raw := tx.Bucket(bucketMessages).Get(string(key))
+		if raw == nil {
+			return nil
+		}
+		if err := json.Unmarshal(raw, &msg); err != nil {
+			return err
+		}
+		found = true
+		return nil
+	})
+	return msg, found, err
+}
+
+// UpdateMessage 覆盖一条已存在的消息（文件进度/状态变化用）。
+func (s *ChatStore) UpdateMessage(msg Message) error {
+	if !s.Available() {
+		return errNoChatStore
+	}
+	return s.db.Update(func(tx *corestore.Tx) error {
+		key := tx.Bucket(bucketMsgIDs).Get(msg.ID)
+		if key == nil {
+			return fmt.Errorf("消息不存在: %s", msg.ID)
+		}
+		raw, err := json.Marshal(msg)
+		if err != nil {
+			return err
+		}
+		return tx.Bucket(bucketMessages).Put(string(key), raw)
+	})
+}
+
+// RevokeMessage 把本机发出的一条消息标记为已撤销，并同步刷新会话列表预览。
+//
+// 第二个返回值报告这次调用是否真的改变了状态（重复撤销 / 消息不存在时为 false），
+// 调用方据此决定要不要再广播一次。
+func (s *ChatStore) RevokeMessage(id string) (Message, bool, error) {
+	return s.revokeMessage(id, s.self)
+}
+
+// RevokeMessageBy 按控制消息声明的发送方撤销：只允许撤掉 by 自己发的消息。
+func (s *ChatStore) RevokeMessageBy(id, by string) (Message, bool, error) {
+	return s.revokeMessage(id, by)
+}
+
+func (s *ChatStore) revokeMessage(id, by string) (Message, bool, error) {
+	if !s.Available() {
+		return Message{}, false, errNoChatStore
+	}
+	var msg Message
+	var changed bool
+	err := s.db.Update(func(tx *corestore.Tx) error {
+		var err error
+		msg, changed, err = s.revokeMessageTx(tx, id, by)
+		return err
+	})
+	return msg, changed, err
+}
+
+// revokeMessageTx 在给定事务里完成撤销；消息不存在或不是 by 发的都静默忽略。
+func (s *ChatStore) revokeMessageTx(tx *corestore.Tx, id, by string) (Message, bool, error) {
+	if strings.TrimSpace(id) == "" {
+		return Message{}, false, nil
+	}
+	key := tx.Bucket(bucketMsgIDs).Get(id)
+	if key == nil {
+		return Message{}, false, nil
+	}
+	messages := tx.Bucket(bucketMessages)
+	raw := messages.Get(string(key))
+	if raw == nil {
+		return Message{}, false, nil
+	}
+	var msg Message
+	if err := json.Unmarshal(raw, &msg); err != nil {
+		return Message{}, false, err
+	}
+	if msg.Revoked {
+		return msg, false, nil
+	}
+	// 只能撤自己发的消息：控制消息可能来自任意节点，不能凭一条帧改别人的记录。
+	if by != "" && msg.From != by {
+		return Message{}, false, nil
+	}
+	msg.Revoked = true
+	updated, err := json.Marshal(msg)
+	if err != nil {
+		return Message{}, false, err
+	}
+	if err := messages.Put(string(key), updated); err != nil {
+		return Message{}, false, err
+	}
+	// 被撤销的就是会话最后一条时，列表预览同步改成撤回提示。
+	convs := tx.Bucket(bucketConvs)
+	if rawConv := convs.Get(msg.ConvID); rawConv != nil {
+		var conv Conversation
+		if json.Unmarshal(rawConv, &conv) == nil && !conv.LastAt.After(msg.TS) {
+			conv.LastText = previewRevoked
+			if body, err := json.Marshal(conv); err == nil {
+				if err := convs.Put(conv.ID, body); err != nil {
+					return msg, true, err
+				}
+			}
+		}
+	}
+	return msg, true, nil
+}
+
+// SaveGroup 保存群资料；只有成员才会在会话列表里看到它。
+func (s *ChatStore) SaveGroup(group Group) error {
+	if !s.Available() {
+		return errNoChatStore
+	}
+	group = normalizeGroup(group)
+	return s.db.Update(func(tx *corestore.Tx) error {
+		return s.saveGroupTx(tx, group)
+	})
+}
+
+// Group 读取群资料。
+func (s *ChatStore) Group(id string) (Group, bool, error) {
+	if !s.Available() {
+		return Group{}, false, errNoChatStore
+	}
+	var group Group
+	found := false
+	err := s.db.View(func(tx *corestore.Tx) error {
+		raw := tx.Bucket(bucketGroups).Get(id)
+		if raw == nil {
+			return nil
+		}
+		if err := json.Unmarshal(raw, &group); err != nil {
+			return err
+		}
+		found = true
+		return nil
+	})
+	return group, found, err
+}
+
+func (s *ChatStore) saveGroupTx(tx *corestore.Tx, group Group) error {
+	groups, err := tx.CreateBucket(bucketGroups)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(group)
+	if err != nil {
+		return fmt.Errorf("序列化群资料失败: %w", err)
+	}
+	if err := groups.Put(group.ID, raw); err != nil {
+		return err
+	}
+
+	convs, err := tx.CreateBucket(bucketConvs)
+	if err != nil {
+		return err
+	}
+	convID := GroupConvID(group.ID)
+	if !group.HasMember(s.self) {
+		// 退了群/被移出：只保留群资料副本，不再出现在会话列表。
+		return convs.Delete(convID)
+	}
+	conv := Conversation{ID: convID, Kind: ConvKindGroup}
+	if existing := convs.Get(convID); existing != nil {
+		_ = json.Unmarshal(existing, &conv)
+	}
+	conv.Kind = ConvKindGroup
+	conv.Title = group.Name
+	conv.Members = append([]string(nil), group.Members...)
+	if group.UpdatedAt.After(conv.UpdatedAt) {
+		conv.UpdatedAt = group.UpdatedAt
+	}
+	updated, err := json.Marshal(conv)
+	if err != nil {
+		return fmt.Errorf("序列化会话失败: %w", err)
+	}
+	return convs.Put(convID, updated)
+}
+
+// AppendGroupRecord 追加一次群资料变更（公开同步）。
+func (s *ChatStore) AppendGroupRecord(group Group) (uint64, error) {
+	return s.appendRecord("group", fmt.Sprintf("group:%s:%d", group.ID, group.Rev), "public", group)
+}
+
+// AppendGroupMessage 追加一条群消息（公开同步）。
+func (s *ChatStore) AppendGroupMessage(msg Message) (uint64, error) {
+	return s.appendRecord("gmsg", msg.ID, "public", msg)
+}
+
+// appendRecord 是私聊/群聊共用的同步日志写入。
+func (s *ChatStore) appendRecord(kind, entity, scope string, payload any) (uint64, error) {
+	if !s.Available() {
+		return 0, errNoChatStore
+	}
+	var seq uint64
+	err := s.db.Update(func(tx *corestore.Tx) error {
+		syncBucket, err := tx.CreateBucket(bucketSync)
+		if err != nil {
+			return err
+		}
+		ids, err := tx.CreateBucket(bucketSyncIDs)
+		if err != nil {
+			return err
+		}
+		meta, err := tx.CreateBucket(bucketMeta)
+		if err != nil {
+			return err
+		}
+		if existing := ids.Get(entity); existing != nil {
+			seq = parseUint(string(existing))
+			return nil
+		}
+		seq = parseUint(string(meta.Get(metaSeq))) + 1
+		rawPayload, err := json.Marshal(payload)
+		if err != nil {
+			return err
+		}
+		record := SyncRecord{
+			Seq:     seq,
+			Kind:    kind,
+			Entity:  entity,
+			Scope:   scope,
+			Rev:     time.Now().UnixMilli(),
+			TS:      time.Now().UnixMilli(),
+			Node:    s.self,
+			Payload: rawPayload,
+		}
+		raw, err := json.Marshal(record)
+		if err != nil {
+			return err
+		}
+		if err := syncBucket.Put(seqKey(seq), raw); err != nil {
+			return err
+		}
+		if err := ids.Put(entity, []byte(strconv.FormatUint(seq, 10))); err != nil {
+			return err
+		}
+		if err := meta.Put(metaSeq, []byte(strconv.FormatUint(seq, 10))); err != nil {
+			return err
+		}
+		return nil
+	})
+	return seq, err
+}
+
+// normalizeGroup 去重成员、补齐时间与版本。
+func normalizeGroup(group Group) Group {
+	group.Name = strings.TrimSpace(group.Name)
+	if group.Name == "" {
+		group.Name = "群聊"
+	}
+	seen := map[string]bool{}
+	members := make([]string, 0, len(group.Members))
+	for _, member := range group.Members {
+		member = strings.TrimSpace(member)
+		if member == "" || seen[member] {
+			continue
+		}
+		seen[member] = true
+		members = append(members, member)
+	}
+	group.Members = members
+	now := time.Now()
+	if group.CreatedAt.IsZero() {
+		group.CreatedAt = now
+	}
+	if group.UpdatedAt.IsZero() {
+		group.UpdatedAt = now
+	}
+	if group.Rev == 0 {
+		group.Rev = now.UnixMilli()
+	}
+	return group
+}
+
+func groupTx(tx *corestore.Tx, id string) (Group, bool) {
+	raw := tx.Bucket(bucketGroups).Get(id)
+	if raw == nil {
+		return Group{}, false
+	}
+	var group Group
+	if err := json.Unmarshal(raw, &group); err != nil {
+		return Group{}, false
+	}
+	return group, true
+}
+
+func (s *ChatStore) convTitle(msg Message) string {
+	// 群聊/设备会话标题由资料维护，消息不覆盖。
+	if GroupIDFromConv(msg.ConvID) != "" || strings.HasPrefix(msg.ConvID, "m:") {
+		return ""
+	}
+	peer, nick := msg.To, msg.ToNick
+	if msg.From != s.self {
+		peer, nick = msg.From, msg.FromNick
+	}
+	if strings.TrimSpace(nick) == "" {
+		nick = shortNode(peer)
+	}
+	return nick
+}
+
+func previewText(msg Message) string {
+	if msg.Revoked {
+		return previewRevoked
+	}
+	switch msg.Kind {
+	case MsgKindText:
+		text := strings.TrimSpace(msg.Text)
+		if hasStickerToken(text) {
+			return "[表情包]"
+		}
+		runes := []rune(text)
+		if len(runes) > 60 {
+			return string(runes[:60]) + "…"
+		}
+		return text
+	case MsgKindFile:
+		if msg.File != nil {
+			return "[文件] " + msg.File.Name
+		}
+		return "[文件]"
+	case MsgKindImage:
+		if msg.File != nil {
+			return "[图片] " + msg.File.Name
+		}
+		return "[图片]"
+	default:
+		return ""
+	}
+}
+
+func messageKey(msg Message) string {
+	return fmt.Sprintf("%s|%020d|%s", msg.ConvID, msg.TS.UnixNano(), msg.ID)
+}
+
+func seqKey(seq uint64) string { return fmt.Sprintf("%020d", seq) }
+
+func inboxKey(nodeID string, seq uint64) string {
+	return fmt.Sprintf("%s|%020d", nodeID, seq)
+}
+
+func parseUint(raw string) uint64 {
+	value, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return value
+}
+
+func shortNode(nodeID string) string {
+	if len(nodeID) <= 8 {
+		return nodeID
+	}
+	return nodeID[:8]
+}

@@ -1,0 +1,44 @@
+# 构建产物
+/build/
+/dist/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# 依赖与工具
+/vendor/
+node_modules/
+
+# 日志与临时文件
+*.log
+logs/
+tmp/
+.cache/
+
+# 编辑器
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# 本地环境
+.env
+.env.local
+
+# 更新签名私钥：只存本机与 GitHub Secret，绝不入库
+/update.key
+*.key
+
+# 表情包源图（9 张 6×4 宫格 JPG，约 36MB）：切好的小图在 assets/sticker/，源图不入库
+/表情包/
+.trae
+.screenshots/
+# Agent 本地记忆（保留在磁盘，不入库）
+.workbuddy/
+fixdoc

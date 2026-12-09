@@ -1,0 +1,195 @@
+package lanchat
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// 会话类型。
+const (
+	ConvKindDirect = "direct"
+	ConvKindGroup  = "group"
+	ConvKindDevice = "device"
+)
+
+// 消息类型与状态。
+const (
+	MsgKindText  = "text"
+	MsgKindFile  = "file"
+	MsgKindImage = "image"
+	// MsgKindRevoked 是撤销控制消息：Text 存被撤销消息的 ID，本身不落消息表。
+	MsgKindRevoked = "revoked"
+
+	MsgStateSent    = "sent"
+	MsgStateFailed  = "failed"
+	MsgStateReceive = "received"
+)
+
+// revokeWindow 是允许撤销的时间窗口：超过后气泡菜单不再出现「撤销」。
+const revokeWindow = time.Minute
+
+// previewRevoked 是会话列表里已撤销消息的预览文案，与 "[文件]"/"[图片]" 风格一致。
+const previewRevoked = "[消息已撤回]"
+
+// 文件传输状态。
+const (
+	FileStateOffered   = "offered"
+	FileStateReceiving = "receiving"
+	FileStateDone      = "done"
+	FileStateRejected  = "rejected"
+	FileStateCanceled  = "canceled"
+	FileStateFailed    = "failed"
+)
+
+// FileMeta 是消息附带的文件/图片信息。
+//
+// LocalPath 只在发送方与下载完成后的接收方本地有意义；发送到网络前必须清空。
+type FileMeta struct {
+	Name      string `json:"name"`
+	Size      int64  `json:"size"`
+	MIME      string `json:"mime,omitempty"`
+	SHA256    string `json:"sha256,omitempty"`
+	Width     int    `json:"width,omitempty"`
+	Height    int    `json:"height,omitempty"`
+	Thumb     []byte `json:"thumb,omitempty"`
+	State     string `json:"state"`
+	Received  int64  `json:"received,omitempty"`
+	LocalPath string `json:"localPath,omitempty"`
+	// ReceiptPeers / ReceiptFailedPeers 只在发送方本地有意义：记录已回执的接收方。
+	// 群聊按节点去重计数；发送到网络前必须清空。
+	ReceiptPeers       []string `json:"receiptPeers,omitempty"`
+	ReceiptFailedPeers []string `json:"receiptFailedPeers,omitempty"`
+}
+
+// Message 是一条聊天消息。
+//
+// FromNick/ToNick 随消息一起走：接收方无需先拿到通讯录也能显示历史标题；
+// 匿名模式下发送方会把昵称留空。
+type Message struct {
+	ID       string    `json:"id"`
+	ConvID   string    `json:"convId"`
+	From     string    `json:"from"`
+	FromNick string    `json:"fromNick,omitempty"`
+	To       string    `json:"to,omitempty"`
+	ToNick   string    `json:"toNick,omitempty"`
+	Kind     string    `json:"kind"`
+	Text     string    `json:"text,omitempty"`
+	File     *FileMeta `json:"file,omitempty"`
+	// ReplyTo 是引用回复的快照：原消息删除后仍能显示引用块。
+	ReplyToID   string    `json:"replyToId,omitempty"`
+	ReplyToNick string    `json:"replyToNick,omitempty"`
+	ReplyToText string    `json:"replyToText,omitempty"`
+	TS          time.Time `json:"ts"`
+	State       string    `json:"state"`
+	// Revoked 表示发送方已撤销这条消息：界面只显示提示语，不再展示正文与附件。
+	Revoked bool `json:"revoked,omitempty"`
+}
+
+// Conversation 是会话列表的一项。
+type Conversation struct {
+	ID        string    `json:"id"`
+	Kind      string    `json:"kind"`
+	Title     string    `json:"title"`
+	Members   []string  `json:"members,omitempty"`
+	Unread    int       `json:"unread"`
+	LastText  string    `json:"lastText,omitempty"`
+	LastAt    time.Time `json:"lastAt,omitempty"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// Group 是一个群聊资料。Rev 由主节点在落同步日志时盖章，用于覆盖旧版本。
+//
+// Owner 是群主（建群者）；Announcement 是群公告，仅群主可改。
+// Disbanded 只用于记录“群已解散”的墓碑，成员列表会被清空，会话随之隐藏。
+type Group struct {
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	Owner        string    `json:"owner"`
+	Announcement string    `json:"announcement,omitempty"`
+	Members      []string  `json:"members"`
+	Disbanded    bool      `json:"disbanded,omitempty"`
+	CreatedAt    time.Time `json:"createdAt"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+	Rev          int64     `json:"rev"`
+}
+
+// 群操作类型。
+const (
+	GroupOpCreate   = "create"
+	GroupOpInvite   = "invite"
+	GroupOpLeave    = "leave"
+	GroupOpRename   = "rename"
+	GroupOpAnnounce = "announce"
+	GroupOpKick     = "kick"
+	GroupOpDisband  = "disband"
+)
+
+// IsOwner 报告 nodeID 是否是群主。
+func (g Group) IsOwner(nodeID string) bool { return g.Owner != "" && g.Owner == nodeID }
+
+// GroupConvID 返回群会话 ID。
+func GroupConvID(groupID string) string { return "g:" + groupID }
+
+// GroupIDFromConv 从群会话 ID 取群 ID；不是群会话时返回空。
+func GroupIDFromConv(convID string) string {
+	if len(convID) < 3 || convID[:2] != "g:" {
+		return ""
+	}
+	return convID[2:]
+}
+
+// HasMember 报告 nodeID 是否在成员列表里。
+func (g Group) HasMember(nodeID string) bool {
+	for _, member := range g.Members {
+		if member == nodeID {
+			return true
+		}
+	}
+	return false
+}
+
+// SyncRecord 是一条可同步记录。
+//
+// Scope 为 public 或 private:<nodeId>；私聊记录只允许收件人应用到会话，
+// 其他节点仅保存副本用于主节点故障后的恢复。
+type SyncRecord struct {
+	Seq     uint64          `json:"seq"`
+	Kind    string          `json:"kind"` // dm | group | profile（P11.3 扩展）
+	Entity  string          `json:"entity"`
+	Scope   string          `json:"scope"`
+	Rev     int64           `json:"rev"`
+	TS      int64           `json:"ts"`
+	Node    string          `json:"node"`
+	Deleted bool            `json:"deleted,omitempty"`
+	Payload json.RawMessage `json:"payload"`
+}
+
+// DirectConvID 生成两点会话的稳定 ID（顺序无关）。
+func DirectConvID(a, b string) string {
+	if a > b {
+		a, b = b, a
+	}
+	return "d:" + a + ":" + b
+}
+
+// DirectPeerID 从两点会话 ID 里取出对方的 nodeId；不是两点会话时返回空。
+func DirectPeerID(convID, self string) string {
+	if len(convID) < 3 || convID[:2] != "d:" {
+		return ""
+	}
+	rest := convID[2:]
+	for i := 0; i < len(rest); i++ {
+		if rest[i] != ':' {
+			continue
+		}
+		left, right := rest[:i], rest[i+1:]
+		if left == self {
+			return right
+		}
+		if right == self {
+			return left
+		}
+		return ""
+	}
+	return ""
+}

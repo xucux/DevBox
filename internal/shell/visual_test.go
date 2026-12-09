@@ -1,0 +1,330 @@
+//go:build visual
+
+// 本文件只在 -tags visual 时编译，用于把外壳渲染成 PNG 做人工目检：
+//
+//	go test -tags visual -count=1 ./internal/shell -run 'TestRender' -v
+//
+// 输出到 build/：shell.png（编辑态）、shell-preview.png（预览态）、
+// palette-<配色>-<明暗>.png（配色巡检）。可用 SHOT_OUT 指定主截图路径。
+package shell_test
+
+import (
+	"fmt"
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/headless"
+	"github.com/vivaui/viva/ui"
+
+	"github.com/xucux/devbox/internal/core"
+	"github.com/xucux/devbox/internal/core/handoff"
+	"github.com/xucux/devbox/internal/feature/notes"
+	"github.com/xucux/devbox/internal/feature/recommend"
+	"github.com/xucux/devbox/internal/feature/sticky"
+	"github.com/xucux/devbox/internal/kit"
+	"github.com/xucux/devbox/internal/platform/caps"
+	"github.com/xucux/devbox/internal/shell"
+)
+
+// writeShot 把当前帧写成 PNG。
+func writeShot(t *testing.T, session *headless.Session, path string) {
+	t.Helper()
+	img, err := session.Image()
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if err := png.Encode(file, img); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("截图已写入 %s（%v）", path, img.Bounds())
+}
+
+func modeOf(dark bool) kit.Mode {
+	if dark {
+		return kit.ModeDark
+	}
+	return kit.ModeLight
+}
+
+// openShell 起一个带示例笔记的外壳会话。
+func openShell(t *testing.T, themeID kit.ThemeID, dark bool) *headless.Session {
+	t.Helper()
+
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	root := t.TempDir()
+	store, err := notes.NewStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Write("work/api-约定.md", "# API 约定\n\n- 参数用 camelCase\n- 错误码统一 `{code, message}`\n\n```go\nfunc Hello() {}\n```\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Write("随手记.md", "今天先把笔记页做出来\n"); err != nil {
+		t.Fatal(err)
+	}
+
+	devCfg := core.Default()
+	notesFeature := notes.New(notes.Deps{Store: store, I18n: i18n, Cfg: devCfg})
+
+	// 便签示例：三条不同颜色，其中一条置顶。
+	stickyStore, err := sticky.Open(filepath.Join(root, "stickies.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for idx, sample := range []struct {
+		text  string
+		color string
+		pin   bool
+	}{
+		{"周三前把剪贴板监控的轮询间隔定下来", "amber", true},
+		{"记得给 mini 面板加透明度滑杆", "blue", false},
+		{"跟老王确认路由表增删要不要提权", "green", false},
+	} {
+		note := stickyStore.Add()
+		note.Text = sample.text
+		note.Color = sample.color
+		note.Pinned = sample.pin
+		stickyStore.Touch(note)
+		_ = idx
+	}
+	if err := stickyStore.Save(); err != nil {
+		t.Fatal(err)
+	}
+	stickyFeature := sticky.New(sticky.Deps{Store: stickyStore, I18n: i18n})
+	handoff.Register("notes", notesFeature) // 让「转笔记」入口按真实装配出现
+
+	sh := shell.New(shell.Deps{
+		Views:      map[string]shell.View{"notes": notesFeature, "sticky": stickyFeature},
+		I18n:       i18n,
+		ThemeID:    themeID,
+		Mode:       modeOf(dark),
+		SystemDark: dark,
+		Caps:       caps.Caps{MultiWindow: true, TransparentWindow: true, ElevatedLaunch: true},
+		Version:    "0.1.1",
+		OS:         "windows",
+	})
+
+	page := ui.NewPage(ui.PageConfig{View: sh.View, Theme: sh.Theme()})
+	cfg := ui.Configure(page, app.Config{Title: "DevBox", Width: 1180, Height: 760})
+
+	session, err := headless.Open(cfg, nil, headless.Options{Scale: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(session.Close)
+	return session
+}
+
+func buildDir(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join("..", "..", "build")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestRenderShell(t *testing.T) {
+	session := openShell(t, kit.ThemeDeepSeek, true)
+
+	out := os.Getenv("SHOT_OUT")
+	if out == "" {
+		out = filepath.Join(buildDir(t), "shell.png")
+	}
+	writeShot(t, session, out)
+
+	// 再截一张预览态：Markdown 块级渲染是这一期最容易出问题的地方。
+	if err := session.ClickLabel("API 约定"); err != nil {
+		t.Logf("没点到示例笔记: %v", err)
+	}
+	if err := session.ClickLabel("预览"); err != nil {
+		t.Logf("没点到「预览」按钮: %v", err)
+		return
+	}
+	writeShot(t, session, strings.TrimSuffix(out, ".png")+"-preview.png")
+
+	// 便签页单独出一张：卡片底色、色块、置顶态都靠肉眼确认。
+	if err := session.ClickLabel("便签"); err != nil {
+		t.Logf("没点到「便签」导航: %v", err)
+		return
+	}
+	writeShot(t, session, filepath.Join(buildDir(t), "sticky.png"))
+}
+
+// TestRenderSettings 单独渲染设置弹窗：左右布局、配色行与分段控件的间距靠截图确认。
+func TestRenderSettings(t *testing.T) {
+	dir := buildDir(t)
+	for _, tc := range []struct {
+		name string
+		dark bool
+	}{
+		{"dark", true},
+		{"light", false},
+	} {
+		session := openShell(t, kit.ThemeDeepSeek, tc.dark)
+		if err := session.ClickLabel("设置"); err != nil {
+			t.Fatalf("没点到「设置」入口: %v", err)
+		}
+		// 弹窗是新叠上来的一层，带淡入动画：把虚拟时钟推过动画时长再截，否则截到的是透明的一帧。
+		if err := session.Wait(400 * time.Millisecond); err != nil {
+			t.Fatal(err)
+		}
+		writeShot(t, session, filepath.Join(dir, "settings-"+tc.name+".png"))
+	}
+}
+
+// TestRenderPalettes 把 4 套配色 × 明暗各出一张图，用于确认「换配色」真的换了观感，
+// 而不是只有按钮颜色动了一下。
+func TestRenderPalettes(t *testing.T) {
+	dir := buildDir(t)
+	for _, dark := range []bool{true, false} {
+		for _, id := range kit.ThemeIDs() {
+			session := openShell(t, id, dark)
+			mode := "light"
+			if dark {
+				mode = "dark"
+			}
+			writeShot(t, session, filepath.Join(dir, "palette-"+string(id)+"-"+mode+".png"))
+		}
+	}
+}
+
+// TestRenderPanel 单独渲染迷你面板：尺寸小、元素密，靠截图确认不溢出。
+//
+// 页面底色用洋红模拟「桌面」：面板是逐像素透明窗口，纸面若没盖住整个窗口，
+// 100% 不透明度下仍会看到洋红漏出来（G5 反馈过的问题）。
+func TestRenderPanel(t *testing.T) {
+	for _, opacity := range []float32{1.0, 0.5} {
+		renderPanel(t, opacity, filepath.Join(buildDir(t), fmt.Sprintf("panel-%d.png", int(opacity*100))))
+	}
+}
+
+func renderPanel(t *testing.T, opacity float32, out string) {
+	t.Helper()
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := sticky.Open(filepath.Join(t.TempDir(), "stickies.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sample := range []struct{ text, color string }{
+		{"周三前把剪贴板轮询间隔定下来", "amber"},
+		{"mini 面板要能拖动、要记住位置", "blue"},
+	} {
+		n := store.Add()
+		n.Text = sample.text
+		n.Color = sample.color
+		store.Touch(n)
+	}
+	if err := store.Save(); err != nil {
+		t.Fatal(err)
+	}
+
+	panel := sticky.NewPanel(sticky.PanelDeps{
+		Store:      store,
+		I18n:       i18n,
+		Opacity:    opacity,
+		OnOpenMain: func() {},
+	})
+	theme := kit.Build(kit.ThemeDeepSeek, true)
+	magenta := gfx.RGB(255, 0, 255)
+	page := ui.NewPage(ui.PageConfig{View: panel.View, Theme: &theme, Background: &magenta})
+	cfg := ui.Configure(page, app.Config{Title: "panel", Width: 340, Height: 460})
+
+	session, err := headless.Open(cfg, nil, headless.Options{Scale: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(session.Close)
+	writeShot(t, session, out)
+}
+
+// TestRenderSettingsGeneral 渲染设置里的「通用」分类：开机自启开关的排版与说明文字。
+func TestRenderSettingsGeneral(t *testing.T) {
+	session := openShell(t, kit.ThemeDeepSeek, false)
+	if err := session.ClickLabel("设置"); err != nil {
+		t.Fatalf("没点到「设置」入口: %v", err)
+	}
+	if err := session.ClickLabel("通用"); err != nil {
+		t.Fatalf("没点到「通用」分类: %v", err)
+	}
+	if err := session.Wait(400 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	writeShot(t, session, filepath.Join(buildDir(t), "settings-general.png"))
+}
+
+// TestRenderSettingsClipboard 单独渲染设置里的「剪贴板」分类：控件排布、步进器与
+// 开关的观感都要肉眼确认。侧栏也有同名「剪贴板」，这里靠 ClickLabel 的遮挡过滤
+// 选弹窗里那一个（页面在遮罩下算 covered）。
+func TestRenderSettingsClipboard(t *testing.T) {
+	session := openShell(t, kit.ThemeDeepSeek, true)
+	if err := session.ClickLabel("设置"); err != nil {
+		t.Fatalf("没点到「设置」入口: %v", err)
+	}
+	if err := session.ClickLabel("剪贴板"); err != nil {
+		t.Fatalf("没点到「剪贴板」分类: %v", err)
+	}
+	if err := session.Wait(400 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	writeShot(t, session, filepath.Join(buildDir(t), "settings-clipboard.png"))
+}
+
+// TestRenderRecommendChrome 目检「推荐软件」页的外壳装饰：侧栏品牌块、
+// 页面标题行（模块名 + 计划迭代）与主题标识都已移除，内容直接从窗口顶部开始。
+func TestRenderRecommendChrome(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	page := recommend.New(recommend.Deps{I18n: i18n, CacheDir: root, Cfg: &core.Config{}})
+	sh := shell.New(shell.Deps{
+		I18n: i18n, ThemeID: kit.ThemeDeepSeek, Mode: kit.ModeDark,
+		Views: map[string]shell.View{"recommend": page},
+	})
+	sh.Navigate("recommend")
+
+	uiPage := ui.NewPage(ui.PageConfig{View: sh.View, Theme: sh.Theme()})
+	cfg := ui.Configure(uiPage, app.Config{
+		Title: "DevBox", Width: 1180, Height: 760,
+		WindowMode: app.WindowCustomTitlebar, TitlebarHeight: shell.TitlebarHeight,
+	})
+	session, err := headless.Open(cfg, nil, headless.Options{Scale: 1})
+	if err != nil {
+		t.Fatalf("无头会话打开失败: %v", err)
+	}
+	t.Cleanup(session.Close)
+	for i := 0; i < 3; i++ {
+		if err := session.Frame(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, gone := range []string{"开发盒子", "计划迭代", "NVIDIA"} {
+		if session.HasText(gone) {
+			t.Errorf("推荐软件页不该再出现 %q", gone)
+		}
+	}
+	if !session.HasText("开源项目") {
+		t.Error("推荐软件正文没有渲染")
+	}
+	writeShot(t, session, filepath.Join(buildDir(t), "recommend-clean.png"))
+}

@@ -1,0 +1,67 @@
+{
+  "category": "docker",
+  "version": 1,
+  "groups": [
+    {
+      "name": "容器",
+      "items": [
+        {"id": "docker-ps", "title": "查看运行中容器", "cmd": "docker ps", "desc": "加 -a 查看全部", "tags": ["容器", "列表"]},
+        {"id": "docker-run", "title": "运行一次性容器", "cmd": "docker run --rm -it alpine sh", "desc": "退出即删除", "tags": ["run", "交互"]},
+        {"id": "docker-run-port", "title": "端口映射运行", "cmd": "docker run -d -p 8080:80 --name web nginx:alpine", "desc": "宿主 8080 → 容器 80", "tags": ["run", "端口"]},
+        {"id": "docker-exec", "title": "进入运行中容器", "cmd": "docker exec -it web sh", "desc": "不重启容器", "tags": ["exec", "shell"]},
+        {"id": "docker-logs", "title": "跟随日志", "cmd": "docker logs -f --tail 200 web", "desc": "只看最后 200 行再跟随", "tags": ["logs", "日志"]},
+        {"id": "docker-stop", "title": "停止容器", "cmd": "docker stop web", "desc": "先 SIGTERM 再 SIGKILL", "tags": ["stop"]},
+        {"id": "docker-rm", "title": "删除容器", "cmd": "docker rm -f web", "desc": "强制删除运行中容器", "tags": ["删除", "容器"]},
+        {"id": "docker-cp", "title": "拷出文件", "cmd": "docker cp web:/app/log.txt .", "desc": "容器 → 宿主机", "tags": ["复制", "文件"]},
+        {"id": "docker-inspect", "title": "查看容器详情", "cmd": "docker inspect web --format '{{.NetworkSettings.IPAddress}}'", "desc": "取容器 IP", "tags": ["inspect", "网络"]},
+        {"id": "docker-stats", "title": "实时资源占用", "cmd": "docker stats", "desc": "Ctrl+C 退出", "tags": ["stats", "资源"]}
+      ]
+    },
+    {
+      "name": "镜像",
+      "items": [
+        {"id": "docker-images", "title": "列出镜像", "cmd": "docker images", "desc": "含悬空镜像加 -a", "tags": ["镜像", "列表"]},
+        {"id": "docker-pull", "title": "拉取镜像", "cmd": "docker pull redis:7-alpine", "desc": "指定标签，避免 latest", "tags": ["pull", "镜像"]},
+        {"id": "docker-build", "title": "构建镜像", "cmd": "docker build -t myapp:dev .", "desc": "当前目录 Dockerfile", "tags": ["build", "镜像"]},
+        {"id": "docker-build-nocache", "title": "无缓存构建", "cmd": "docker build --no-cache -t myapp:dev .", "desc": "排查缓存问题", "tags": ["build", "缓存"]},
+        {"id": "docker-tag", "title": "打标签", "cmd": "docker tag myapp:dev registry.example.com/myapp:1.0", "desc": "推送前准备", "tags": ["tag", "镜像"]},
+        {"id": "docker-push", "title": "推送镜像", "cmd": "docker push registry.example.com/myapp:1.0", "desc": "需先 docker login", "tags": ["push", "镜像"]},
+        {"id": "docker-save", "title": "导出镜像", "cmd": "docker save -o myapp.tar myapp:dev", "desc": "离线分发", "tags": ["save", "导出"]},
+        {"id": "docker-load", "title": "导入镜像", "cmd": "docker load -i myapp.tar", "desc": "配合 save", "tags": ["load", "导入"]}
+      ]
+    },
+    {
+      "name": "网络与卷",
+      "items": [
+        {"id": "docker-network-ls", "title": "网络列表", "cmd": "docker network ls", "desc": "bridge/host/none 等", "tags": ["network", "列表"]},
+        {"id": "docker-network-create", "title": "创建网络", "cmd": "docker network create app-net", "desc": "容器间按名称互访", "tags": ["network", "创建"]},
+        {"id": "docker-network-inspect", "title": "网络详情", "cmd": "docker network inspect app-net", "desc": "查看已连容器与子网", "tags": ["network", "inspect"]},
+        {"id": "docker-volume-ls", "title": "卷列表", "cmd": "docker volume ls", "desc": "命名卷", "tags": ["volume", "列表"]},
+        {"id": "docker-volume-create", "title": "创建卷", "cmd": "docker volume create app-data", "desc": "持久化数据", "tags": ["volume", "创建"]},
+        {"id": "docker-volume-inspect", "title": "卷挂载点", "cmd": "docker volume inspect app-data --format '{{.Mountpoint}}'", "desc": "宿主机实际路径", "tags": ["volume", "inspect"]}
+      ]
+    },
+    {
+      "name": "Compose",
+      "items": [
+        {"id": "docker-compose-up", "title": "后台启动", "cmd": "docker compose up -d", "desc": "读取当前目录 compose.yaml", "tags": ["compose", "启动"]},
+        {"id": "docker-compose-build", "title": "重建并启动", "cmd": "docker compose up -d --build", "desc": "改了 Dockerfile 后用", "tags": ["compose", "build"]},
+        {"id": "docker-compose-down", "title": "停止并删除", "cmd": "docker compose down", "desc": "加 -v 连卷一起删", "tags": ["compose", "停止"]},
+        {"id": "docker-compose-logs", "title": "服务日志", "cmd": "docker compose logs -f --tail 100", "desc": "所有服务", "tags": ["compose", "日志"]},
+        {"id": "docker-compose-ps", "title": "服务状态", "cmd": "docker compose ps", "desc": "端口与健康状态", "tags": ["compose", "状态"]},
+        {"id": "docker-compose-exec", "title": "进入服务", "cmd": "docker compose exec web sh", "desc": "按服务名", "tags": ["compose", "exec"]}
+      ]
+    },
+    {
+      "name": "清理与排查",
+      "items": [
+        {"id": "docker-prune", "title": "清理无用资源", "cmd": "docker system prune -af --volumes", "desc": "危险：连卷一起删", "tags": ["清理", "prune"]},
+        {"id": "docker-df", "title": "磁盘占用", "cmd": "docker system df", "desc": "镜像/容器/卷/缓存", "tags": ["磁盘", "占用"]},
+        {"id": "docker-inspect-health", "title": "健康检查", "cmd": "docker inspect --format '{{json .State.Health}}' web", "desc": "查看健康探针结果", "tags": ["health", "inspect"]},
+        {"id": "docker-events", "title": "实时事件", "cmd": "docker events --filter type=container", "desc": "启动/退出/OOM 等", "tags": ["events", "排查"]},
+        {"id": "docker-top", "title": "容器内进程", "cmd": "docker top web", "desc": "不进入容器", "tags": ["top", "进程"]},
+        {"id": "docker-diff", "title": "容器文件改动", "cmd": "docker diff web", "desc": "排查临时改动", "tags": ["diff", "排查"]}
+      ]
+    }
+  ]
+}

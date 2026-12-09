@@ -1,0 +1,157 @@
+// Package aichat 是 AI 助手页：供应商配置、聊天与快速翻译。
+//
+// 供应商密钥只进系统密钥链；配置里只留 KeyRef（见 core.AIChatConfig）。
+package aichat
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/xucux/devbox/internal/core"
+)
+
+// 页面子 tab。
+const (
+	tabChat = iota
+	tabTranslate
+	tabProviders
+)
+
+// secretService 是系统密钥链里的服务名；account 使用供应商的 KeyRef（默认 slug）。
+const secretService = "DevBox AIChat"
+
+// 消息角色。
+const (
+	roleUser      = "user"
+	roleAssistant = "assistant"
+)
+
+// Message 是一条会话消息，只存在内存里（P6 不落盘）。
+type Message struct {
+	ID      string
+	Role    string
+	Content string
+	// Error 表示这条助手消息是一次失败；Stopped 表示用户中途停止。
+	Error   bool
+	Stopped bool
+	At      time.Time
+}
+
+// newID 生成带前缀的本地唯一标识。
+func newID(prefix string) string {
+	var raw [8]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return fmt.Sprintf("%s_%d", prefix, time.Now().UnixNano())
+	}
+	return prefix + "_" + hex.EncodeToString(raw[:])
+}
+
+// keyAccount 返回供应商在密钥链里的条目名。
+func keyAccount(p core.AIProvider) string {
+	if account := strings.TrimSpace(p.KeyRef); account != "" {
+		return account
+	}
+	return strings.TrimSpace(p.Slug)
+}
+
+// findProvider 按 ID 找供应商，返回配置切片下标；找不到返回 -1。
+func findProvider(cfg *core.Config, id string) int {
+	if cfg == nil || id == "" {
+		return -1
+	}
+	for idx := range cfg.AIChat.Providers {
+		if cfg.AIChat.Providers[idx].ID == id {
+			return idx
+		}
+	}
+	return -1
+}
+
+// findModel 在供应商里按模型 ID 找模型。
+func findModel(p core.AIProvider, modelID string) (core.AIModel, bool) {
+	for _, m := range p.Models {
+		if m.ID == modelID {
+			return m, true
+		}
+	}
+	return core.AIModel{}, false
+}
+
+// firstModel 返回供应商的第一个模型。
+func firstModel(p core.AIProvider) (core.AIModel, bool) {
+	if len(p.Models) == 0 {
+		return core.AIModel{}, false
+	}
+	return p.Models[0], true
+}
+
+// providerLabels 返回供应商下拉框的选项与对应 ID。
+func providerLabels(providers []core.AIProvider) ([]string, []string) {
+	labels := make([]string, 0, len(providers))
+	ids := make([]string, 0, len(providers))
+	for _, p := range providers {
+		if !p.Enabled {
+			continue
+		}
+		labels = append(labels, p.Name)
+		ids = append(ids, p.ID)
+	}
+	return labels, ids
+}
+
+// modelLabels 返回某个供应商的模型下拉框选项与对应 ID。
+func modelLabels(p core.AIProvider) ([]string, []string) {
+	labels := make([]string, 0, len(p.Models))
+	ids := make([]string, 0, len(p.Models))
+	for _, m := range p.Models {
+		name := strings.TrimSpace(m.Name)
+		if name == "" {
+			name = m.ID
+		}
+		labels = append(labels, name)
+		ids = append(ids, m.ID)
+	}
+	return labels, ids
+}
+
+// indexOf 返回字符串在切片里的下标；找不到返回 0（下拉框的默认值）。
+func indexOf(list []string, value string) int {
+	for idx, v := range list {
+		if v == value {
+			return idx
+		}
+	}
+	return 0
+}
+
+// chatMessages 把当前会话转换成请求消息；跳过失败的助手消息与空内容。
+func chatMessages(messages []Message) []ChatMessage {
+	out := make([]ChatMessage, 0, len(messages))
+	for _, m := range messages {
+		if m.Error || m.Stopped {
+			continue
+		}
+		content := strings.TrimSpace(m.Content)
+		if content == "" {
+			continue
+		}
+		out = append(out, ChatMessage{Role: m.Role, Content: content})
+	}
+	return out
+}
+
+// defaultTargets 是快速翻译的常见目标语言。
+func defaultTargets() []string { return []string{"中文", "English", "日本語"} }
+
+// fillPrompt 把提示词里的 {target} / {text} 替换成实际内容。
+func fillPrompt(prompt, target, text string) string {
+	if strings.TrimSpace(prompt) == "" {
+		prompt = core.DefaultTranslatePrompt
+	}
+	prompt = strings.ReplaceAll(prompt, "{target}", target)
+	prompt = strings.ReplaceAll(prompt, "{text}", text)
+	return prompt
+}

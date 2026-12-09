@@ -1,0 +1,324 @@
+// Package notes 是 Markdown 笔记：磁盘上的 .md 文件就是唯一真相（决策 D-01）。
+//
+// 不建索引库：列表靠扫描目录得到，几百个文件是毫秒级；这样用户用任何编辑器
+// 改文件、增删目录，DevBox 都不会和磁盘上的现实脱节。
+package notes
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/xucux/devbox/internal/core"
+)
+
+// MaxNoteBytes 是单篇笔记的软上限：超过后界面提示只读预览（避免每帧全量写盘）。
+const MaxNoteBytes = 2 << 20 // 2 MiB
+
+// Note 是列表里的一条。
+type Note struct {
+	Rel     string // 相对 root 的路径，用 / 分隔（跨平台稳定）
+	Title   string // 首个非空行（去掉 #），没有则用文件名
+	Group   string // 所在目录（"/" 分隔），根目录为空串
+	Size    int64
+	ModTime time.Time
+}
+
+// Store 是笔记目录的读写入口。
+type Store struct {
+	root string
+}
+
+// NewStore 打开（必要时创建）笔记根目录。
+func NewStore(root string) (*Store, error) {
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return nil, fmt.Errorf("创建笔记目录失败: %w", err)
+	}
+	return &Store{root: root}, nil
+}
+
+// Root 返回笔记根目录。
+func (s *Store) Root() string { return s.root }
+
+// List 扫描全部 .md 文件，按「分组 → 标题」排序。
+func (s *Store) List() ([]Note, error) {
+	var notes []Note
+
+	err := filepath.WalkDir(s.root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			// 跳过隐藏目录（如 .git）与备份残留。
+			if path != s.root && strings.HasPrefix(entry.Name(), ".") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasPrefix(entry.Name(), ".") || !strings.HasSuffix(strings.ToLower(entry.Name()), ".md") {
+			return nil
+		}
+
+		rel, relErr := filepath.Rel(s.root, path)
+		if relErr != nil {
+			return nil
+		}
+		info, infoErr := entry.Info()
+		if infoErr != nil {
+			return nil
+		}
+
+		note := Note{
+			Rel:     filepath.ToSlash(rel),
+			Group:   groupOf(rel),
+			Size:    info.Size(),
+			ModTime: info.ModTime(),
+		}
+		if info.Size() <= 64<<10 {
+			note.Title = titleOf(path, entry.Name())
+		} else {
+			note.Title = strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
+		}
+		notes = append(notes, note)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("扫描笔记目录失败: %w", err)
+	}
+
+	sort.Slice(notes, func(i, j int) bool {
+		if notes[i].Group != notes[j].Group {
+			return notes[i].Group < notes[j].Group
+		}
+		return notes[i].Title < notes[j].Title
+	})
+	return notes, nil
+}
+
+// Read 读取一篇笔记的正文与当前磁盘状态（mtime/size 用于外部修改检测）。
+func (s *Store) Read(rel string) (string, os.FileInfo, error) {
+	path, err := s.path(rel)
+	if err != nil {
+		return "", nil, err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", nil, fmt.Errorf("读取笔记失败: %w", err)
+	}
+	if info.Size() > MaxNoteBytes {
+		return "", info, fmt.Errorf("笔记超过 %d 字节，请用外部编辑器打开", MaxNoteBytes)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", info, fmt.Errorf("读取笔记失败: %w", err)
+	}
+	return normalizeNewlines(string(raw)), info, nil
+}
+
+// Write 原子写入一篇笔记，必要时创建目录。
+func (s *Store) Write(rel, content string) error {
+	path, err := s.path(rel)
+	if err != nil {
+		return err
+	}
+	return core.WriteFileAtomic(path, []byte(content), 0o644)
+}
+
+// Create 新建一篇空笔记并返回它。名字带时间戳，避免覆盖已有文件。
+func (s *Store) Create(group string) (Note, error) {
+	name := "未命名-" + time.Now().Format("20060102-150405") + ".md"
+	rel := name
+	if group != "" {
+		rel = group + "/" + name
+	}
+	rel = strings.TrimPrefix(filepath.ToSlash(filepath.Clean(rel)), "./")
+
+	if err := s.Write(rel, "# \n\n"); err != nil {
+		return Note{}, err
+	}
+	return Note{Rel: rel, Title: strings.TrimSuffix(name, ".md"), Group: group}, nil
+}
+
+// CreateWithTitle 按标题新建一篇笔记（内容由调用方给）。
+//
+// 文件名从标题清洗而来：去掉路径分隔符与控制字符、截断到 60 字；重名自动加 -2、-3。
+func (s *Store) CreateWithTitle(title, content string) (Note, error) {
+	name := sanitizeName(title)
+	if name == "" {
+		name = "未命名-" + time.Now().Format("20060102-150405")
+	}
+	if strings.TrimSpace(content) == "" {
+		content = "# " + name + "\n"
+	}
+
+	rel := name + ".md"
+	for suffix := 2; s.exists(rel); suffix++ {
+		rel = fmt.Sprintf("%s-%d.md", name, suffix)
+	}
+	if err := s.Write(rel, content); err != nil {
+		return Note{}, err
+	}
+	return Note{Rel: rel, Title: name, Group: ""}, nil
+}
+
+// exists 报告相对路径是否已存在。
+func (s *Store) exists(rel string) bool {
+	path, err := s.path(rel)
+	if err != nil {
+		return false
+	}
+	_, statErr := os.Stat(path)
+	return statErr == nil
+}
+
+// sanitizeName 把标题变成安全的文件名（不含扩展名）。
+func sanitizeName(title string) string {
+	cleaned := strings.Map(func(r rune) rune {
+		switch r {
+		case '\\', '/', ':', '*', '?', '"', '<', '>', '|', '\n', '\r', '\t':
+			return '-'
+		}
+		if r < 32 {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(title))
+	cleaned = strings.Trim(cleaned, " .-")
+	if runes := []rune(cleaned); len(runes) > 60 {
+		cleaned = strings.TrimSpace(string(runes[:60]))
+	}
+	return cleaned
+}
+
+// Rename 只改文件名（保持所在目录），返回重命名后的笔记。
+//
+// newName 可以带 .md；非法字符按标题规则清洗；重名自动加 -2、-3，
+// 只有大小写变化时允许直接改名。正文与位置不变，调用方负责重新扫描目录。
+func (s *Store) Rename(rel, newName string) (Note, error) {
+	if _, err := s.path(rel); err != nil {
+		return Note{}, err
+	}
+	base := strings.TrimSpace(newName)
+	if ext := filepath.Ext(base); strings.EqualFold(ext, ".md") {
+		base = strings.TrimSuffix(base, ext)
+	}
+	base = sanitizeName(base)
+	if base == "" {
+		return Note{}, errors.New("文件名不能为空")
+	}
+
+	group := groupOf(rel)
+	candidate := base + ".md"
+	if group != "" {
+		candidate = group + "/" + candidate
+	}
+	suffix := 2
+	// 大小写不同的同名文件在 Windows 上算同一个文件，直接允许改名；
+	// 其余重名按 CreateWithTitle 的规则加序号，绝不覆盖已有笔记。
+	for !strings.EqualFold(candidate, filepath.ToSlash(rel)) && s.exists(candidate) {
+		candidate = fmt.Sprintf("%s-%d.md", base, suffix)
+		if group != "" {
+			candidate = group + "/" + candidate
+		}
+		suffix++
+	}
+	if candidate == filepath.ToSlash(rel) {
+		return Note{Rel: candidate, Title: base, Group: group}, nil
+	}
+
+	oldPath, err := s.path(rel)
+	if err != nil {
+		return Note{}, err
+	}
+	newPath, err := s.path(candidate)
+	if err != nil {
+		return Note{}, err
+	}
+	if err := os.Rename(oldPath, newPath); err != nil {
+		return Note{}, fmt.Errorf("重命名失败: %w", err)
+	}
+	return Note{Rel: candidate, Title: base, Group: group}, nil
+}
+
+// Delete 把笔记移到备份目录（不做不可恢复删除）。
+func (s *Store) Delete(rel, backupRoot string) error {
+	path, err := s.path(rel)
+	if err != nil {
+		return err
+	}
+	destDir := filepath.Join(backupRoot, "notes", time.Now().Format("20060102-150405"))
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		return fmt.Errorf("创建备份目录失败: %w", err)
+	}
+	dest := filepath.Join(destDir, filepath.Base(path))
+	if err := os.Rename(path, dest); err != nil {
+		return fmt.Errorf("移动笔记到备份失败: %w", err)
+	}
+	return nil
+}
+
+// path 把相对路径解析成绝对路径，并挡住 ../ 越界。
+func (s *Store) path(rel string) (string, error) {
+	clean := filepath.Clean(filepath.FromSlash(rel))
+	if clean == "." ||
+		strings.HasPrefix(clean, "..") ||
+		filepath.IsAbs(clean) ||
+		// Windows 上 "/x" 归一化成 "\x"，不是绝对路径但仍是「根下文」，一并挡掉。
+		strings.HasPrefix(clean, string(os.PathSeparator)) ||
+		filepath.VolumeName(clean) != "" {
+		return "", errors.New("非法的笔记路径: " + rel)
+	}
+	full := filepath.Join(s.root, clean)
+	// 再校验一次：Join 之后必须仍在 root 下。
+	if rootAbs, err := filepath.Abs(s.root); err == nil {
+		if fullAbs, err := filepath.Abs(full); err == nil && !strings.HasPrefix(fullAbs, rootAbs+string(os.PathSeparator)) {
+			return "", errors.New("非法的笔记路径: " + rel)
+		}
+	}
+	return full, nil
+}
+
+// groupOf 返回相对路径所在的目录（"/" 分隔），根目录为空串。
+func groupOf(rel string) string {
+	slash := filepath.ToSlash(rel)
+	if idx := strings.LastIndex(slash, "/"); idx >= 0 {
+		return slash[:idx]
+	}
+	return ""
+}
+
+// titleOf 取首个非空行做标题（去掉前导 # 与列表符号），没有则用文件名。
+func titleOf(path, name string) string {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return strings.TrimSuffix(name, filepath.Ext(name))
+	}
+	for _, line := range strings.Split(normalizeNewlines(string(raw)), "\n") {
+		line = strings.TrimSpace(strings.TrimLeft(line, "#"))
+		if line != "" {
+			if utf8.RuneCountInString(line) > 60 {
+				line = truncate(line, 60)
+			}
+			return line
+		}
+	}
+	return strings.TrimSuffix(name, filepath.Ext(name))
+}
+
+func truncate(s string, n int) string {
+	runes := []rune(s)
+	if len(runes) <= n {
+		return s
+	}
+	return string(runes[:n]) + "…"
+}
+
+// normalizeNewlines 统一成 \n：Windows 外部编辑器常写 CRLF。
+func normalizeNewlines(s string) string {
+	return strings.ReplaceAll(s, "\r\n", "\n")
+}

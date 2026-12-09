@@ -1,0 +1,175 @@
+//go:build visual
+
+package tools
+
+import (
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/headless"
+	"github.com/vivaui/viva/ui"
+
+	"github.com/xucux/devbox/internal/kit"
+)
+
+// TestRenderToolsHome 截卡片首页：确认分组、卡片文字与图标都画出来了。
+func TestRenderToolsHome(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := New(Deps{I18n: i18n})
+	renderTools(t, feature, "tools-home.png", "编码工具箱", "计算器", "二维码")
+}
+
+// TestRenderEncodingBase64 截编码工具箱的 Base64 标签：输入与结果都在。
+func TestRenderEncodingBase64(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := New(Deps{I18n: i18n})
+	feature.active = toolEncoding
+	feature.enc.tab = encTabBase64
+	feature.enc.input = "hello"
+	feature.runBase64(false)
+	renderTools(t, feature, "tools-encoding.png", "编码工具箱", "aGVsbG8=")
+}
+
+// TestRenderCalculator 截计算器页：确认表达式与结果排版。
+func TestRenderCalculator(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := New(Deps{I18n: i18n})
+	feature.active = toolCalc
+	feature.calc.input = "(0x10 + 2) * 3 ^ 2"
+	feature.runCalc()
+	renderTools(t, feature, "tools-calc.png", "计算器", "(0x10 + 2) * 3 ^ 2", "162")
+}
+
+// TestRenderQR 截二维码页：确认位图能画出来。
+func TestRenderQR(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := New(Deps{I18n: i18n})
+	feature.active = toolQR
+	feature.qr.text = "https://vivaui.dev"
+	feature.runQR()
+	if feature.qr.bitmap == nil {
+		t.Fatal("二维码位图未生成")
+	}
+	renderTools(t, feature, "tools-qr.png", "二维码", "生成二维码")
+}
+
+// TestRenderADBTool 截 ADB 的常用命令页与上报组件体检页。
+func TestRenderADBTool(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := New(Deps{I18n: i18n})
+	feature.active = toolADB
+	feature.adb.loaded = true
+	feature.adb.adbPath = `C:\Android\platform-tools\adb.exe`
+	feature.adb.devices = []adbDevice{{Serial: "R58M123ABC", State: "device", Model: "Redmi 13C"}}
+	feature.adb.device = "R58M123ABC"
+	feature.adb.outputCmd = "设备信息"
+	feature.adb.output = "Xiaomi\nRedmi 13C\n14\n34\narm64-v8a"
+
+	renderTools(t, feature, "tools-adb.png", "设备与命令", "设备信息", "Redmi 13C")
+
+	feature.adb.tab = adbTabCheckup
+	feature.adb.brand = "Xiaomi"
+	feature.adb.checkDevice = feature.adb.device
+	feature.adb.checkScanned = true
+	feature.adb.checkRows = buildCheckRows("Xiaomi",
+		map[string]bool{
+			"com.mobiletools.systemhelper": true,
+			"com.miui.dmregservice":        true,
+		},
+		map[string]bool{"com.miui.dmregservice": true},
+		map[string]bool{
+			"com.mobiletools.systemhelper": true,
+			"com.miui.dmregservice":        true,
+			"com.xiaomi.registration":      true,
+		},
+	)
+	renderTools(t, feature, "tools-adb-checkup.png", "上报组件体检", "联通 SystemHelper", "卸载")
+
+	feature.adb.helpOpen = true
+	renderTools(t, feature, "tools-adb-help.png", "上报组件体检说明", "开启 USB 调试", "安全边界")
+}
+
+// TestRenderEveryTool 逐页渲染一遍：任何一页的声明错误都会在这里 panic。
+func TestRenderEveryTool(t *testing.T) {
+	for _, tool := range toolCatalog {
+		t.Run(string(tool.id), func(t *testing.T) {
+			i18n, err := kit.NewI18n(kit.LangZH)
+			if err != nil {
+				t.Fatal(err)
+			}
+			feature := New(Deps{I18n: i18n})
+			feature.active = tool.id
+			if tool.id == toolADB {
+				// 截图不触发真实的 adb 调用，固定成一台已连接设备。
+				feature.adb.loaded = true
+				feature.adb.adbPath = "adb"
+				feature.adb.devices = []adbDevice{{Serial: "emulator-5554", State: "device", Model: "Pixel 7"}}
+				feature.adb.device = "emulator-5554"
+				feature.adb.checkScanned = true
+				feature.adb.checkDevice = "emulator-5554"
+			}
+			renderTools(t, feature, "tools-"+string(tool.id)+".png")
+		})
+	}
+}
+
+// renderTools 打开无头窗口、等待绘制、检查文案并写出截图。
+func renderTools(t *testing.T, feature *Feature, name string, wants ...string) {
+	t.Helper()
+
+	theme := kit.Build(kit.ThemeDeepSeek, true)
+	page := ui.NewPage(ui.PageConfig{
+		View:  func(c ui.C) { ui.Column(c).Width(1040).FillHeight().Children(func() { feature.View(c) }) },
+		Theme: &theme,
+	})
+	cfgUI := ui.Configure(page, app.Config{Title: "tools", Width: 1040, Height: 660})
+	session, err := headless.Open(cfgUI, nil, headless.Options{Scale: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(session.Close)
+	if err := session.Wait(350 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range wants {
+		if !session.HasText(want) {
+			t.Errorf("截图里缺少文案 %q", want)
+		}
+	}
+
+	dir := filepath.Join("..", "..", "..", "build")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	img, err := session.Image()
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Create(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if err := png.Encode(file, img); err != nil {
+		t.Fatal(err)
+	}
+}

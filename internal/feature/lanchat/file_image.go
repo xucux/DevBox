@@ -1,0 +1,270 @@
+package lanchat
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"image"
+	_ "image/gif"
+	"image/jpeg"
+	"image/png"
+	"io"
+	"mime"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/vivaui/viva/gfx"
+)
+
+const (
+	maxIncomingFileSize  = 4 << 30
+	imageCompressSize    = 300 << 10
+	imageCompressDim     = 1920
+	thumbMaxDim          = 320
+	thumbMaxBytes        = 96 << 10
+	thumbGenerateQuality = 80
+)
+
+// preparedFile 是发送前准备好的文件信息。
+type preparedFile struct {
+	Path   string
+	Name   string
+	Size   int64
+	MIME   string
+	SHA256 string
+	Width  int
+	Height int
+	Thumb  []byte
+	Temp   bool
+}
+
+// prepareOutgoingFile 读取文件；图片会按需压缩并生成缩略图。
+func prepareOutgoingFile(path, tmpDir string, wantImage bool) (preparedFile, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return preparedFile{}, fmt.Errorf("读取文件失败: %w", err)
+	}
+	if info.IsDir() {
+		return preparedFile{}, fmt.Errorf("不能发送文件夹")
+	}
+	if info.Size() > maxIncomingFileSize {
+		return preparedFile{}, fmt.Errorf("文件超过 4GB 上限")
+	}
+
+	out := preparedFile{Path: path, Name: sanitizeFileName(filepath.Base(path)), Size: info.Size()}
+	if wantImage {
+		prepared, imageErr := prepareImage(path, tmpDir, out.Name)
+		if imageErr == nil {
+			return prepared, nil
+		}
+		// 图片解码失败时按普通文件发送，避免用户选错扩展名就发不出去。
+	}
+	out.MIME = mimeForPath(path)
+	hash, size, err := hashFile(path)
+	if err != nil {
+		return preparedFile{}, err
+	}
+	out.SHA256 = hash
+	out.Size = size
+	return out, nil
+}
+
+func prepareImage(path, tmpDir, name string) (preparedFile, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return preparedFile{}, err
+	}
+	img, format, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return preparedFile{}, err
+	}
+	bounds := img.Bounds()
+	width, height := bounds.Dx(), bounds.Dy()
+	if width <= 0 || height <= 0 {
+		return preparedFile{}, fmt.Errorf("图片尺寸无效")
+	}
+
+	out := preparedFile{Width: width, Height: height, Name: name}
+	out.Temp = false
+	if len(raw) > imageCompressSize || max(width, height) > imageCompressDim {
+		scaled := fitImage(img, imageCompressDim)
+		encoded := encodeJPEG(scaled, 82)
+		if len(encoded) > 0 {
+			target := filepath.Join(tmpDir, "send-"+shortHash(path)+".jpg")
+			if err := os.MkdirAll(tmpDir, 0o755); err == nil {
+				if err := os.WriteFile(target, encoded, 0o644); err == nil {
+					out.Path = target
+					out.Temp = true
+					out.Name = strings.TrimSuffix(name, filepath.Ext(name)) + ".jpg"
+				}
+			}
+		}
+	}
+
+	out.Thumb = makeThumb(img)
+	hash, size, err := hashFile(out.Path)
+	if err != nil {
+		return preparedFile{}, err
+	}
+	out.SHA256 = hash
+	out.Size = size
+	out.MIME = mimeForPath(out.Path)
+	if out.MIME == "" {
+		if format == "jpeg" || format == "jpg" {
+			out.MIME = "image/jpeg"
+		} else {
+			out.MIME = "image/" + format
+		}
+	}
+	return out, nil
+}
+
+func makeThumb(img image.Image) []byte {
+	thumb := fitImage(img, thumbMaxDim)
+	data := encodeJPEG(thumb, thumbGenerateQuality)
+	if len(data) > thumbMaxBytes {
+		thumb = fitImage(img, 220)
+		data = encodeJPEG(thumb, 70)
+	}
+	if len(data) > thumbMaxBytes {
+		return nil
+	}
+	return data
+}
+
+func fitImage(img image.Image, maxDim int) image.Image {
+	bounds := img.Bounds()
+	width, height := bounds.Dx(), bounds.Dy()
+	if width <= maxDim && height <= maxDim {
+		return img
+	}
+	if width >= height {
+		newHeight := max(height*maxDim/width, 1)
+		return resizeBilinear(img, maxDim, newHeight)
+	}
+	newWidth := max(width*maxDim/height, 1)
+	return resizeBilinear(img, newWidth, maxDim)
+}
+
+func encodeJPEG(img image.Image, quality int) []byte {
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: quality}); err != nil {
+		return nil
+	}
+	return buf.Bytes()
+}
+
+// decodeThumbBitmap 把 JPEG/PNG 缩略图转成保留宽高比的位图。
+func decodeThumbBitmap(data []byte, maxDim int) *gfx.Bitmap {
+	if len(data) == 0 {
+		return nil
+	}
+	img, err := jpeg.Decode(bytes.NewReader(data))
+	if err != nil {
+		img, err = png.Decode(bytes.NewReader(data))
+	}
+	if err != nil {
+		return nil
+	}
+	return bitmapFromImage(img, maxDim)
+}
+
+// decodeLocalImage 读取本地图片并缩放到 maxDim，用于聊天气泡和预览。
+func decodeLocalImage(path string, maxDim int) *gfx.Bitmap {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	img, _, err := image.Decode(file)
+	if err != nil {
+		return nil
+	}
+	return bitmapFromImage(img, maxDim)
+}
+
+func bitmapFromImage(img image.Image, maxDim int) *gfx.Bitmap {
+	scaled := fitImage(img, maxDim)
+	bounds := scaled.Bounds()
+	width, height := bounds.Dx(), bounds.Dy()
+	pix := make([]byte, width*height*4)
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			r, g, b, a := scaled.At(bounds.Min.X+x, bounds.Min.Y+y).RGBA()
+			i := (y*width + x) * 4
+			pix[i+0] = byte(b >> 8)
+			pix[i+1] = byte(g >> 8)
+			pix[i+2] = byte(r >> 8)
+			pix[i+3] = byte(a >> 8)
+		}
+	}
+	return &gfx.Bitmap{Pix: pix, Width: width, Height: height, Stride: width * 4}
+}
+
+func hashFile(path string) (string, int64, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", 0, fmt.Errorf("打开文件失败: %w", err)
+	}
+	defer file.Close()
+	hasher := sha256.New()
+	size, err := io.Copy(hasher, file)
+	if err != nil {
+		return "", 0, fmt.Errorf("读取文件失败: %w", err)
+	}
+	return hex.EncodeToString(hasher.Sum(nil)), size, nil
+}
+
+func hashBytes(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func shortHash(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:8])
+}
+
+func mimeForPath(path string) string {
+	if value := mime.TypeByExtension(strings.ToLower(filepath.Ext(path))); value != "" {
+		return value
+	}
+	return "application/octet-stream"
+}
+
+// sanitizeFileName 去掉路径分隔符与 Windows 非法字符，避免下载文件写出目录。
+func sanitizeFileName(name string) string {
+	name = filepath.Base(strings.TrimSpace(name))
+	if name == "" || name == "." || name == ".." {
+		return "file"
+	}
+	invalid := `<>:"/\|?*`
+	var builder strings.Builder
+	for _, r := range name {
+		if r < 32 || strings.ContainsRune(invalid, r) {
+			builder.WriteRune('_')
+			continue
+		}
+		builder.WriteRune(r)
+	}
+	out := strings.TrimSpace(builder.String())
+	if out == "" {
+		return "file"
+	}
+	return out
+}
+
+func humanFileSize(size int64) string {
+	const unit = 1024
+	if size < unit {
+		return fmt.Sprintf("%d B", size)
+	}
+	div, exp := int64(unit), 0
+	for n := size / unit; n >= unit; n /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %cB", float64(size)/float64(div), "KMGTPE"[exp])
+}

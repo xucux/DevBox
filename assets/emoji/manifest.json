@@ -1,0 +1,550 @@
+{
+  "version": 1,
+  "emojis": [
+    {
+      "name": "微笑",
+      "category": "face",
+      "file": "face/e001.png"
+    },
+    {
+      "name": "撇嘴",
+      "category": "face",
+      "file": "face/e002.png"
+    },
+    {
+      "name": "色",
+      "category": "face",
+      "file": "face/e003.png"
+    },
+    {
+      "name": "发呆",
+      "category": "face",
+      "file": "face/e004.png"
+    },
+    {
+      "name": "得意",
+      "category": "face",
+      "file": "face/e005.png"
+    },
+    {
+      "name": "流泪",
+      "category": "face",
+      "file": "face/e006.png"
+    },
+    {
+      "name": "害羞",
+      "category": "face",
+      "file": "face/e007.png"
+    },
+    {
+      "name": "闭嘴",
+      "category": "face",
+      "file": "face/e008.png"
+    },
+    {
+      "name": "睡",
+      "category": "face",
+      "file": "face/e009.png"
+    },
+    {
+      "name": "大哭",
+      "category": "face",
+      "file": "face/e010.png"
+    },
+    {
+      "name": "尴尬",
+      "category": "face",
+      "file": "face/e011.png"
+    },
+    {
+      "name": "发怒",
+      "category": "face",
+      "file": "face/e012.png"
+    },
+    {
+      "name": "调皮",
+      "category": "face",
+      "file": "face/e013.png"
+    },
+    {
+      "name": "呲牙",
+      "category": "face",
+      "file": "face/e014.png"
+    },
+    {
+      "name": "惊讶",
+      "category": "face",
+      "file": "face/e015.png"
+    },
+    {
+      "name": "难过",
+      "category": "face",
+      "file": "face/e016.png"
+    },
+    {
+      "name": "囧",
+      "category": "face",
+      "file": "face/e017.png"
+    },
+    {
+      "name": "抓狂",
+      "category": "face",
+      "file": "face/e018.png"
+    },
+    {
+      "name": "吐",
+      "category": "face",
+      "file": "face/e019.png"
+    },
+    {
+      "name": "偷笑",
+      "category": "face",
+      "file": "face/e020.png"
+    },
+    {
+      "name": "愉快",
+      "category": "face",
+      "file": "face/e021.png"
+    },
+    {
+      "name": "白眼",
+      "category": "face",
+      "file": "face/e022.png"
+    },
+    {
+      "name": "傲慢",
+      "category": "face",
+      "file": "face/e023.png"
+    },
+    {
+      "name": "困",
+      "category": "face",
+      "file": "face/e024.png"
+    },
+    {
+      "name": "惊恐",
+      "category": "face",
+      "file": "face/e025.png"
+    },
+    {
+      "name": "憨笑",
+      "category": "face",
+      "file": "face/e026.png"
+    },
+    {
+      "name": "悠闲",
+      "category": "face",
+      "file": "face/e027.png"
+    },
+    {
+      "name": "咒骂",
+      "category": "face",
+      "file": "face/e028.png"
+    },
+    {
+      "name": "疑问",
+      "category": "face",
+      "file": "face/e029.png"
+    },
+    {
+      "name": "嘘",
+      "category": "face",
+      "file": "face/e030.png"
+    },
+    {
+      "name": "晕",
+      "category": "face",
+      "file": "face/e031.png"
+    },
+    {
+      "name": "衰",
+      "category": "face",
+      "file": "face/e032.png"
+    },
+    {
+      "name": "骷髅",
+      "category": "face",
+      "file": "face/e033.png"
+    },
+    {
+      "name": "敲打",
+      "category": "face",
+      "file": "face/e034.png"
+    },
+    {
+      "name": "再见",
+      "category": "face",
+      "file": "face/e035.png"
+    },
+    {
+      "name": "擦汗",
+      "category": "face",
+      "file": "face/e036.png"
+    },
+    {
+      "name": "抠鼻",
+      "category": "face",
+      "file": "face/e037.png"
+    },
+    {
+      "name": "鼓掌",
+      "category": "face",
+      "file": "face/e038.png"
+    },
+    {
+      "name": "坏笑",
+      "category": "face",
+      "file": "face/e039.png"
+    },
+    {
+      "name": "右哼哼",
+      "category": "face",
+      "file": "face/e040.png"
+    },
+    {
+      "name": "鄙视",
+      "category": "face",
+      "file": "face/e041.png"
+    },
+    {
+      "name": "委屈",
+      "category": "face",
+      "file": "face/e042.png"
+    },
+    {
+      "name": "快哭了",
+      "category": "face",
+      "file": "face/e043.png"
+    },
+    {
+      "name": "阴险",
+      "category": "face",
+      "file": "face/e044.png"
+    },
+    {
+      "name": "亲亲",
+      "category": "face",
+      "file": "face/e045.png"
+    },
+    {
+      "name": "可怜",
+      "category": "face",
+      "file": "face/e046.png"
+    },
+    {
+      "name": "笑脸",
+      "category": "face",
+      "file": "face/e047.png"
+    },
+    {
+      "name": "生病",
+      "category": "face",
+      "file": "face/e048.png"
+    },
+    {
+      "name": "脸红",
+      "category": "face",
+      "file": "face/e049.png"
+    },
+    {
+      "name": "破涕为笑",
+      "category": "face",
+      "file": "face/e050.png"
+    },
+    {
+      "name": "恐惧",
+      "category": "face",
+      "file": "face/e051.png"
+    },
+    {
+      "name": "失望",
+      "category": "face",
+      "file": "face/e052.png"
+    },
+    {
+      "name": "无语",
+      "category": "face",
+      "file": "face/e053.png"
+    },
+    {
+      "name": "嘿哈",
+      "category": "face",
+      "file": "face/e054.png"
+    },
+    {
+      "name": "捂脸",
+      "category": "face",
+      "file": "face/e055.png"
+    },
+    {
+      "name": "机智",
+      "category": "face",
+      "file": "face/e056.png"
+    },
+    {
+      "name": "皱眉",
+      "category": "face",
+      "file": "face/e057.png"
+    },
+    {
+      "name": "耶",
+      "category": "face",
+      "file": "face/e058.png"
+    },
+    {
+      "name": "吃瓜",
+      "category": "face",
+      "file": "face/e059.png"
+    },
+    {
+      "name": "加油",
+      "category": "face",
+      "file": "face/e060.png"
+    },
+    {
+      "name": "汗",
+      "category": "face",
+      "file": "face/e061.png"
+    },
+    {
+      "name": "天啊",
+      "category": "face",
+      "file": "face/e062.png"
+    },
+    {
+      "name": "Emm",
+      "category": "face",
+      "file": "face/e063.png"
+    },
+    {
+      "name": "社会社会",
+      "category": "face",
+      "file": "face/e064.png"
+    },
+    {
+      "name": "旺柴",
+      "category": "face",
+      "file": "face/e065.png"
+    },
+    {
+      "name": "好的",
+      "category": "face",
+      "file": "face/e066.png"
+    },
+    {
+      "name": "打脸",
+      "category": "face",
+      "file": "face/e067.png"
+    },
+    {
+      "name": "哇",
+      "category": "face",
+      "file": "face/e068.png"
+    },
+    {
+      "name": "翻白眼",
+      "category": "face",
+      "file": "face/e069.png"
+    },
+    {
+      "name": "666",
+      "category": "face",
+      "file": "face/e070.png"
+    },
+    {
+      "name": "让我看看",
+      "category": "face",
+      "file": "face/e071.png"
+    },
+    {
+      "name": "叹气",
+      "category": "face",
+      "file": "face/e072.png"
+    },
+    {
+      "name": "苦涩",
+      "category": "face",
+      "file": "face/e073.png"
+    },
+    {
+      "name": "裂开",
+      "category": "face",
+      "file": "face/e074.png"
+    },
+    {
+      "name": "奸笑",
+      "category": "face",
+      "file": "face/e075.png"
+    },
+    {
+      "name": "握手",
+      "category": "gesture",
+      "file": "gesture/e076.png"
+    },
+    {
+      "name": "胜利",
+      "category": "gesture",
+      "file": "gesture/e077.png"
+    },
+    {
+      "name": "抱拳",
+      "category": "gesture",
+      "file": "gesture/e078.png"
+    },
+    {
+      "name": "勾引",
+      "category": "gesture",
+      "file": "gesture/e079.png"
+    },
+    {
+      "name": "拳头",
+      "category": "gesture",
+      "file": "gesture/e080.png"
+    },
+    {
+      "name": "OK",
+      "category": "gesture",
+      "file": "gesture/e081.png"
+    },
+    {
+      "name": "合十",
+      "category": "gesture",
+      "file": "gesture/e082.png"
+    },
+    {
+      "name": "强",
+      "category": "gesture",
+      "file": "gesture/e083.png"
+    },
+    {
+      "name": "拥抱",
+      "category": "gesture",
+      "file": "gesture/e084.png"
+    },
+    {
+      "name": "弱",
+      "category": "gesture",
+      "file": "gesture/e085.png"
+    },
+    {
+      "name": "猪头",
+      "category": "animal",
+      "file": "animal/e086.png"
+    },
+    {
+      "name": "跳跳",
+      "category": "animal",
+      "file": "animal/e087.png"
+    },
+    {
+      "name": "发抖",
+      "category": "animal",
+      "file": "animal/e088.png"
+    },
+    {
+      "name": "转圈",
+      "category": "animal",
+      "file": "animal/e089.png"
+    },
+    {
+      "name": "庆祝",
+      "category": "blessing",
+      "file": "blessing/e090.png"
+    },
+    {
+      "name": "礼物",
+      "category": "blessing",
+      "file": "blessing/e091.png"
+    },
+    {
+      "name": "红包",
+      "category": "blessing",
+      "file": "blessing/e092.png"
+    },
+    {
+      "name": "發",
+      "category": "blessing",
+      "file": "blessing/e093.png"
+    },
+    {
+      "name": "福",
+      "category": "blessing",
+      "file": "blessing/e094.png"
+    },
+    {
+      "name": "烟花",
+      "category": "blessing",
+      "file": "blessing/e095.png"
+    },
+    {
+      "name": "爆竹",
+      "category": "blessing",
+      "file": "blessing/e096.png"
+    },
+    {
+      "name": "嘴唇",
+      "category": "other",
+      "file": "other/e097.png"
+    },
+    {
+      "name": "爱心",
+      "category": "other",
+      "file": "other/e098.png"
+    },
+    {
+      "name": "心碎",
+      "category": "other",
+      "file": "other/e099.png"
+    },
+    {
+      "name": "啤酒",
+      "category": "other",
+      "file": "other/e100.png"
+    },
+    {
+      "name": "咖啡",
+      "category": "other",
+      "file": "other/e101.png"
+    },
+    {
+      "name": "蛋糕",
+      "category": "other",
+      "file": "other/e102.png"
+    },
+    {
+      "name": "凋谢",
+      "category": "other",
+      "file": "other/e103.png"
+    },
+    {
+      "name": "菜刀",
+      "category": "other",
+      "file": "other/e104.png"
+    },
+    {
+      "name": "炸弹",
+      "category": "other",
+      "file": "other/e105.png"
+    },
+    {
+      "name": "便便",
+      "category": "other",
+      "file": "other/e106.png"
+    },
+    {
+      "name": "太阳",
+      "category": "other",
+      "file": "other/e107.png"
+    },
+    {
+      "name": "月亮",
+      "category": "other",
+      "file": "other/e108.png"
+    },
+    {
+      "name": "玫瑰",
+      "category": "other",
+      "file": "other/e109.png"
+    }
+  ]
+}

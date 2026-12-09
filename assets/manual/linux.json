@@ -1,0 +1,83 @@
+{
+  "category": "linux",
+  "version": 1,
+  "groups": [
+    {
+      "name": "文件与目录",
+      "items": [
+        {"id": "linux-ls", "title": "列出文件", "cmd": "ls -alh", "desc": "含隐藏文件，大小人类可读", "tags": ["ls", "列表", "隐藏文件"]},
+        {"id": "linux-cd", "title": "回到上次目录", "cmd": "cd -", "desc": "在上一个工作目录之间切换", "tags": ["cd", "目录"]},
+        {"id": "linux-du", "title": "查看目录占用", "cmd": "du -sh * | sort -h", "desc": "按大小排序当前目录各子项", "tags": ["du", "磁盘", "排序"]},
+        {"id": "linux-df", "title": "查看磁盘空间", "cmd": "df -h", "desc": "各挂载点容量与使用率", "tags": ["df", "磁盘"]},
+        {"id": "linux-find-name", "title": "按名称找文件", "cmd": "find . -iname \"*.log\"", "desc": "忽略大小写查找日志文件", "tags": ["find", "搜索"]},
+        {"id": "linux-find-size", "title": "查找大文件", "cmd": "find . -type f -size +100M -exec ls -lh {} \\;", "desc": "列出大于 100MB 的文件", "tags": ["find", "大文件"]},
+        {"id": "linux-tree", "title": "树形查看目录", "cmd": "tree -L 2", "desc": "只看两层，需安装 tree", "tags": ["tree", "目录"]},
+        {"id": "linux-mkdir", "title": "创建多级目录", "cmd": "mkdir -p a/b/c", "desc": "父目录不存在时一并创建", "tags": ["mkdir", "目录"]},
+        {"id": "linux-cp", "title": "递归复制", "cmd": "cp -av src/ dst/", "desc": "保留权限并显示过程", "tags": ["cp", "复制"]},
+        {"id": "linux-rsync", "title": "增量同步", "cmd": "rsync -avh --delete src/ dst/", "desc": "镜像同步，删除目标多余文件", "tags": ["rsync", "同步", "备份"]}
+      ]
+    },
+    {
+      "name": "压缩与解压",
+      "items": [
+        {"id": "linux-tar-gz", "title": "打包为 tar.gz", "cmd": "tar -czf archive.tar.gz dir/", "desc": "c 创建、z gzip、f 指定文件名", "tags": ["tar", "gzip", "压缩", "打包"]},
+        {"id": "linux-untar-gz", "title": "解压 tar.gz", "cmd": "tar -xzf archive.tar.gz", "desc": "x 解压、z gzip、f 指定文件", "tags": ["tar", "gzip", "解压"]},
+        {"id": "linux-untar-to", "title": "解压到指定目录", "cmd": "tar -xzf archive.tar.gz -C /path/to/dir", "desc": "目标目录需已存在", "tags": ["tar", "解压", "目录"]},
+        {"id": "linux-tar-list", "title": "查看 tar 内容", "cmd": "tar -tzf archive.tar.gz", "desc": "只列出文件，不解压", "tags": ["tar", "列表"]},
+        {"id": "linux-tar-xz", "title": "打包/解压 tar.xz", "cmd": "tar -cJf archive.tar.xz dir/", "desc": "解压把 -cJf 换成 -xJf；xz 压缩率更高但更慢", "tags": ["tar", "xz", "压缩", "解压"]},
+        {"id": "linux-zip", "title": "创建 zip", "cmd": "zip -r archive.zip dir/", "desc": "-r 递归；跨平台交换常用", "tags": ["zip", "压缩"]},
+        {"id": "linux-unzip", "title": "解压 zip", "cmd": "unzip archive.zip -d /path/to/dir", "desc": "-d 指定目录；不加则解到当前目录", "tags": ["unzip", "解压", "zip"]},
+        {"id": "linux-unzip-list", "title": "查看 zip 内容", "cmd": "unzip -l archive.zip", "desc": "只列文件与大小", "tags": ["unzip", "列表"]},
+        {"id": "linux-gzip", "title": "压缩/解压单个文件", "cmd": "gzip file.txt", "desc": "解压用 gzip -d file.txt.gz 或 gunzip；原文件默认删除", "tags": ["gzip", "压缩", "解压"]},
+        {"id": "linux-xz", "title": "压缩/解压单个文件", "cmd": "xz -k file", "desc": "-k 保留原文件；解压用 unxz file.xz", "tags": ["xz", "压缩", "解压"]},
+        {"id": "linux-7z", "title": "解压 7z", "cmd": "7z x archive.7z -o/path/to/dir", "desc": "需安装 p7zip；x 保留目录结构", "tags": ["7z", "p7zip", "解压"]}
+      ]
+    },
+    {
+      "name": "文本处理",
+      "items": [
+        {"id": "linux-grep-r", "title": "递归搜索文本", "cmd": "grep -Rni \"error\" .", "desc": "忽略大小写并显示行号", "tags": ["grep", "搜索"]},
+        {"id": "linux-grep-exclude", "title": "搜索并排除目录", "cmd": "grep -Rni --exclude-dir=.git \"TODO\" .", "desc": "跳过 .git 等目录", "tags": ["grep", "排除"]},
+        {"id": "linux-tail-f", "title": "实时看日志", "cmd": "tail -f /var/log/syslog", "desc": "持续输出新增内容", "tags": ["tail", "日志"]},
+        {"id": "linux-sed", "title": "批量替换文本", "cmd": "sed -i 's/old/new/g' file.txt", "desc": "就地替换，注意先备份", "tags": ["sed", "替换"]},
+        {"id": "linux-awk", "title": "按列取字段", "cmd": "awk '{print $1, $NF}' file.txt", "desc": "输出第一列与最后一列", "tags": ["awk", "列"]},
+        {"id": "linux-sort-uniq", "title": "统计重复行", "cmd": "sort file.txt | uniq -c | sort -nr", "desc": "按出现次数倒序", "tags": ["sort", "uniq", "统计"]},
+        {"id": "linux-jq", "title": "格式化 JSON", "cmd": "jq . data.json", "desc": "校验并高亮 JSON", "tags": ["jq", "json"]},
+        {"id": "linux-xargs", "title": "批量处理文件", "cmd": "find . -name \"*.tmp\" -print0 | xargs -0 rm -f", "desc": "安全处理含空格文件名", "tags": ["xargs", "find", "批量"]}
+      ]
+    },
+    {
+      "name": "进程与资源",
+      "items": [
+        {"id": "linux-ps", "title": "查看进程", "cmd": "ps aux --sort=-%mem | head", "desc": "按内存占用排序前 10", "tags": ["ps", "进程", "内存"]},
+        {"id": "linux-top", "title": "实时资源", "cmd": "top -o %CPU", "desc": "按 CPU 排序，q 退出", "tags": ["top", "cpu"]},
+        {"id": "linux-kill", "title": "按名称结束进程", "cmd": "pkill -f myapp", "desc": "匹配完整命令行", "tags": ["pkill", "进程"]},
+        {"id": "linux-lsof-port", "title": "端口被谁占用", "cmd": "sudo lsof -i :8080", "desc": "需要 lsof；ss 也可", "tags": ["lsof", "端口"]},
+        {"id": "linux-ss", "title": "监听端口列表", "cmd": "ss -lntp", "desc": "TCP 监听及进程", "tags": ["ss", "端口"]},
+        {"id": "linux-free", "title": "内存使用", "cmd": "free -h", "desc": "含缓存与可用内存", "tags": ["free", "内存"]},
+        {"id": "linux-uptime", "title": "负载与运行时间", "cmd": "uptime", "desc": "1/5/15 分钟平均负载", "tags": ["uptime", "负载"]}
+      ]
+    },
+    {
+      "name": "网络",
+      "items": [
+        {"id": "linux-ip", "title": "查看地址", "cmd": "ip -brief addr", "desc": "简洁列出网卡与地址", "tags": ["ip", "网卡"]},
+        {"id": "linux-curl-head", "title": "只看响应头", "cmd": "curl -I https://example.com", "desc": "检查状态码与缓存头", "tags": ["curl", "http"]},
+        {"id": "linux-curl-post", "title": "发送 JSON POST", "cmd": "curl -X POST -H 'Content-Type: application/json' -d '{\"a\":1}' https://api.example.com", "desc": "常见接口调试", "tags": ["curl", "post", "json"]},
+        {"id": "linux-ping", "title": "测试连通性", "cmd": "ping -c 4 1.1.1.1", "desc": "发 4 个包后退出", "tags": ["ping", "网络"]},
+        {"id": "linux-ssh-tunnel", "title": "本地端口转发", "cmd": "ssh -L 8080:127.0.0.1:80 user@host", "desc": "把远端 80 映射到本地 8080", "tags": ["ssh", "隧道"]}
+      ]
+    },
+    {
+      "name": "包管理与服务",
+      "items": [
+        {"id": "linux-apt-update", "title": "更新索引", "cmd": "sudo apt update && sudo apt upgrade -y", "desc": "Debian/Ubuntu", "tags": ["apt", "更新"]},
+        {"id": "linux-apt-search", "title": "搜索软件包", "cmd": "apt-cache search nginx", "desc": "按关键字查找", "tags": ["apt", "搜索"]},
+        {"id": "linux-dnf", "title": "安装软件包", "cmd": "sudo dnf install -y git", "desc": "Fedora/RHEL", "tags": ["dnf", "安装"]},
+        {"id": "linux-systemctl", "title": "查看服务状态", "cmd": "systemctl status nginx --no-pager", "desc": "不进入分页", "tags": ["systemctl", "服务"]},
+        {"id": "linux-journalctl", "title": "查看服务日志", "cmd": "journalctl -u nginx -f", "desc": "跟随输出", "tags": ["journalctl", "日志"]},
+        {"id": "linux-chmod", "title": "设置可执行权限", "cmd": "chmod +x script.sh", "desc": "给脚本加执行位", "tags": ["chmod", "权限"]}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,409 @@
+name: release
+
+# 三端出包 → 发 GitHub Release → 生成并上传 latest.json（+ Ed25519 签名）。
+#
+# 正式版：push 形如 v0.2.1 的 tag（prerelease=false，占住 releases/latest 别名）
+# 测试版：push 形如 v0.2.1-beta.1 的 tag（prerelease=true；latest.json 另存到固定 beta Release）
+# 手动：workflow_dispatch 填版本号，channel 只作二次确认，真正的通道由版本号后缀决定。
+#
+# 注意：viva 只接受 1–3 段数字版本，所以清单（viva.toml / main.go）里永远是 0.2.1 这种，
+# tag 上的 -beta.1 只是「这次是测试版」的标记，不会出现在程序版本里。
+# 每次 beta 也要占用一个新的 patch 号（0.2.1-beta.1 → 下一个 beta 用 0.2.2），否则客户端
+# 按版本比较不会认为有更新。
+#
+# 打 tag 前先把 viva.toml 与 cmd/devbox/main.go 的版本改成同一个（version.cmd），
+# meta 会校验三处一致，不一致不出包。
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号，如 0.2.0 或 0.2.0-beta.1（必须与 viva.toml 一致）'
+        required: true
+        type: string
+      channel:
+        description: '通道（仅二次确认，实际由版本号后缀决定）'
+        type: choice
+        options: [stable, beta]
+        default: stable
+
+permissions:
+  contents: read
+
+# 同一个 tag 的重跑串行执行；cancel-in-progress=false，避免把正在上传的半成品掐断。
+concurrency:
+  group: release-${{ inputs.version || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  # 先过与 main 相同的三平台门禁（ci.yml 是可复用 workflow），再出包。
+  gate:
+    uses: ./.github/workflows/ci.yml
+
+  meta:
+    name: 版本与通道
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.m.outputs.version }}
+      tag: ${{ steps.m.outputs.tag }}
+      channel: ${{ steps.m.outputs.channel }}
+      prerelease: ${{ steps.m.outputs.prerelease }}
+    env:
+      RAW: ${{ inputs.version || github.ref_name }}
+      INPUT_CHANNEL: ${{ inputs.channel }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        name: 解析 tag、判定通道、校验版本三处一致
+        run: |
+          set -euo pipefail
+
+          tag="v${RAW#v}"
+          if ! printf '%s\n' "$tag" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'; then
+            echo "不是版本 tag：$tag（要 v0.2.1 或 v0.2.1-beta.1）" >&2
+            exit 1
+          fi
+
+          # viva 只接受 1–3 段数字版本（viva.toml 的 version 写 0.2.1-beta.1 会被 build 拒绝），
+          # 所以清单/产物用的版本取 tag 去掉 -beta.N 的部分；tag 后缀只标记「这次是测试版」。
+          version="${tag#v}"
+          version="${version%%-*}"
+
+          if printf '%s\n' "$tag" | grep -q -- '-'; then
+            channel=beta; prerelease=true
+          else
+            channel=stable; prerelease=false
+          fi
+
+          # 手动触发时，通道选项只用于防止手滑选错
+          if [ -n "${INPUT_CHANNEL:-}" ] && [ "$INPUT_CHANNEL" != "$channel" ]; then
+            echo "版本号 $version 属于 $channel 通道，但输入选的是 $INPUT_CHANNEL" >&2
+            exit 1
+          fi
+
+          toml=$(sed -n 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' viva.toml | head -1)
+          src=$(sed -n 's/^var version = "\([^"]*\)".*/\1/p' cmd/devbox/main.go | head -1)
+          echo "tag=$tag  版本号=$version  viva.toml=$toml  main.go=$src"
+          test "$version" = "$toml" || {
+            echo "viva.toml 是 $toml，tag 的版本号（去掉 -pre）是 $version：先改版本再打 tag" >&2; exit 1; }
+          test "$version" = "$src" || {
+            echo "main.go 是 $src，tag 的版本号（去掉 -pre）是 $version：先改版本再打 tag" >&2; exit 1; }
+
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "channel=$channel"
+            echo "prerelease=$prerelease"
+          } >> "$GITHUB_OUTPUT"
+          echo "**$tag** → 通道 \`$channel\`（prerelease=$prerelease）" >> "$GITHUB_STEP_SUMMARY"
+
+  # Windows：安装包 + 便携 zip。
+  # 安装包走现有的 build.sh + installer.nsi（D-28、原地升级、%APPDATA% 保留这套定制不能换成
+  # viva 内置的 NSIS 模板）；便携 zip 直接复用同一个 exe。
+  build-windows:
+    needs: [gate, meta]
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      VER: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: 安装 NSIS
+        run: |
+          choco install nsis -y --no-progress
+          if [ -x "/c/Program Files (x86)/NSIS/makensis.exe" ]; then
+            echo "MAKENSIS=/c/Program Files (x86)/NSIS/makensis.exe" >> "$GITHUB_ENV"
+          elif ! command -v makensis >/dev/null; then
+            echo "没找到 makensis（choco 装了 NSIS 却不在预期位置）" >&2
+            exit 1
+          fi
+
+      - name: 发行版 + 安装包
+        run: ./scripts/build.sh release
+
+      - name: 安装包改成 feed 认识的命名
+        run: |
+          src="build/release/DevBox-${VER}-setup.exe"
+          test -f "$src" || { echo "没产出安装包：$src" >&2; exit 1; }
+          mv "$src" "build/release/DevBox-${VER}-windows-amd64-setup.exe"
+
+      - name: 产物自报版本
+        run: |
+          build/release/devbox.exe -version > ver.txt
+          cat ver.txt
+          grep -qF "devbox ${VER}" ver.txt || { echo "版本不对" >&2; exit 1; }
+
+      - name: 便携 zip
+        run: |
+          mkdir -p build/portable
+          cp build/release/devbox.exe build/portable/
+          cp scripts/portable-README.txt build/portable/README.txt
+          powershell -NoProfile -Command \
+            "Compress-Archive -Path 'build\\portable\\*' -DestinationPath 'build\\release\\DevBox-${VER}-windows-amd64.zip' -Force"
+          ls -l build/release/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows
+          if-no-files-found: error
+          path: |
+            build/release/DevBox-*-windows-amd64-setup.exe
+            build/release/DevBox-*-windows-amd64.zip
+
+  # Linux：tar.gz（feed 只收 tar.gz；deb 不进 feed，后续要出再说）。
+  build-linux:
+    needs: [gate, meta]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      VER: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Linux 依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgl1-mesa-dev xorg-dev
+
+      - name: 环境自检
+        run: go tool viva doctor || echo "doctor 报告了环境问题（CI 无显示器时常有），继续；真缺工具时下一步会失败"
+
+      - name: 打包 tar.gz
+        run: go tool viva package -target linux -arch amd64 -format tar.gz
+
+      - name: 改名 + 自报版本
+        run: |
+          src="build/devbox-${VER}-linux-amd64.tar.gz"
+          test -f "$src" || { echo "没产出：$src" >&2; ls -l build >&2; exit 1; }
+          mv "$src" "build/DevBox-${VER}-linux-amd64.tar.gz"
+
+          mkdir -p /tmp/lx
+          tar -xzf "build/DevBox-${VER}-linux-amd64.tar.gz" -C /tmp/lx
+          bin=$(find /tmp/lx -type f -name devbox | head -1)
+          test -n "$bin" || { echo "tar.gz 里没有 devbox" >&2; exit 1; }
+          chmod +x "$bin"
+          "$bin" -version > ver.txt
+          cat ver.txt
+          grep -qF "devbox ${VER}" ver.txt || { echo "版本不对" >&2; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux
+          if-no-files-found: error
+          path: build/DevBox-*-linux-amd64.tar.gz
+
+  # macOS：一台 arm64 runner 同时交叉出 arm64 与 amd64（Xcode 的 clang 支持 -arch x86_64）。
+  # --sign-identity=- 是 ad-hoc 签名：不解决 Gatekeeper 首次拦截，但让 update.Install 的
+  # codesign 校验能过，自动更新才走得通。
+  build-darwin:
+    needs: [gate, meta]
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      VER: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: 环境自检
+        run: go tool viva doctor || echo "doctor 报告了环境问题（CI 无显示器时常有），继续；真缺工具时下一步会失败"
+
+      - name: 打包 arm64
+        run: go tool viva package -target darwin -arch arm64 -format zip -sign-identity=-
+
+      - name: 打包 amd64
+        run: go tool viva package -target darwin -arch amd64 -format zip -sign-identity=-
+
+      - name: 改名 + 自报版本
+        run: |
+          set -euo pipefail
+          for arch in arm64 amd64; do
+            src="build/devbox-${VER}-darwin-${arch}.zip"
+            test -f "$src" || { echo "没产出：$src" >&2; ls -l build >&2; exit 1; }
+            mv "$src" "build/DevBox-${VER}-darwin-${arch}.zip"
+          done
+
+          rm -rf /tmp/mac && mkdir -p /tmp/mac
+          unzip -q "build/DevBox-${VER}-darwin-arm64.zip" -d /tmp/mac
+          app=$(find /tmp/mac -maxdepth 2 -type d -name "*.app" | head -1)
+          test -n "$app" || { echo "zip 里没有 .app" >&2; exit 1; }
+          "$app/Contents/MacOS/devbox" -version > ver.txt
+          cat ver.txt
+          grep -qF "devbox ${VER}" ver.txt || { echo "版本不对" >&2; exit 1; }
+
+          # ad-hoc 签名要有效，否则 update.Install 会拒（macOS 自动更新不可用）。
+          # 手动下载安装不受影响，所以这里只告警不阻塞发版。
+          if codesign --verify --deep --strict "$app"; then
+            echo "ad-hoc 签名有效"
+          else
+            echo "::warning::ad-hoc 签名校验失败：macOS 自动更新将不可用（手动下载仍可用）"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-darwin
+          if-no-files-found: error
+          path: build/DevBox-*-darwin-*.zip
+
+  # 汇总 → 生成签名 feed → 发 Release。
+  feed:
+    name: 生成 latest.json 并发布
+    needs: [meta, build-windows, build-linux, build-darwin]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VIVA_UPDATE_KEY: ${{ secrets.VIVA_UPDATE_KEY }}
+      TAG: ${{ needs.meta.outputs.tag }}
+      VER: ${{ needs.meta.outputs.version }}
+      CHANNEL: ${{ needs.meta.outputs.channel }}
+      PRE: ${{ needs.meta.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+
+      - name: 资产清单必须齐全
+        run: |
+          set -euo pipefail
+          ls -l dist
+          want=(
+            "DevBox-${VER}-windows-amd64-setup.exe"
+            "DevBox-${VER}-windows-amd64.zip"
+            "DevBox-${VER}-linux-amd64.tar.gz"
+            "DevBox-${VER}-darwin-arm64.zip"
+            "DevBox-${VER}-darwin-amd64.zip"
+          )
+          missing=0
+          for f in "${want[@]}"; do
+            if [ ! -f "dist/$f" ]; then echo "缺资产：$f" >&2; missing=1; fi
+          done
+          test "$missing" = 0
+
+      - name: 写签名私钥
+        run: |
+          set -euo pipefail
+          if [ -z "${VIVA_UPDATE_KEY:-}" ]; then
+            echo "仓库没有配置 VIVA_UPDATE_KEY secret（Settings → Secrets and variables → Actions）" >&2
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$VIVA_UPDATE_KEY" > "$RUNNER_TEMP/update.key"
+          chmod 600 "$RUNNER_TEMP/update.key"
+
+      - name: 生成 latest.json + 签名
+        run: |
+          set -euo pipefail
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          notes="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
+          go tool viva feed \
+            -dir dist \
+            -base-url "$base" \
+            -channel "$CHANNEL" \
+            -version "$VER" \
+            -notes "$notes" \
+            -key "$RUNNER_TEMP/update.key"
+          test -s dist/latest.json
+          test -s dist/latest.json.sig
+          rm -f "$RUNNER_TEMP/update.key"
+
+      - name: 校验和
+        # 先删掉旧文件，否则重跑时 * 会把上一次的 SHA256SUMS.txt 也算进去
+        run: |
+          cd dist
+          rm -f SHA256SUMS.txt
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: 创建或取回 Release
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --target "$GITHUB_SHA" \
+              --title "DevBox $TAG" \
+              --generate-notes
+          fi
+          # 预发布标记必须与通道一致（beta 抢到 releases/latest 会把稳定用户升上测试版）
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" \
+            -F prerelease="$PRE" -F draft=false >/dev/null
+
+      - name: 上传资产
+        run: gh release upload "$TAG" dist/* --clobber
+
+      - name: 测试通道另存到固定 beta Release
+        if: env.CHANNEL == 'beta'
+        run: |
+          set -euo pipefail
+          if ! gh release view beta >/dev/null 2>&1; then
+            gh release create beta \
+              --prerelease \
+              --target "$GITHUB_SHA" \
+              --title "DevBox beta feed" \
+              --notes "测试通道：这里的 latest.json 只被 channel=beta 的客户端读取，不对外分发安装包。"
+          fi
+          # 硬保证：固定 beta Release 永远是预发布，否则会抢走 releases/latest
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/tags/beta" \
+            -F prerelease=true -F draft=false >/dev/null
+          gh release upload beta dist/latest.json dist/latest.json.sig --clobber
+
+      - name: 发布后断言
+        run: |
+          set -euo pipefail
+          assets=$(gh release view "$TAG" --json assets --jq '.assets[].name' | sort)
+          echo "$assets"
+          for f in \
+            "DevBox-${VER}-windows-amd64-setup.exe" \
+            "DevBox-${VER}-windows-amd64.zip" \
+            "DevBox-${VER}-linux-amd64.tar.gz" \
+            "DevBox-${VER}-darwin-arm64.zip" \
+            "DevBox-${VER}-darwin-amd64.zip" \
+            "latest.json" "latest.json.sig" "SHA256SUMS.txt"; do
+            printf '%s\n' "$assets" | grep -qx "$f" || {
+              echo "Release 里没有 $f" >&2; exit 1; }
+          done
+
+          got=$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)
+          test "$got" = "$PRE" || { echo "prerelease=$got，期望 $PRE" >&2; exit 1; }
+
+          # 稳定通道必须能通过 GitHub 的 latest 别名拿到；测试通道必须没占住它
+          latest_tag=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name 2>/dev/null || true)
+          echo "releases/latest -> ${latest_tag:-<none>}"
+          if [ "$CHANNEL" = beta ] && [ "$latest_tag" = "$TAG" ]; then
+            echo "beta 版本抢占了 releases/latest" >&2; exit 1
+          fi
+
+          {
+            echo "### 发布完成"
+            echo ""
+            echo "- tag：\`$TAG\`，通道：\`$CHANNEL\`"
+            echo "- feed：https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/latest.json"
+            echo "- 稳定入口：https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/latest.json"
+          } >> "$GITHUB_STEP_SUMMARY"

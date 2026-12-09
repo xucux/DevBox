@@ -1,0 +1,276 @@
+package lanchat
+
+import (
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/xucux/devbox/internal/core/handoff"
+)
+
+func TestParseComboAndBeats(t *testing.T) {
+	valid := []struct {
+		cards []int
+		kind  comboKind
+	}{
+		{[]int{0}, comboSingle},
+		{[]int{0, 1}, comboPair},
+		{[]int{0, 1, 2}, comboTriple},
+		{[]int{0, 1, 2, 3}, comboBomb},
+		{[]int{52, 53}, comboRocket},
+		{[]int{0, 1, 2, 4}, comboTripleSingle},
+		{[]int{0, 1, 2, 4, 5}, comboTriplePair},
+		{[]int{0, 4, 8, 12, 16}, comboStraight},
+		{[]int{0, 1, 4, 5, 8, 9}, comboDoubleStraight},
+	}
+	for _, item := range valid {
+		got, ok := parseCombo(item.cards)
+		if !ok || got.kind != item.kind {
+			t.Fatalf("parse %v = %+v/%v, want kind %d", item.cards, got, ok, item.kind)
+		}
+	}
+	for _, cards := range [][]int{{0, 4, 8, 12}, {0, 4, 8, 12, 48}, {0, 4}} {
+		if _, ok := parseCombo(cards); ok {
+			t.Fatalf("%v should be invalid", cards)
+		}
+	}
+
+	pair3, _ := parseCombo([]int{0, 1})
+	pair4, _ := parseCombo([]int{4, 5})
+	if !pair4.beats(pair3) || pair3.beats(pair4) {
+		t.Fatal("pair comparison failed")
+	}
+	bomb, _ := parseCombo([]int{0, 1, 2, 3})
+	straight, _ := parseCombo([]int{0, 4, 8, 12, 16})
+	if !bomb.beats(straight) || straight.beats(bomb) {
+		t.Fatal("bomb comparison failed")
+	}
+	rocket, _ := parseCombo([]int{52, 53})
+	if !rocket.beats(bomb) || bomb.beats(rocket) {
+		t.Fatal("rocket comparison failed")
+	}
+	longStraight, _ := parseCombo([]int{0, 4, 8, 12, 16, 20})
+	if longStraight.beats(straight) {
+		t.Fatal("different straight lengths must not beat")
+	}
+}
+
+func TestDDZHostFlow(t *testing.T) {
+	game := &ddzGame{
+		ID: "g", Host: "a",
+		Players: [3]string{"a", "b", "c"},
+		Nicks:   [3]string{"A", "B", "C"},
+		Phase:   ddzPhaseBidding,
+		Turn:    0, Landlord: -1, Winner: -1, LastActor: -1,
+	}
+	game.Hands = [3][]int{{0, 4, 8}, {1, 5, 9}, {2, 6, 10}}
+	game.Bottom = []int{12, 13, 14}
+
+	if err := game.apply("a", "bid", true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if game.Landlord != 0 || game.Phase != ddzPhasePlaying || len(game.Hands[0]) != 6 {
+		t.Fatalf("after bid: %+v", game)
+	}
+	if err := game.apply("a", "play", false, []int{0}); err != nil {
+		t.Fatal(err)
+	}
+	if game.Turn != 1 {
+		t.Fatalf("turn = %d, want 1", game.Turn)
+	}
+	if err := game.apply("b", "play", false, []int{1}); err == nil {
+		t.Fatal("equal rank single should not beat")
+	}
+	if err := game.apply("b", "play", false, []int{5}); err != nil {
+		t.Fatal(err)
+	}
+	if err := game.apply("c", "pass", false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := game.apply("a", "pass", false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(game.LastPlay) != 0 || game.Turn != 1 {
+		t.Fatalf("new round state: %+v", game)
+	}
+	if err := game.apply("b", "play", false, []int{999}); err == nil {
+		t.Fatal("unknown card should be rejected")
+	}
+	view := game.viewFor(1)
+	if len(view.Hand) == 0 || view.Host != "a" || len(view.Counts) != 3 {
+		t.Fatalf("view = %+v", view)
+	}
+}
+
+func TestDDZWin(t *testing.T) {
+	game := &ddzGame{
+		ID: "g", Host: "a",
+		Players: [3]string{"a", "b", "c"},
+		Nicks:   [3]string{"A", "B", "C"},
+		Phase:   ddzPhasePlaying,
+		Turn:    0, Landlord: 0, Winner: -1, LastActor: -1,
+	}
+	game.Hands = [3][]int{{0}, {1, 2}, {3, 4}}
+	if err := game.apply("a", "play", false, []int{0}); err != nil {
+		t.Fatal(err)
+	}
+	if game.Phase != ddzPhaseFinished || game.Winner != 0 {
+		t.Fatalf("win state: %+v", game)
+	}
+}
+
+func TestDDZAcrossNodes(t *testing.T) {
+	features := make([]*Feature, 3)
+	ids := make([]string, 3)
+	ports := make([]int, 3)
+	for i := 0; i < 3; i++ {
+		ports[i] = freeTCPPort(t)
+	}
+	for i := 0; i < 3; i++ {
+		peers := make([]string, 0, 2)
+		for j := 0; j < 3; j++ {
+			if i != j {
+				peers = append(peers, "127.0.0.1:"+strconv.Itoa(ports[j]))
+			}
+		}
+		cfg := DefaultConfig()
+		cfg.Enabled = true
+		cfg.TCPPort = ports[i]
+		// 关掉 UDP 发现：本机可能开着真实 DevBox，广播会拉进无关节点干扰联调。
+		cfg.UDPPort = -1
+		cfg.Nickname = "player-" + strconv.Itoa(i)
+		cfg.ManualPeers = peers
+		features[i], _, _ = newFileTestFeature(t, "ddz-machine-"+strconv.Itoa(i), cfg)
+		ids[i] = features[i].ident.NodeID
+	}
+	if ok := waitFor(t, 10*time.Second, func() bool {
+		for i := 0; i < 3; i++ {
+			if connectedPeers(features[i].currentEngine().Snapshot()) != 2 {
+				return false
+			}
+		}
+		return true
+	}); !ok {
+		t.Fatal("engines did not converge")
+	}
+
+	features[0].createRoom("test room")
+	waitView := func(index int) (ddzStateView, bool) {
+		view, _, active := features[index].gameSnapshot()
+		return view, active
+	}
+	if ok := waitFor(t, 10*time.Second, func() bool {
+		room, ok := features[0].currentRoom()
+		return ok && room.Host == ids[0]
+	}); !ok {
+		t.Fatal("host room was not created")
+	}
+	for _, index := range []int{1, 2} {
+		if ok := waitFor(t, 10*time.Second, func() bool {
+			rooms := features[index].roomList()
+			return len(rooms) == 1
+		}); !ok {
+			t.Fatalf("player %d did not see the room", index)
+		}
+		rooms := features[index].roomList()
+		features[index].joinRoom(rooms[0])
+		if ok := waitFor(t, 10*time.Second, func() bool {
+			room, ok := features[index].currentRoom()
+			return ok && room.seated(ids[index])
+		}); !ok {
+			t.Fatalf("player %d did not join the room", index)
+		}
+	}
+	for _, index := range []int{1, 2} {
+		features[index].toggleReady()
+	}
+	if ok := waitFor(t, 10*time.Second, func() bool {
+		room, ok := features[0].currentRoom()
+		return ok && room.allReady()
+	}); !ok {
+		t.Fatal("room did not become ready")
+	}
+	features[0].startRoomGame()
+	if ok := waitFor(t, 10*time.Second, func() bool {
+		view, active := waitView(1)
+		return active && len(view.Hand) == 17
+	}); !ok {
+		t.Fatal("player did not receive game state")
+	}
+
+	features[0].gameAct("bid", true, nil)
+	if ok := waitFor(t, 10*time.Second, func() bool {
+		view, active := waitView(2)
+		return active && view.Phase == ddzPhasePlaying && view.Landlord == 0
+	}); !ok {
+		t.Fatal("bid did not propagate")
+	}
+
+	features[0].closeGame()
+	if ok := waitFor(t, 5*time.Second, func() bool {
+		_, active := waitView(1)
+		return !active
+	}); !ok {
+		t.Fatal("players did not clear the game")
+	}
+}
+
+type captureNotes struct {
+	payload handoff.Payload
+}
+
+func (c *captureNotes) Receive(p handoff.Payload) error {
+	c.payload = p
+	return nil
+}
+
+func TestFavoriteMessageToNotes(t *testing.T) {
+	receiver := &captureNotes{}
+	handoff.Register("notes", receiver)
+
+	cfg := DefaultConfig()
+	cfg.Enabled = false
+	cfg.TCPPort = freeTCPPort(t)
+	cfg.UDPPort = freeUDPPort(t)
+	feature, _, _ := newFileTestFeature(t, "favorite-machine", cfg)
+	feature.conversations = []Conversation{{ID: "d:x:y", Title: "同事"}}
+
+	msg := Message{
+		ID: "m1", ConvID: "d:x:y",
+		From: "peer", FromNick: "小明",
+		Kind: MsgKindText, Text: "会议改到三点",
+		TS: time.Now(), State: MsgStateReceive,
+	}
+	feature.favoriteMessage(msg)
+	if receiver.payload.Title == "" || !strings.Contains(receiver.payload.Text, "会议改到三点") || !strings.Contains(receiver.payload.Text, "小明") {
+		t.Fatalf("payload = %+v", receiver.payload)
+	}
+}
+
+func TestRoomReadyRules(t *testing.T) {
+	room := GameRoom{Host: "a", Capacity: 3, Members: []RoomMember{
+		{NodeID: "a", Ready: true},
+		{NodeID: "b"},
+	}}
+	if room.allReady() {
+		t.Fatal("2/3 members must not be ready")
+	}
+	room.Members = append(room.Members, RoomMember{NodeID: "c"})
+	if room.allReady() {
+		t.Fatal("unready member must block start")
+	}
+	room.Members[1].Ready = true
+	room.Members[2].Ready = true
+	if !room.allReady() {
+		t.Fatal("all members ready should allow start")
+	}
+	// 房主自身不准备也不影响：房主开房即视为准备。
+	room.Members[0].Ready = false
+	if !room.allReady() {
+		t.Fatal("host readiness must not block start")
+	}
+	if room.memberIndex("c") != 2 || room.memberIndex("x") != -1 {
+		t.Fatalf("memberIndex snapshot = %+v", room.Members)
+	}
+}

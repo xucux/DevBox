@@ -1,0 +1,75 @@
+{
+  "category": "windows",
+  "version": 1,
+  "groups": [
+    {
+      "name": "文件与目录",
+      "items": [
+        {"id": "win-ls", "title": "列出文件", "cmd": "Get-ChildItem -Force", "desc": "含隐藏项；别名 ls", "tags": ["powershell", "目录"]},
+        {"id": "win-size", "title": "统计目录大小", "cmd": "Get-ChildItem -Recurse | Measure-Object -Property Length -Sum", "desc": "汇总字节数", "tags": ["目录", "大小"]},
+        {"id": "win-find", "title": "按名称找文件", "cmd": "Get-ChildItem -Recurse -Filter *.log", "desc": "递归匹配文件名", "tags": ["搜索", "文件"]},
+        {"id": "win-grep", "title": "搜索文件内容", "cmd": "Select-String -Path *.go -Pattern \"TODO\" -CaseSensitive", "desc": "类似 grep", "tags": ["grep", "搜索"]},
+        {"id": "win-mkdir", "title": "创建多级目录", "cmd": "New-Item -ItemType Directory -Force -Path a\\b\\c", "desc": "已存在也不报错", "tags": ["目录", "创建"]},
+        {"id": "win-rm", "title": "递归删除", "cmd": "Remove-Item -Recurse -Force .\\dist", "desc": "删除目录及其内容", "tags": ["删除"]},
+        {"id": "win-copy", "title": "递归复制", "cmd": "Copy-Item -Recurse -Force src dst", "desc": "覆盖同名文件", "tags": ["复制"]},
+        {"id": "win-open", "title": "打开当前目录", "cmd": "explorer .", "desc": "资源管理器", "tags": ["explorer"]}
+      ]
+    },
+    {
+      "name": "进程与服务",
+      "items": [
+        {"id": "win-process", "title": "按 CPU 排序进程", "cmd": "Get-Process | Sort-Object CPU -Descending | Select-Object -First 10", "desc": "看谁在吃 CPU", "tags": ["进程", "cpu"]},
+        {"id": "win-process-mem", "title": "按内存排序进程", "cmd": "Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 10", "desc": "工作集内存", "tags": ["进程", "内存"]},
+        {"id": "win-kill", "title": "结束进程", "cmd": "Stop-Process -Name notepad -Force", "desc": "按名称强制结束", "tags": ["进程", "结束"]},
+        {"id": "win-port", "title": "端口占用", "cmd": "Get-NetTCPConnection -LocalPort 8080 -State Listen", "desc": "含 OwningProcess", "tags": ["端口", "netstat"]},
+        {"id": "win-port-owner", "title": "端口占用进程名", "cmd": "Get-Process -Id (Get-NetTCPConnection -LocalPort 8080).OwningProcess", "desc": "PID 反查进程", "tags": ["端口", "进程"]},
+        {"id": "win-service", "title": "服务状态", "cmd": "Get-Service ssh-agent", "desc": "Windows OpenSSH 代理", "tags": ["服务", "ssh"]},
+        {"id": "win-service-start", "title": "启动服务", "cmd": "Start-Service ssh-agent", "desc": "需要管理员权限", "tags": ["服务", "启动"]},
+        {"id": "win-tasklist", "title": "命令行任务列表", "cmd": "tasklist /FI \"IMAGENAME eq node.exe\"", "desc": "老式命令，兼容性好", "tags": ["tasklist"]}
+      ]
+    },
+    {
+      "name": "端口占用排查",
+      "items": [
+        {"id": "win-port-netstat", "title": "查找占用端口的进程", "cmd": "netstat -ano | findstr :54321", "desc": "按端口过滤，最后一列是 PID；-a 全部连接、-n 数字地址、-o 显示 PID", "tags": ["端口", "netstat", "占用", "pid"]},
+        {"id": "win-port-taskkill", "title": "结束占用进程", "cmd": "taskkill /PID <PID> /F", "desc": "把 <PID> 换成上一步查到的进程号；先确认不是系统关键进程", "tags": ["taskkill", "进程", "结束", "端口"]},
+        {"id": "win-winnat-restart", "title": "重启 winnat 释放保留端口", "cmd": "net stop winnat; net start winnat", "desc": "若端口没有进程占用却仍无法启动，可能是 Windows 保留了该端口；需要以管理员身份运行", "tags": ["winnat", "端口保留", "管理员", "服务"]}
+      ]
+    },
+    {
+      "name": "网络",
+      "items": [
+        {"id": "win-ip", "title": "查看 IP", "cmd": "Get-NetIPAddress -AddressFamily IPv4", "desc": "所有网卡 IPv4", "tags": ["ip", "网络"]},
+        {"id": "win-route", "title": "路由表", "cmd": "route print -4", "desc": "IPv4 路由", "tags": ["route", "网络"]},
+        {"id": "win-dns", "title": "刷新 DNS", "cmd": "ipconfig /flushdns", "desc": "清缓存后重试解析", "tags": ["dns", "ipconfig"]},
+        {"id": "win-curl", "title": "请求 HTTP", "cmd": "curl.exe -I https://example.com", "desc": "PowerShell 中显式用 curl.exe", "tags": ["curl", "http"]},
+        {"id": "win-ping", "title": "测试连通性", "cmd": "Test-Connection 1.1.1.1 -Count 4", "desc": "PowerShell 版 ping", "tags": ["ping", "网络"]},
+        {"id": "win-proxy", "title": "查看系统代理", "cmd": "Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'", "desc": "ProxyEnable / ProxyServer", "tags": ["代理", "注册表"]}
+      ]
+    },
+    {
+      "name": "系统信息",
+      "items": [
+        {"id": "win-version", "title": "系统版本", "cmd": "Get-ComputerInfo | Select-Object WindowsProductName, WindowsVersion", "desc": "较慢但信息全", "tags": ["版本"]},
+        {"id": "win-env", "title": "查看环境变量", "cmd": "Get-ChildItem Env:", "desc": "当前进程环境", "tags": ["环境变量"]},
+        {"id": "win-user-path", "title": "用户 Path", "cmd": "[Environment]::GetEnvironmentVariable('Path','User')", "desc": "不含系统 Path", "tags": ["path", "环境变量"]},
+        {"id": "win-system-path", "title": "系统 Path", "cmd": "[Environment]::GetEnvironmentVariable('Path','Machine')", "desc": "需要管理员才能写", "tags": ["path", "系统"]},
+        {"id": "win-disk", "title": "磁盘空间", "cmd": "Get-PSDrive -PSProvider FileSystem", "desc": "各盘剩余空间", "tags": ["磁盘"]},
+        {"id": "win-hotfix", "title": "最近补丁", "cmd": "Get-HotFix | Sort-Object InstalledOn -Descending | Select-Object -First 5", "desc": "检查更新记录", "tags": ["补丁", "更新"]}
+      ]
+    },
+    {
+      "name": "包管理与工具",
+      "items": [
+        {"id": "win-winget-search", "title": "搜索软件", "cmd": "winget search git", "desc": "Windows 包管理器", "tags": ["winget", "搜索"]},
+        {"id": "win-winget-install", "title": "安装软件", "cmd": "winget install --id Git.Git -e", "desc": "精确匹配 ID", "tags": ["winget", "安装"]},
+        {"id": "win-winget-upgrade", "title": "升级全部", "cmd": "winget upgrade --all", "desc": "批量升级已装软件", "tags": ["winget", "升级"]},
+        {"id": "win-scoop", "title": "安装 scoop 包", "cmd": "scoop install ripgrep", "desc": "需先安装 scoop", "tags": ["scoop", "安装"]},
+        {"id": "win-choco", "title": "安装 choco 包", "cmd": "choco install jq -y", "desc": "需管理员", "tags": ["choco", "安装"]},
+        {"id": "win-ssh-key", "title": "生成 SSH 密钥", "cmd": "ssh-keygen -t ed25519 -C \"me@example.com\"", "desc": "默认写到 ~/.ssh", "tags": ["ssh", "密钥"]},
+        {"id": "win-ssh-agent", "title": "设置 ssh-agent 自启", "cmd": "Set-Service ssh-agent -StartupType Automatic", "desc": "再 Start-Service", "tags": ["ssh", "服务"]},
+        {"id": "win-open-ports", "title": "查看监听端口", "cmd": "Get-NetTCPConnection -State Listen | Sort-Object LocalPort", "desc": "按端口排序", "tags": ["端口", "监听"]}
+      ]
+    }
+  ]
+}

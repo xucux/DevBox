@@ -1,0 +1,67 @@
+{
+  "category": "git",
+  "version": 1,
+  "groups": [
+    {
+      "name": "日常",
+      "items": [
+        {"id": "git-status", "title": "查看状态", "cmd": "git status -sb", "desc": "简洁分支与文件状态", "tags": ["status", "状态"]},
+        {"id": "git-add", "title": "暂存全部改动", "cmd": "git add -A", "desc": "含删除与新增", "tags": ["add", "暂存"]},
+        {"id": "git-commit", "title": "提交", "cmd": "git commit -m \"feat: 说明\"", "desc": "一次提交只做一件事", "tags": ["commit", "提交"]},
+        {"id": "git-commit-amend", "title": "修改上次提交", "cmd": "git commit --amend --no-edit", "desc": "只补文件不改消息", "tags": ["amend", "提交"]},
+        {"id": "git-diff", "title": "查看未暂存改动", "cmd": "git diff", "desc": "加 --staged 看已暂存", "tags": ["diff", "差异"]},
+        {"id": "git-diff-stat", "title": "改动统计", "cmd": "git diff --stat", "desc": "只列文件与行数", "tags": ["diff", "统计"]},
+        {"id": "git-pull-rebase", "title": "拉取并变基", "cmd": "git pull --rebase", "desc": "保持线性历史", "tags": ["pull", "rebase"]},
+        {"id": "git-push", "title": "推送到远端", "cmd": "git push -u origin HEAD", "desc": "首次推送并设上游", "tags": ["push", "远端"]}
+      ]
+    },
+    {
+      "name": "分支",
+      "items": [
+        {"id": "git-branch", "title": "分支列表", "cmd": "git branch -vv", "desc": "含上游与最后提交", "tags": ["branch", "分支"]},
+        {"id": "git-switch", "title": "切换分支", "cmd": "git switch main", "desc": "新语法，替代 checkout", "tags": ["switch", "分支"]},
+        {"id": "git-switch-c", "title": "新建并切换", "cmd": "git switch -c feature/x", "desc": "从当前提交创建", "tags": ["switch", "新建"]},
+        {"id": "git-merge", "title": "合并分支", "cmd": "git merge --no-ff feature/x", "desc": "保留合并提交", "tags": ["merge", "合并"]},
+        {"id": "git-rebase", "title": "变基到主干", "cmd": "git rebase main", "desc": "冲突后 git rebase --continue", "tags": ["rebase", "变基"]},
+        {"id": "git-cherry-pick", "title": "摘取提交", "cmd": "git cherry-pick abc1234", "desc": "把单个提交带到当前分支", "tags": ["cherry-pick"]},
+        {"id": "git-branch-delete", "title": "删除已合并分支", "cmd": "git branch -d feature/x", "desc": "未合并用 -D 强制", "tags": ["branch", "删除"]}
+      ]
+    },
+    {
+      "name": "撤销与回退",
+      "items": [
+        {"id": "git-restore", "title": "丢弃工作区改动", "cmd": "git restore path/to/file", "desc": "不可恢复，先确认", "tags": ["restore", "撤销"]},
+        {"id": "git-restore-staged", "title": "取消暂存", "cmd": "git restore --staged path", "desc": "文件内容不变", "tags": ["restore", "暂存"]},
+        {"id": "git-reset-soft", "title": "回退提交保留改动", "cmd": "git reset --soft HEAD~1", "desc": "改动回到暂存区", "tags": ["reset", "回退"]},
+        {"id": "git-reset-hard", "title": "彻底回退", "cmd": "git reset --hard HEAD~1", "desc": "危险：丢弃工作区改动", "tags": ["reset", "危险"]},
+        {"id": "git-revert", "title": "生成反向提交", "cmd": "git revert abc1234", "desc": "已推送后更安全", "tags": ["revert", "撤销"]},
+        {"id": "git-stash", "title": "暂存现场", "cmd": "git stash push -m \"wip\"", "desc": "切分支前保存改动", "tags": ["stash"]},
+        {"id": "git-stash-pop", "title": "恢复现场", "cmd": "git stash pop", "desc": "恢复并删除该条", "tags": ["stash"]},
+        {"id": "git-reflog", "title": "找回误删提交", "cmd": "git reflog", "desc": "再 reset 到目标哈希", "tags": ["reflog", "恢复"]}
+      ]
+    },
+    {
+      "name": "远程",
+      "items": [
+        {"id": "git-remote-v", "title": "远程地址", "cmd": "git remote -v", "desc": "fetch/push 地址", "tags": ["remote"]},
+        {"id": "git-remote-add", "title": "添加远程", "cmd": "git remote add origin git@github.com:user/repo.git", "desc": "SSH 地址需配好密钥", "tags": ["remote", "添加"]},
+        {"id": "git-remote-set", "title": "修改远程地址", "cmd": "git remote set-url origin git@github.com:user/repo.git", "desc": "切换 HTTPS/SSH", "tags": ["remote", "修改"]},
+        {"id": "git-fetch-prune", "title": "清理失效远端分支", "cmd": "git fetch -p", "desc": "删除远端已删分支的引用", "tags": ["fetch", "prune"]},
+        {"id": "git-push-delete", "title": "删除远端分支", "cmd": "git push origin --delete feature/x", "desc": "慎用", "tags": ["push", "删除"]},
+        {"id": "git-submodule", "title": "更新子模块", "cmd": "git submodule update --init --recursive", "desc": "克隆后初始化", "tags": ["submodule"]}
+      ]
+    },
+    {
+      "name": "日志与排查",
+      "items": [
+        {"id": "git-log-graph", "title": "图形化日志", "cmd": "git log --oneline --graph --decorate -20", "desc": "分支合并一目了然", "tags": ["log", "图形"]},
+        {"id": "git-log-file", "title": "单文件历史", "cmd": "git log --oneline -- path/to/file", "desc": "跟随重命名加 --follow", "tags": ["log", "文件"]},
+        {"id": "git-blame", "title": "逐行责任人", "cmd": "git blame -L 1,50 path/to/file", "desc": "只看前 50 行", "tags": ["blame"]},
+        {"id": "git-show", "title": "查看提交内容", "cmd": "git show abc1234 --stat", "desc": "先看文件再 -p 看差异", "tags": ["show"]},
+        {"id": "git-grep", "title": "历史中搜索", "cmd": "git grep \"keyword\" $(git rev-list --all)", "desc": "全历史搜索，较慢", "tags": ["grep", "历史"]},
+        {"id": "git-bisect", "title": "二分定位坏提交", "cmd": "git bisect start && git bisect bad && git bisect good v1.0", "desc": "按提示标记 good/bad", "tags": ["bisect", "排查"]},
+        {"id": "git-config-list", "title": "查看全局配置", "cmd": "git config --global --list --show-origin", "desc": "含配置文件来源", "tags": ["config", "配置"]}
+      ]
+    }
+  ]
+}

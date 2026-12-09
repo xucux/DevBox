@@ -1,0 +1,1023 @@
+package lanchat
+
+import (
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/vivaui/viva/ui"
+
+	"github.com/xucux/devbox/internal/core/handoff"
+	"github.com/xucux/devbox/internal/platform/clip"
+)
+
+// HandleMessage 收到发给本机的消息：落库、去重、刷新界面。
+func (f *Feature) HandleMessage(msg Message) {
+	if f.chat == nil {
+		return
+	}
+	// 撤销是控制消息，不落消息表、不提醒，只改目标消息的标记。
+	if msg.Kind == MsgKindRevoked {
+		f.applyRevoke(msg)
+		return
+	}
+	// 匿名节点只暴露 IP：会话标题与气泡都用 IP 代替昵称。
+	if peer, ok := f.peerByID(msg.From); ok && peer.Anonymous && peer.IP != "" {
+		msg.FromNick = peer.IP
+	}
+	if _, err := f.chat.SaveMessage(msg, true); err != nil {
+		f.logWarn("保存消息", err)
+		return
+	}
+	f.notifyIncoming(msg)
+	if msg.File != nil {
+		f.autoAcceptFile(msg)
+	}
+	f.post(func() {
+		if f.viewingConversation(msg.ConvID) {
+			_ = f.chat.MarkRead(msg.ConvID)
+		}
+		f.reloadChat()
+		if f.viewingConversation(msg.ConvID) {
+			f.msgList.ScrollToEnd()
+		}
+	})
+}
+
+// HandleSubmit 主节点收到待落同步日志的消息。
+func (f *Feature) HandleSubmit(msg Message) {
+	if f.chat == nil {
+		return
+	}
+	groupID := GroupIDFromConv(msg.ConvID)
+	var seq uint64
+	var err error
+	if groupID != "" {
+		seq, err = f.chat.AppendGroupMessage(msg)
+	} else {
+		seq, err = f.chat.AppendSyncRecord(msg)
+	}
+	if err != nil {
+		f.logWarn("写入同步日志", err)
+		return
+	}
+	if engine := f.currentEngine(); engine != nil && seq > 0 {
+		engine.SetSyncCursor(seq)
+	}
+	if groupID != "" || msg.To != f.ident.NodeID {
+		return
+	}
+	// 控制消息只写同步日志，绝不能当成一条空消息插进会话。
+	if msg.Kind == MsgKindRevoked {
+		f.applyRevoke(msg)
+		return
+	}
+	// 主节点自己就是收件人：提交与直连可能同时到达，靠消息 ID 去重。
+	inserted, err := f.chat.SaveMessage(msg, true)
+	if err != nil {
+		f.logWarn("保存消息", err)
+		return
+	}
+	if inserted {
+		if msg.File != nil {
+			f.autoAcceptFile(msg)
+		}
+		f.post(func() {
+			if f.viewingConversation(msg.ConvID) {
+				_ = f.chat.MarkRead(msg.ConvID)
+			}
+			f.reloadChat()
+		})
+	}
+}
+
+// HandleGroupOp 由主节点处理群操作并返回盖章后的群资料。
+func (f *Feature) HandleGroupOp(op groupOpMsg) Group {
+	if f.chat == nil || op.Group.ID == "" || op.Actor == "" {
+		return Group{}
+	}
+	group, exists, err := f.chat.Group(op.Group.ID)
+	if err != nil {
+		f.logWarn("读取群资料", err)
+		return Group{}
+	}
+	switch op.Op {
+	case GroupOpCreate:
+		if exists {
+			// 发起方会先乐观落库；同 owner 的重复创建按幂等处理，仍要盖章广播。
+			if group.Owner != op.Actor {
+				return Group{}
+			}
+		} else {
+			group = op.Group
+			group.Owner = op.Actor
+			if !group.HasMember(op.Actor) {
+				group.Members = append(group.Members, op.Actor)
+			}
+		}
+	case GroupOpInvite:
+		if !exists || !group.HasMember(op.Actor) {
+			return Group{}
+		}
+		for _, member := range op.Group.Members {
+			if !group.HasMember(member) {
+				group.Members = append(group.Members, member)
+			}
+		}
+	case GroupOpLeave:
+		if !exists || !group.HasMember(op.Actor) {
+			return Group{}
+		}
+		group.Members = removeMember(group.Members, op.Actor)
+		// 群主退群时把群主交给最早加入的成员；没人了就解散。
+		if group.IsOwner(op.Actor) {
+			if len(group.Members) == 0 {
+				group.Disbanded = true
+			} else {
+				group.Owner = group.Members[0]
+			}
+		}
+	case GroupOpRename:
+		if !exists || !group.IsOwner(op.Actor) {
+			return Group{}
+		}
+		name := strings.TrimSpace(op.Group.Name)
+		if name == "" {
+			return Group{}
+		}
+		group.Name = name
+	case GroupOpAnnounce:
+		if !exists || !group.IsOwner(op.Actor) {
+			return Group{}
+		}
+		group.Announcement = strings.TrimSpace(op.Group.Announcement)
+	case GroupOpKick:
+		if !exists || !group.IsOwner(op.Actor) {
+			return Group{}
+		}
+		for _, target := range op.Group.Members {
+			if target != group.Owner {
+				group.Members = removeMember(group.Members, target)
+			}
+		}
+	case GroupOpDisband:
+		if !exists || !group.IsOwner(op.Actor) {
+			return Group{}
+		}
+		group.Disbanded = true
+		group.Members = nil
+	default:
+		return Group{}
+	}
+	group = normalizeGroup(group)
+	group.Rev = time.Now().UnixMilli()
+	group.UpdatedAt = time.Now()
+	if err := f.chat.SaveGroup(group); err != nil {
+		f.logWarn("保存群资料", err)
+		return Group{}
+	}
+	if seq, err := f.chat.AppendGroupRecord(group); err != nil {
+		f.logWarn("写入群同步记录", err)
+	} else if engine := f.currentEngine(); engine != nil {
+		engine.SetSyncCursor(seq)
+	}
+	f.post(f.reloadChat)
+	return group
+}
+
+// HandleGroupState 应用主节点推送的权威群资料。
+func (f *Feature) HandleGroupState(group Group) {
+	if f.chat == nil || group.ID == "" {
+		return
+	}
+	if err := f.chat.SaveGroup(group); err != nil {
+		f.logWarn("应用群资料", err)
+		return
+	}
+	f.post(f.reloadChat)
+}
+
+func removeMember(members []string, target string) []string {
+	out := make([]string, 0, len(members))
+	for _, member := range members {
+		if member != target {
+			out = append(out, member)
+		}
+	}
+	return out
+}
+
+// HandleSyncReq 任意节点都能从本地副本回答增量同步（主节点故障后靠这份副本续号）。
+func (f *Feature) HandleSyncReq(since uint64) ([]SyncRecord, uint64) {
+	if f.chat == nil {
+		return nil, since
+	}
+	records, upto, err := f.chat.RecordsSince(since, 20)
+	if err != nil {
+		f.logWarn("读取同步记录", err)
+		return nil, since
+	}
+	return records, upto
+}
+
+// HandleSyncResp 应用对端下发的记录。
+func (f *Feature) HandleSyncResp(records []SyncRecord, upto uint64) {
+	if f.chat == nil {
+		return
+	}
+	cursor, err := f.chat.ApplySync(records, upto, f.ident.NodeID)
+	if err != nil {
+		f.logWarn("应用同步记录", err)
+		return
+	}
+	if engine := f.currentEngine(); engine != nil {
+		engine.SetSyncCursor(cursor)
+	}
+	f.post(func() {
+		if f.viewingConversation(f.activeConv) {
+			_ = f.chat.MarkRead(f.activeConv)
+		}
+		f.reloadChat()
+		if f.activeConv != "" {
+			f.msgList.ScrollToEnd()
+		}
+	})
+}
+
+// SyncCursor 返回本机同步游标，启动时喂给引擎。
+func (f *Feature) SyncCursor() uint64 {
+	if f.chat == nil {
+		return 0
+	}
+	cursor, err := f.chat.SyncCursor()
+	if err != nil {
+		return 0
+	}
+	return cursor
+}
+
+// reloadChat 从数据库刷新会话列表与当前会话消息；只在窗口线程调用。
+func (f *Feature) reloadChat() {
+	if f.chat == nil {
+		return
+	}
+	conversations, err := f.chat.Conversations()
+	if err != nil {
+		f.errText = err.Error()
+		return
+	}
+	// 设备互联关闭时不展示文件传输助手会话；联系人里的固定入口会提示先开启。
+	if !f.cfg.H5.Enabled {
+		kept := conversations[:0]
+		for _, conv := range conversations {
+			if !strings.HasPrefix(conv.ID, "m:") {
+				kept = append(kept, conv)
+			}
+		}
+		conversations = kept
+	}
+	f.conversations = conversations
+	totalUnread := 0
+	for _, conv := range conversations {
+		totalUnread += conv.Unread
+	}
+	if old := f.unread.Swap(int64(totalUnread)); old != int64(totalUnread) {
+		f.fireUnreadChanged(totalUnread)
+	}
+	if f.activeConv == "" {
+		f.messages = nil
+		return
+	}
+	found := false
+	for _, conv := range conversations {
+		if conv.ID == f.activeConv {
+			found = true
+			break
+		}
+	}
+	if !found {
+		f.activeConv = ""
+		f.messages = nil
+		f.clearPending()
+		return
+	}
+	messages, err := f.chat.Messages(f.activeConv, 300)
+	if err != nil {
+		f.errText = err.Error()
+		return
+	}
+	f.messages = messages
+	if f.filesOpen {
+		f.loadConvFiles()
+	}
+	if server := f.currentH5(); server != nil {
+		go server.broadcastChanged()
+	}
+}
+
+// syncDirectTitles 把直聊会话标题校正为对方最新的昵称/备注。
+//
+// 会话标题只在消息落库时写入（convTitle），对方改昵称后若没有新消息到来，
+// 列表与聊天头部会一直显示旧名字（典型是建会话时的 DESKTOP-XXX）。这里在渲染
+// 消息页前用实时资料校正，只在真的变化时写库。
+func (f *Feature) syncDirectTitles() {
+	if f.chat == nil || f.ident.NodeID == "" || len(f.conversations) == 0 {
+		return
+	}
+	peers := make(map[string]PeerView)
+	for _, peer := range f.snapshot().Peers {
+		peers[peer.NodeID] = peer
+	}
+	for i := range f.conversations {
+		conv := &f.conversations[i]
+		if conv.Kind != ConvKindDirect {
+			continue
+		}
+		peerID := DirectPeerID(conv.ID, f.ident.NodeID)
+		if peerID == "" {
+			continue
+		}
+		peer, ok := peers[peerID]
+		if !ok {
+			continue // 对方不在线，保留最后一次已知标题
+		}
+		title := f.peerLabel(peer)
+		if title == "" || title == conv.Title {
+			continue
+		}
+		if err := f.chat.SetConversationTitle(conv.ID, title); err != nil {
+			continue
+		}
+		conv.Title = title
+	}
+}
+
+func (f *Feature) selectConversation(convID string) {
+	f.activeConv = convID
+	f.replyTo = nil
+	// 待发送附件不能跨会话：否则会把上一个会话的图发错人。
+	f.clearPending()
+	if f.chat != nil {
+		_ = f.chat.MarkRead(convID)
+	}
+	f.reloadChat()
+	f.msgList.ScrollToEnd()
+	f.invalidate()
+}
+
+// OpenConversation 由系统通知/托盘「打开聊天」调用：切到消息页、选中会话并滚到最新。
+//
+// convID 为空时只把当前会话滚到底部。必须在窗口线程执行。
+func (f *Feature) OpenConversation(convID string) {
+	f.tab = tabChat
+	if convID != "" && f.chat != nil {
+		f.selectConversation(convID)
+		return
+	}
+	f.reloadChat()
+	f.msgList.ScrollToEnd()
+	f.invalidate()
+}
+
+func (f *Feature) startConversation(peerID string) {
+	if f.chat == nil || peerID == "" || peerID == f.ident.NodeID {
+		return
+	}
+	f.tab = tabChat
+	f.replyTo = nil
+	f.clearPending()
+	f.activeConv = DirectConvID(f.ident.NodeID, peerID)
+	// 会话列表只从数据库读：不先落一条空会话，reloadChat 找不到这个 ID 就会把
+	// activeConv 清空，表现成「点了联系人跳到消息页，却什么都没有」。
+	known := false
+	for _, conv := range f.conversations {
+		if conv.ID == f.activeConv {
+			known = true
+			break
+		}
+	}
+	if !known {
+		title := shortNode(peerID)
+		if peer, ok := f.peerByID(peerID); ok {
+			title = f.peerLabel(peer)
+		}
+		if err := f.chat.EnsureConversation(Conversation{
+			ID:    f.activeConv,
+			Kind:  ConvKindDirect,
+			Title: title,
+		}); err != nil {
+			f.errText = err.Error()
+		}
+	}
+	_ = f.chat.MarkRead(f.activeConv)
+	f.reloadChat()
+	f.msgList.ScrollToEnd()
+	f.invalidate()
+}
+
+// enterSendText 识别输入框里刚按下的 Enter。
+//
+// Viva 的 TextArea 没有 Submitted：Enter 会被平台编辑成换行写进绑定值。
+// 对比上一帧文本，若只多出一个换行（删掉它正好等于上一帧），就当作 Enter，
+// 返回去掉该换行的文本。粘贴多行文本不会命中（换行数变化不止一个）。
+func enterSendText(before, now string) (string, bool) {
+	if now == before || strings.Count(now, "\n") != strings.Count(before, "\n")+1 {
+		return "", false
+	}
+	for i := 0; i < len(now); i++ {
+		if now[i] != '\n' {
+			continue
+		}
+		if now[:i]+now[i+1:] == before {
+			return before, true
+		}
+	}
+	return "", false
+}
+
+// sendChat 发送输入框内容：先文本、后待发送附件；只有一项时不互相牵连。
+func (f *Feature) sendChat() {
+	if f.chat == nil || f.activeConv == "" {
+		return
+	}
+	text := strings.TrimSpace(f.input)
+	if text == "" && len(f.pending) == 0 {
+		return
+	}
+	if len([]rune(text)) > 8000 {
+		f.errText = f.deps.I18n.T("lanchat.chat.tooLong")
+		f.invalidate()
+		return
+	}
+	// 文本先发：引用回复挂它。文本失败就保留附件，避免只发出去一半。
+	if text != "" && !f.sendChatText(text) {
+		return
+	}
+	if len(f.pending) == 0 {
+		return
+	}
+	// 没有文本时待回复的引用改挂到第一个附件上。
+	f.sendPendingAttachments(text == "")
+}
+
+// sendChatText 发送一条文本消息，成功返回 true。
+func (f *Feature) sendChatText(text string) bool {
+	self := f.ident.NodeID
+	replyID, replyNick, replyText := f.replyMeta()
+
+	// 设备会话（文件传输助手）不过网络，只在本机落库并推给已配对手机。
+	if strings.HasPrefix(f.activeConv, "m:") {
+		msg := Message{
+			ID:          newMessageID(self),
+			ConvID:      f.activeConv,
+			From:        self,
+			FromNick:    f.displayNick(),
+			Kind:        MsgKindText,
+			Text:        text,
+			ReplyToID:   replyID,
+			ReplyToNick: replyNick,
+			ReplyToText: replyText,
+			TS:          time.Now(),
+			State:       MsgStateSent,
+		}
+		if _, err := f.chat.SaveMessage(msg, false); err != nil {
+			f.errText = err.Error()
+			f.invalidate()
+			return false
+		}
+		f.replyTo = nil
+		f.input = ""
+		f.reloadChat()
+		f.msgList.ScrollToEnd()
+		f.invalidate()
+		return true
+	}
+
+	engine := f.currentEngine()
+	if engine == nil {
+		f.errText = f.deps.I18n.T("lanchat.chat.disabled")
+		f.invalidate()
+		return false
+	}
+	msg := Message{
+		ID:          newMessageID(self),
+		ConvID:      f.activeConv,
+		From:        self,
+		FromNick:    f.displayNick(),
+		Kind:        MsgKindText,
+		Text:        text,
+		ReplyToID:   replyID,
+		ReplyToNick: replyNick,
+		ReplyToText: replyText,
+		TS:          time.Now(),
+		State:       MsgStateSent,
+	}
+
+	if groupID := GroupIDFromConv(f.activeConv); groupID != "" {
+		group, ok, err := f.chat.Group(groupID)
+		if err != nil || !ok {
+			f.errText = f.deps.I18n.T("lanchat.chat.badConversation")
+			f.invalidate()
+			return false
+		}
+		if _, err := f.chat.SaveMessage(msg, false); err != nil {
+			f.errText = err.Error()
+			f.invalidate()
+			return false
+		}
+		engine.SendGroupMessage(msg, group.Members)
+	} else {
+		peerID := DirectPeerID(f.activeConv, self)
+		if peerID == "" {
+			f.errText = f.deps.I18n.T("lanchat.chat.badConversation")
+			f.invalidate()
+			return false
+		}
+		msg.To = peerID
+		msg.ToNick = f.peerNick(peerID)
+		if _, err := f.chat.SaveMessage(msg, false); err != nil {
+			f.errText = err.Error()
+			f.invalidate()
+			return false
+		}
+		engine.SendMessage(msg)
+	}
+
+	f.replyTo = nil
+	f.input = ""
+	f.reloadChat()
+	f.msgList.ScrollToEnd()
+	f.invalidate()
+	return true
+}
+
+// canRevoke 报告这条消息现在还能不能撤销：只有自己发的、未撤销、且在 1 分钟内。
+func (f *Feature) canRevoke(msg Message) bool {
+	if msg.Revoked || msg.Kind == MsgKindRevoked || msg.From != f.ident.NodeID {
+		return false
+	}
+	return time.Since(msg.TS) <= revokeWindow
+}
+
+// revokeMessage 撤销一条自己发出的消息：先落本地标记，再把控制消息发给对端。
+func (f *Feature) revokeMessage(msg Message) {
+	if f.chat == nil || !f.canRevoke(msg) {
+		return
+	}
+	revoked, changed, err := f.chat.RevokeMessage(msg.ID)
+	if err != nil {
+		f.errText = err.Error()
+		f.invalidate()
+		return
+	}
+	if !changed {
+		return
+	}
+	// 撤销不影响未读；只把控制消息送出去，收件方各自动标记。
+	f.broadcastRevoke(revoked)
+	if f.replyTo != nil && f.replyTo.ID == revoked.ID {
+		f.replyTo = nil
+	}
+	f.toaster.Show(f.deps.I18n.T("lanchat.message.revokedDone"), "", ui.ToastSuccess)
+	f.reloadChat()
+	f.invalidate()
+}
+
+// broadcastRevoke 把撤销作为一条控制消息发给对端；设备会话只在本机生效。
+func (f *Feature) broadcastRevoke(target Message) {
+	if strings.HasPrefix(target.ConvID, "m:") {
+		return
+	}
+	engine := f.currentEngine()
+	if engine == nil {
+		return
+	}
+	ctrl := Message{
+		ID:       newMessageID(f.ident.NodeID),
+		ConvID:   target.ConvID,
+		From:     f.ident.NodeID,
+		FromNick: f.displayNick(),
+		Kind:     MsgKindRevoked,
+		Text:     target.ID,
+		TS:       time.Now(),
+		State:    MsgStateSent,
+	}
+	if GroupIDFromConv(target.ConvID) != "" {
+		group, ok, err := f.chat.Group(GroupIDFromConv(target.ConvID))
+		if err != nil || !ok {
+			return
+		}
+		engine.SendGroupMessage(ctrl, group.Members)
+		return
+	}
+	peerID := DirectPeerID(target.ConvID, f.ident.NodeID)
+	if peerID == "" {
+		return
+	}
+	ctrl.To = peerID
+	ctrl.ToNick = f.peerNick(peerID)
+	engine.SendMessage(ctrl)
+}
+
+// applyRevoke 应用对端的撤销控制消息：只改标记，不新增消息、不弹提醒。
+func (f *Feature) applyRevoke(ctrl Message) {
+	if f.chat == nil {
+		return
+	}
+	// 按控制消息声明的发送方校验：只能撤掉对方自己发的消息。
+	if _, changed, err := f.chat.RevokeMessageBy(ctrl.Text, ctrl.From); err != nil {
+		f.logWarn("撤销消息", err)
+		return
+	} else if !changed {
+		return
+	}
+	f.post(func() {
+		f.reloadChat()
+		f.invalidate()
+	})
+}
+
+func (f *Feature) peerByID(nodeID string) (PeerView, bool) {
+	for _, peer := range f.snapshot().Peers {
+		if peer.NodeID == nodeID {
+			return peer, true
+		}
+	}
+	return PeerView{}, false
+}
+
+func (f *Feature) peerNick(nodeID string) string {
+	peer, ok := f.peerByID(nodeID)
+	if !ok || peer.Anonymous {
+		return ""
+	}
+	return peer.Nick
+}
+
+// displayNick 返回本机对外昵称；匿名模式下留空。
+func (f *Feature) displayNick() string {
+	if f.cfg.Visibility == VisibilityAnonymous {
+		return ""
+	}
+	return f.cfg.Nickname
+}
+
+func newMessageID(self string) string {
+	suffix, _ := randomHex()
+	if len(suffix) > 8 {
+		suffix = suffix[:8]
+	}
+	return self + "-" + strconv.FormatInt(time.Now().UnixNano(), 36) + "-" + suffix
+}
+
+func newGroupID(self string) string {
+	suffix, _ := randomHex()
+	if len(suffix) > 8 {
+		suffix = suffix[:8]
+	}
+	return self + "-" + suffix
+}
+
+func (f *Feature) groupForConv(convID string) (Group, bool) {
+	if f.chat == nil {
+		return Group{}, false
+	}
+	groupID := GroupIDFromConv(convID)
+	if groupID == "" {
+		return Group{}, false
+	}
+	group, ok, err := f.chat.Group(groupID)
+	if err != nil {
+		return Group{}, false
+	}
+	return group, ok
+}
+
+// convDisplayTitle 返回会话标题；匿名节点强制只显示 IP。
+func (f *Feature) convDisplayTitle(conv Conversation) string {
+	if GroupIDFromConv(conv.ID) != "" {
+		return conv.Title
+	}
+	if strings.HasPrefix(conv.ID, "m:") {
+		if strings.TrimSpace(conv.Title) != "" {
+			return conv.Title
+		}
+		return f.deps.I18n.T("lanchat.h5.assistant")
+	}
+	peerID := DirectPeerID(conv.ID, f.ident.NodeID)
+	if alias := f.aliasFor(peerID); alias != "" {
+		return alias
+	}
+	if peer, ok := f.peerByID(peerID); ok && peer.Anonymous && peer.IP != "" {
+		return peer.IP
+	}
+	if strings.TrimSpace(conv.Title) != "" {
+		return conv.Title
+	}
+	return shortNode(peerID)
+}
+
+func (f *Feature) createGroup() {
+	if f.chat == nil {
+		return
+	}
+	name := strings.TrimSpace(f.groupName)
+	if name == "" {
+		f.errText = f.deps.I18n.T("lanchat.group.nameRequired")
+		f.invalidate()
+		return
+	}
+	members := []string{f.ident.NodeID}
+	for member := range f.groupPicks {
+		if member != f.ident.NodeID {
+			members = append(members, member)
+		}
+	}
+	now := time.Now()
+	group := Group{
+		ID:        newGroupID(f.ident.NodeID),
+		Name:      name,
+		Owner:     f.ident.NodeID,
+		Members:   members,
+		CreatedAt: now,
+		UpdatedAt: now,
+		Rev:       now.UnixMilli(),
+	}
+	if err := f.chat.SaveGroup(group); err != nil {
+		f.errText = err.Error()
+		f.invalidate()
+		return
+	}
+	if engine := f.currentEngine(); engine != nil {
+		engine.SendGroupOp(groupOpMsg{Op: GroupOpCreate, Actor: f.ident.NodeID, Group: group})
+	}
+	f.groupCreating = false
+	f.groupName = ""
+	f.groupPicks = nil
+	f.tab = tabChat
+	// 新建群后目标会话变了：先前的待发送附件不再适用。
+	f.clearPending()
+	f.activeConv = GroupConvID(group.ID)
+	f.reloadChat()
+	f.invalidate()
+}
+
+func (f *Feature) inviteMembers() {
+	convID := f.activeConv
+	if f.groupDialogConv != "" {
+		convID = f.groupDialogConv
+	}
+	group, ok := f.groupForConv(convID)
+	if !ok {
+		return
+	}
+	added := make([]string, 0, len(f.invitePicks))
+	for member := range f.invitePicks {
+		if !group.HasMember(member) {
+			group.Members = append(group.Members, member)
+			added = append(added, member)
+		}
+	}
+	if len(added) == 0 {
+		f.invitePicks = nil
+		f.invalidate()
+		return
+	}
+	group.Rev = time.Now().UnixMilli()
+	group.UpdatedAt = time.Now()
+	if err := f.chat.SaveGroup(group); err != nil {
+		f.errText = err.Error()
+		f.invalidate()
+		return
+	}
+	if engine := f.currentEngine(); engine != nil {
+		engine.SendGroupOp(groupOpMsg{
+			Op:    GroupOpInvite,
+			Actor: f.ident.NodeID,
+			Group: Group{ID: group.ID, Members: added},
+		})
+	}
+	f.invitePicks = nil
+	f.reloadChat()
+	f.invalidate()
+}
+
+func (f *Feature) leaveGroup() {
+	group, ok := f.groupForConv(f.activeConv)
+	if !ok {
+		return
+	}
+	group.Members = removeMember(group.Members, f.ident.NodeID)
+	group.Rev = time.Now().UnixMilli()
+	group.UpdatedAt = time.Now()
+	if err := f.chat.SaveGroup(group); err != nil {
+		f.errText = err.Error()
+		f.invalidate()
+		return
+	}
+	if engine := f.currentEngine(); engine != nil {
+		engine.SendGroupOp(groupOpMsg{Op: GroupOpLeave, Actor: f.ident.NodeID, Group: Group{ID: group.ID}})
+	}
+	f.activeConv = ""
+	f.messages = nil
+	f.leaveConfirm = false
+	f.settingsOpen = false
+	f.membersOpen = false
+	f.groupDialogConv = ""
+	f.clearPending()
+	f.reloadChat()
+	f.invalidate()
+}
+
+func (f *Feature) logWarn(op string, err error) {
+	if f.deps.Log != nil {
+		f.deps.Log.Warn("局域网聊天", "op", op, "err", err)
+	}
+}
+
+// submitGroupOp 乐观落库一条群管理操作，再交给主节点盖章广播。
+//
+// 与建群/邀请同一套路：本机先改本地副本让界面立刻响应，主节点返回的
+// 权威版本随后覆盖；失败时 error 写进群设置弹窗。
+func (f *Feature) submitGroupOp(group Group, op string, payload Group) bool {
+	group.Rev = time.Now().UnixMilli()
+	group.UpdatedAt = time.Now()
+	if err := f.chat.SaveGroup(group); err != nil {
+		f.groupErr = err.Error()
+		f.invalidate()
+		return false
+	}
+	if engine := f.currentEngine(); engine != nil {
+		payload.ID = group.ID
+		engine.SendGroupOp(groupOpMsg{Op: op, Actor: f.ident.NodeID, Group: payload})
+	}
+	f.groupErr = ""
+	f.reloadChat()
+	f.invalidate()
+	return true
+}
+
+// renameGroup 群主修改群名称。
+func (f *Feature) renameGroup(name string) {
+	group, ok := f.groupForConv(f.groupDialogConv)
+	if !ok || !group.IsOwner(f.ident.NodeID) {
+		return
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		f.groupErr = f.deps.I18n.T("lanchat.group.nameRequired")
+		f.invalidate()
+		return
+	}
+	if name == group.Name {
+		f.groupErr = ""
+		return
+	}
+	group.Name = name
+	f.submitGroupOp(group, GroupOpRename, Group{Name: name})
+}
+
+// setGroupAnnouncement 群主修改群公告。
+func (f *Feature) setGroupAnnouncement(text string) {
+	group, ok := f.groupForConv(f.groupDialogConv)
+	if !ok || !group.IsOwner(f.ident.NodeID) {
+		return
+	}
+	text = strings.TrimSpace(text)
+	if text == group.Announcement {
+		f.groupErr = ""
+		return
+	}
+	group.Announcement = text
+	f.submitGroupOp(group, GroupOpAnnounce, Group{Announcement: text})
+}
+
+// kickGroupMember 群主移除一名成员。
+func (f *Feature) kickGroupMember(nodeID string) {
+	group, ok := f.groupForConv(f.groupDialogConv)
+	if !ok || !group.IsOwner(f.ident.NodeID) || nodeID == "" || nodeID == group.Owner {
+		return
+	}
+	group.Members = removeMember(group.Members, nodeID)
+	f.kickConfirm = ""
+	f.submitGroupOp(group, GroupOpKick, Group{Members: []string{nodeID}})
+}
+
+// disbandGroup 群主解散群：清空成员，所有节点上的会话随之隐藏。
+func (f *Feature) disbandGroup() {
+	group, ok := f.groupForConv(f.groupDialogConv)
+	if !ok || !group.IsOwner(f.ident.NodeID) {
+		return
+	}
+	group.Disbanded = true
+	group.Members = nil
+	if !f.submitGroupOp(group, GroupOpDisband, Group{}) {
+		return
+	}
+	f.settingsOpen = false
+	f.membersOpen = false
+	f.disbandConfirm = false
+	if GroupIDFromConv(f.activeConv) == group.ID {
+		f.activeConv = ""
+		f.messages = nil
+		f.clearPending()
+	}
+	f.reloadChat()
+	f.invalidate()
+}
+
+// startReply 记录待引用的消息快照。
+func (f *Feature) startReply(msg Message) {
+	snapshot := msg
+	f.replyTo = &snapshot
+	f.invalidate()
+}
+
+// replyMeta 返回待引用消息的 ID/显示名/摘要。
+func (f *Feature) replyMeta() (id, nick, text string) {
+	if f.replyTo == nil {
+		return "", "", ""
+	}
+	msg := *f.replyTo
+	return msg.ID, f.senderName(msg), f.replyPreview(msg)
+}
+
+// replyPreview 生成引用块的单行摘要，最多 120 个字符。
+func (f *Feature) replyPreview(msg Message) string {
+	text := strings.TrimSpace(msg.Text)
+	if text == "" && msg.File != nil {
+		if msg.Kind == MsgKindImage {
+			text = f.deps.I18n.T("lanchat.message.image")
+		} else {
+			text = msg.File.Name
+		}
+	}
+	if text == "" {
+		text = f.deps.I18n.T("lanchat.message.empty")
+	}
+	runes := []rune(text)
+	if len(runes) > 120 {
+		text = string(runes[:120]) + "…"
+	}
+	return text
+}
+
+// copyMessage 复制消息正文；文件消息优先复制本机路径。
+func (f *Feature) copyMessage(msg Message) {
+	text := strings.TrimSpace(msg.Text)
+	if msg.File != nil {
+		if strings.TrimSpace(msg.File.LocalPath) != "" {
+			text = msg.File.LocalPath
+		} else {
+			text = msg.File.Name
+		}
+	}
+	if text == "" {
+		return
+	}
+	if err := clip.SetClipboardText(text); err != nil {
+		f.errText = f.deps.I18n.Tf("lanchat.copyFailed", "err", err.Error())
+	} else {
+		f.toaster.Show(f.deps.I18n.T("lanchat.message.copied"), "", ui.ToastSuccess)
+	}
+	f.invalidate()
+}
+
+// favoriteMessage 把一条消息整理成 Markdown 投递给笔记。
+func (f *Feature) favoriteMessage(msg Message) {
+	if f.chat == nil {
+		return
+	}
+	convTitle := "聊天"
+	for _, conv := range f.conversations {
+		if conv.ID == msg.ConvID {
+			convTitle = f.convDisplayTitle(conv)
+			break
+		}
+	}
+	title := "聊天记录 " + convTitle + " " + msg.TS.Local().Format("2006-01-02 15:04")
+	sender := msg.FromNick
+	if msg.From == f.ident.NodeID {
+		sender = f.displayNick()
+	}
+	if strings.TrimSpace(sender) == "" {
+		sender = shortNode(msg.From)
+	}
+	var body string
+	if msg.File != nil {
+		body = "- 文件：" + msg.File.Name + "（" + humanFileSize(msg.File.Size) + "）"
+		if msg.File.LocalPath != "" {
+			body += "\n- 本机路径：" + msg.File.LocalPath
+		}
+	} else {
+		body = msg.Text
+	}
+	content := "## " + title + "\n\n- 发送人：" + sender + "\n- 时间：" + msg.TS.Local().Format("2006-01-02 15:04:05") + "\n\n" + body + "\n"
+	if err := handoff.Send("notes", handoff.Payload{Kind: "markdown", Title: title, Text: content}); err != nil {
+		f.errText = f.deps.I18n.T("lanchat.favoriteFailed") + ": " + err.Error()
+		f.invalidate()
+		return
+	}
+	f.noticeText = f.deps.I18n.T("lanchat.favoriteDone")
+	f.invalidate()
+}

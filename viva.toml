@@ -1,0 +1,11 @@
+[app]
+name = "DevBox"
+id = "dev.xucux.devbox"
+version = "0.1.4"
+executable = "devbox"
+package = "./cmd/devbox"
+# 发行版 exe 的图标（PNG ≥128，1024 推荐）；由 tools/brandgen 生成。
+icon = "assets/app-icon.png"
+
+[mac]
+min_system = "12.0"

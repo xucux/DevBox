@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>DevBox · 局域网聊天</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div id="app" v-cloak>
+    <!-- 配对 -->
+    <div v-if="!session" class="pair-wrap">
+      <div class="pair-card">
+        <div class="brand">
+          <div class="logo">DB</div>
+          <div>
+            <h1>连接 DevBox</h1>
+            <p>手机与电脑需在同一局域网</p>
+          </div>
+        </div>
+        <div class="health" :class="connectionClass">
+          <span class="dot"></span>{{ healthText }}
+        </div>
+        <label>配对令牌<input v-model="pairToken" placeholder="扫码自动填入" autocomplete="off"></label>
+        <label>6 位配对码<input v-model="pairCode" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="off"></label>
+        <label>设备名称<input v-model="pairName" placeholder="我的手机" autocomplete="off"></label>
+        <button class="primary" :disabled="pairing" @click="pair">{{ pairing ? '连接中…' : '连接电脑' }}</button>
+        <p v-if="pairError" class="error">{{ pairError }}</p>
+      </div>
+    </div>
+
+    <!-- 聊天 -->
+    <div v-else class="app-shell">
+      <aside class="sidebar" :class="{ open: sidebarOpen }">
+        <div class="side-head">
+          <div class="logo small">DB</div>
+          <div class="side-title">
+            <strong>会话</strong>
+            <span>{{ conversations.length }} 个</span>
+          </div>
+        </div>
+        <div class="conv-list">
+          <div v-for="conv in conversations" :key="conv.id" class="conv" :class="{ active: conv.id === activeId }" @click="selectConversation(conv.id)">
+            <div class="avatar">{{ initials(conv.title) }}</div>
+            <div class="conv-body">
+              <div class="conv-line">
+                <span class="conv-name">{{ conv.title || '会话' }}</span>
+                <span class="conv-time">{{ shortTime(conv.lastAt) }}</span>
+              </div>
+              <div class="conv-line">
+                <span class="conv-last">{{ conv.lastText || kindLabel(conv.kind) }}</span>
+                <span v-if="conv.unread" class="badge">{{ conv.unread }}</span>
+              </div>
+            </div>
+          </div>
+          <div v-if="!conversations.length" class="empty">还没有会话</div>
+        </div>
+      </aside>
+
+      <div v-if="sidebarOpen" class="drawer-mask" @click="sidebarOpen = false"></div>
+
+      <main class="chat">
+        <header class="chat-head">
+          <button class="menu" @click="sidebarOpen = !sidebarOpen">☰</button>
+          <div class="chat-title">
+            <strong>{{ activeConv ? (activeConv.title || '会话') : 'DevBox' }}</strong>
+            <span>{{ activeConv ? kindLabel(activeConv.kind) : '选择左侧会话' }}</span>
+          </div>
+          <div class="status" :class="connectionClass">
+            <span class="dot"></span>{{ statusText }}
+          </div>
+        </header>
+
+        <section ref="messagesEl" class="messages">
+          <div v-if="!messages.length" class="empty big">还没有消息，发一句试试。</div>
+          <div v-for="msg in messages" :key="msg.id" class="msg-row" :class="{ own: msg.own }">
+            <div class="msg-avatar" v-if="!msg.own">{{ initials(msg.fromNick) }}</div>
+            <div class="bubble" :class="{ own: msg.own }">
+              <div class="msg-meta">
+                <span>{{ msg.own ? '我' : (msg.fromNick || '匿名') }}</span>
+                <span>{{ clock(msg.ts) }}</span>
+              </div>
+              <div v-if="msg.revoked" class="text file-muted">消息已撤回</div>
+              <template v-else-if="msg.file">
+                <div v-if="msg.kind === 'image'" class="image-card" @click="openViewer(msg)">
+                  <img v-if="msg.file.thumb" :src="'data:image/jpeg;base64,' + msg.file.thumb" alt="">
+                  <div v-else class="image-placeholder">图片</div>
+                </div>
+                <div class="file-card">
+                  <div class="file-icon">📄</div>
+                  <div class="file-info">
+                    <strong>{{ msg.file.name }}</strong>
+                    <span>{{ humanSize(msg.file.size) }}</span>
+                  </div>
+                  <a v-if="msg.file.local" class="file-download" :href="fileURL(msg.id)" target="_blank" rel="noopener">下载</a>
+                  <span v-else class="file-muted">电脑未下载</span>
+                </div>
+              </template>
+              <div v-else class="text">
+                <template v-for="(seg, idx) in segments(msg.text)" :key="idx">
+                  <span v-if="seg.kind === 'text'">{{ seg.text }}</span>
+                  <img v-else-if="seg.kind === 'emoji'" class="emoji" :src="seg.src" :alt="seg.name">
+                  <img v-else class="sticker" :src="seg.src" :alt="seg.id">
+                </template>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <footer class="composer">
+          <div v-if="emojiOpen" class="emoji-panel">
+            <div class="emoji-tabs">
+              <button :class="{ active: emojiTab === 'recent' }" @click="emojiTab = 'recent'">最近</button>
+              <button :class="{ active: emojiTab === 'char' }" @click="emojiTab = 'char'">字符</button>
+              <button :class="{ active: emojiTab === 'emoji' }" @click="emojiTab = 'emoji'">表情</button>
+              <button :class="{ active: emojiTab === 'sticker' }" @click="emojiTab = 'sticker'">表情包</button>
+            </div>
+            <div v-if="subTabs.length" class="emoji-subs">
+              <button v-for="sub in subTabs" :key="sub" :class="{ active: currentSub === sub }" @click="emojiSub = sub">{{ subLabel(sub) }}</button>
+            </div>
+            <div class="emoji-grid" :class="{ sticker: emojiTab === 'sticker' || (emojiTab === 'recent' && visibleStickers.length) }">
+              <template v-if="emojiTab === 'char'">
+                <button v-for="(item, idx) in charEmotes" :key="idx" class="char" @click="pickChar(item)">{{ item }}</button>
+              </template>
+              <template v-else>
+                <button v-for="item in visibleEmojis" :key="item.name" class="cell" @click="pickEmoji(item.name)">
+                  <img :src="emojiSrc(item)" :alt="item.name">
+                </button>
+                <button v-for="item in visibleStickers" :key="item.id" class="cell sticker" @click="sendSticker(item.id)">
+                  <img :src="stickerSrc(item)" :alt="item.id">
+                </button>
+              </template>
+              <div v-if="panelEmpty" class="empty">还没有最近使用的表情</div>
+            </div>
+          </div>
+          <textarea v-model="text" rows="1" placeholder="输入消息…" @keydown.enter.exact.prevent="sendText"></textarea>
+          <div class="composer-actions">
+            <button class="chip" :class="{ active: emojiOpen }" @click="toggleEmojiPanel">表情</button>
+            <label class="chip">文件<input type="file" @change="upload($event, false)"></label>
+            <label class="chip">图片<input type="file" accept="image/*" @change="upload($event, true)"></label>
+            <span class="tip">Enter 发送</span>
+            <button class="primary" :disabled="sending || !text.trim()" @click="sendText">发送</button>
+          </div>
+        </footer>
+      </main>
+    </div>
+
+    <div v-if="viewer.url" class="viewer" @click="viewer.url = ''">
+      <img :src="viewer.url" :alt="viewer.title">
+      <button class="viewer-close" @click.stop="viewer.url = ''">×</button>
+    </div>
+
+    <transition name="toast">
+      <div v-if="toast" class="toast">{{ toast }}</div>
+    </transition>
+  </div>
+
+  <script src="/vendor/vue.global.prod.js"></script>
+  <script src="/vendor/axios.min.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
