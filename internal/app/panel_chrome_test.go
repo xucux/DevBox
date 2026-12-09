@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	vivaapp "github.com/vivaui/viva/app"
-	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/ui"
 
 	"github.com/xucux/devbox/internal/core"
@@ -22,16 +21,9 @@ func TestPanelHasNoWindowButtons(t *testing.T) {
 		Opacity: 1, Width: width, Height: height, AlwaysOnTop: true,
 	}))
 
-	session, err := headless.Open(cfg, nil, headless.Options{Scale: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(session.Close)
+	session := openHeadless(t, cfg)
+	img := frameImage(t, session)
 
-	img, err := session.Image()
-	if err != nil {
-		t.Fatal(err)
-	}
 	bounds := img.Bounds()
 
 	// 背景取左上角正文之外的空白处。
@@ -58,16 +50,9 @@ func TestWindowButtonsVisibleWithDefaultTitlebar(t *testing.T) {
 		Title: "control", Width: width, Height: height,
 		WindowMode: vivaapp.WindowCustomTitlebar,
 	})
-	session, err := headless.Open(cfg, nil, headless.Options{Scale: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(session.Close)
+	session := openHeadless(t, cfg)
+	img := frameImage(t, session)
 
-	img, err := session.Image()
-	if err != nil {
-		t.Fatal(err)
-	}
 	bounds := img.Bounds()
 	bg := img.RGBAAt(bounds.Min.X+200, bounds.Min.Y+height/2)
 

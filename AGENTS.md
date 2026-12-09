@@ -108,6 +108,11 @@ DevBox/
     TextArea 后比较绑定值：换行数只多一个、且删掉它正好等于上一帧，就视为 Enter
     （`lanchat.enterSendText`）；`Ctrl+Enter` 仍用页面级 `ui.Shortcut(c, ui.Primary, "enter")`。
     别为了 Enter 发送把 TextArea 换成 TextField——粘贴多行文本会被折叠成一行。
+17. **像素级用例要么放 `//go:build visual`，要么在渲染器缺失时 skip**。`headless.Image()` 在没有
+    离屏渲染器的机器上返回 `headless.ErrNoRenderer`（Linux 的 CI 没有 Vulkan、macOS 的渲染器只链进
+    `-tags vivahead` 的构建），直接 `t.Fatal` 会让 `go test ./...` 在 Linux/macOS 上恒红。
+    默认测试里要看像素的用例（`internal/app/panel_chrome_test.go`）走 `openHeadless` + `frameImage`，
+    这两个 helper 会对该错误 `t.Skip`——`fixdoc/2026-12-09-像素测试在无渲染器平台失败.md`。
 
 ---
 
