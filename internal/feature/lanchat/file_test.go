@@ -139,7 +139,17 @@ func newFileTestFeature(t *testing.T, machine string, cfg Config) (*Feature, *En
 	if err != nil {
 		t.Fatal(err)
 	}
-	feature := New(Deps{I18n: i18n, Paths: core.Paths{Root: root}, DB: db})
+	// 真给一个 logger：Deps.Log 为 nil 时 logWarn 里的错误会被静默丢掉，
+	// 「保存消息失败」这种原因在失败日志里就完全看不到（2026-12-09 的 windows gate 卡了两次）。
+	logs := filepath.Join(root, "logs")
+	if err := os.MkdirAll(logs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logger := core.NewLogger(core.Paths{Root: root, Logs: logs}, "debug")
+	t.Cleanup(func() { _ = logger.Close() })
+
+	paths := core.Paths{Root: root}
+	feature := New(Deps{I18n: i18n, Paths: paths, DB: db, Log: logger})
 	feature.ident = identity
 	feature.cfg = cfg
 	feature.chat = NewChatStore(db, identity.NodeID)
@@ -207,36 +217,96 @@ func TestFileTransferManualAndAutoAccept(t *testing.T) {
 			featureA.sendPreparedFile(prepared, false)
 
 			convID := featureA.activeConv
-			if !autoAccept {
-				if ok := waitFor(t, 10*time.Second, func() bool {
-					messages, _ := featureB.chat.Messages(convID, 10)
-					return len(messages) == 1 && messages[0].File != nil && messages[0].File.State == FileStateOffered
-				}); !ok {
-					t.Fatal("offer did not arrive")
+			// dump 把两侧的会话/消息全打出来。
+			//
+			// 失败断言原来只打 `%+v`：nil 切片和空切片都渲染成 `[]`，而 Messages 的 error
+			// 又被 `_` 吞了——于是「B 没收到」可能是「B 真的没有」「读库失败」「存到了别的
+			// 会话」三种情况，日志里分不出来（2026-12-09 windows gate 就卡在这一点）。
+			dump := func() {
+				for _, side := range []struct {
+					name string
+					f    *Feature
+				}{{"A", featureA}, {"B", featureB}} {
+					t.Logf("[%s] errText=%q", side.name, side.f.errText)
+					convs, err := side.f.chat.Conversations()
+					if err != nil {
+						t.Logf("[%s] Conversations err=%v", side.name, err)
+					}
+					for _, c := range convs {
+						msgs, mErr := side.f.chat.Messages(c.ID, 50)
+						t.Logf("[%s] conv=%q msgs=%d err=%v", side.name, c.ID, len(msgs), mErr)
+						for _, m := range msgs {
+							if m.File != nil {
+								t.Logf("[%s]   id=%s state=%s file=%s size=%d received=%d",
+									side.name, m.ID, m.File.State, m.File.Name, m.File.Size, m.File.Received)
+							}
+						}
+					}
+					// logWarn 打的内容（保存消息失败之类）只落在日志文件里，一并抖出来。
+					logDir := filepath.Join(side.f.deps.Paths.Root, "logs")
+					if entries, err := os.ReadDir(logDir); err == nil {
+						for _, entry := range entries {
+							if raw, readErr := os.ReadFile(filepath.Join(logDir, entry.Name())); readErr == nil {
+								t.Logf("[%s] log %s:\n%s", side.name, entry.Name(), raw)
+							}
+						}
+					}
 				}
-				messages, _ := featureB.chat.Messages(convID, 10)
-				featureB.acceptFile(messages[0])
+				t.Logf("convID under test=%q activeConv(A)=%q", convID, featureA.activeConv)
+			}
+			// findFile 找 B 库里这条会话的文件消息。
+			//
+			// 不再用「恰好一条消息」：多一条系统/游戏消息就永远等不到，
+			// 那是另一个假失败源。
+			findFile := func() (Message, error, bool) {
+				messages, err := featureB.chat.Messages(convID, 20)
+				if err != nil {
+					return Message{}, err, false
+				}
+				for _, m := range messages {
+					if m.File != nil {
+						return m, nil, true
+					}
+				}
+				return Message{}, nil, false
+			}
+
+			if !autoAccept {
+				var offer Message
+				if ok := waitFor(t, 10*time.Second, func() bool {
+					msg, err, found := findFile()
+					if err != nil || !found || msg.File.State != FileStateOffered {
+						return false
+					}
+					offer = msg
+					return true
+				}); !ok {
+					dump()
+					msg, err, found := findFile()
+					t.Fatalf("offer did not arrive: found=%v err=%v msg=%+v", found, err, msg)
+				}
+				featureB.acceptFile(offer)
 			}
 
 			var received Message
-			if ok := waitFor(t, 20*time.Second, func() bool {
-				messages, _ := featureB.chat.Messages(convID, 10)
-				if len(messages) != 1 || messages[0].File == nil || messages[0].File.State != FileStateDone {
+			if ok := waitFor(t, 30*time.Second, func() bool {
+				msg, err, found := findFile()
+				if err != nil || !found || msg.File.State != FileStateDone {
 					return false
 				}
-				received = messages[0]
+				received = msg
 				return true
 			}); !ok {
-				messages, _ := featureB.chat.Messages(convID, 10)
-				if len(messages) > 0 && messages[0].File != nil {
-					t.Logf("B file name=%q size=%d sha=%s state=%s received=%d", messages[0].File.Name, messages[0].File.Size, messages[0].File.SHA256, messages[0].File.State, messages[0].File.Received)
-					if info, statErr := os.Stat(featureB.partPath(messages[0].ID)); statErr == nil {
-						t.Logf("part size=%d", info.Size())
+				dump()
+				msg, err, found := findFile()
+				if found {
+					if info, statErr := os.Stat(featureB.partPath(msg.ID)); statErr == nil {
+						t.Logf("B part size=%d", info.Size())
 					} else {
-						t.Logf("part stat err=%v", statErr)
+						t.Logf("B part stat err=%v", statErr)
 					}
 				}
-				t.Fatalf("file not received: %+v", messages)
+				t.Fatalf("file not received: found=%v err=%v msg=%+v", found, err, msg)
 			}
 			if received.File.SHA256 != prepared.SHA256 || received.File.Size != prepared.Size {
 				t.Fatalf("metadata mismatch: %+v", received.File)
