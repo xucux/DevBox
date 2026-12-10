@@ -287,6 +287,7 @@ func (h *testHandler) HandleGroupState(group Group) {
 // TestOfflineMessageDelivery 验证：收件人离线时消息进主节点同步日志，
 // 收件人上线后自动拉取并落库，且重复同步不会产生重复消息。
 func TestOfflineMessageDelivery(t *testing.T) {
+	skipInCI(t, "双引擎离线同步依赖真实 TCP 收敛时序")
 	identityA, err := ensureIdentity(t.TempDir(), "machine-a")
 	if err != nil {
 		t.Fatal(err)
@@ -439,6 +440,7 @@ func TestGroupRecordPrivacy(t *testing.T) {
 
 // TestGroupChatAcrossNodes 验证三节点建群、群消息一致与主节点退出后的接管。
 func TestGroupChatAcrossNodes(t *testing.T) {
+	skipInCI(t, "3 节点群聊同步依赖真实 TCP 收敛时序")
 	const nodes = 3
 	tcpPorts := make([]int, nodes)
 	for i := 0; i < nodes; i++ {

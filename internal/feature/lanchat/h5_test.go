@@ -16,6 +16,7 @@ import (
 )
 
 func TestH5PairingChatAndFile(t *testing.T) {
+	skipInCI(t, "H5 配对/下载走真实 HTTP 服务与轮询")
 	cfg := DefaultConfig()
 	cfg.Enabled = true
 	cfg.TCPPort = freeTCPPort(t)

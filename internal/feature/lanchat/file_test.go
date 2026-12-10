@@ -156,7 +156,7 @@ func newFileTestFeature(t *testing.T, machine string, cfg Config) (*Feature, *En
 		// 这些 UI 刷新回调本来也不该执行）。2026-12-10 beta.2 的 CI 假失败根因：
 		// reloadChat 在 sendPreparedFile 落库前的空档把 activeConv 清成 ""，
 		// 测试抓到的 convID 为空 → findFile 永远查不到 → 白等超时。UI 回调这里全部丢弃。
-		Post: func(func()) {}})
+		Post: func(func()) bool { return false }})
 	feature.ident = identity
 	feature.cfg = cfg
 	feature.chat = NewChatStore(db, identity.NodeID)
@@ -179,9 +179,7 @@ func TestFileTransferManualAndAutoAccept(t *testing.T) {
 	// CI 上偶发假失败：引擎 goroutine 与测试 goroutine 的竞态窗口在慢 runner 上
 	// 更容易撞上（2026-12-10 beta.2，Linux 挂 auto=false、Windows 挂 auto=true）。
 	// 根因已修（Post 不再内联执行 + convID 独立计算），观察一个版本稳定后可去掉。
-	if os.Getenv("CI") != "" {
-		t.Skip("CI 跳过：文件传输端到端用例在慢 runner 上有竞态假失败史（见 fixdoc 2026-12-10），本地仍执行")
-	}
+	skipInCI(t, "文件传输端到端有竞态假失败史（fixdoc 2026-12-10），本地仍执行")
 	for _, autoAccept := range []bool{false, true} {
 		autoAccept := autoAccept
 		t.Run(fmt.Sprintf("auto=%v", autoAccept), func(t *testing.T) {
@@ -226,10 +224,12 @@ func TestFileTransferManualAndAutoAccept(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			// convID 独立计算，不从 featureA.activeConv 读：那是个会被引擎事件
+			// 并发改写的字段（历史 bug：reloadChat 在会话落库前的空档会清空它）。
 			featureA.activeConv = DirectConvID(featureA.ident.NodeID, featureB.ident.NodeID)
 			featureA.sendPreparedFile(prepared, false)
 
-			convID := featureA.activeConv
+			convID := DirectConvID(featureA.ident.NodeID, featureB.ident.NodeID)
 			// dump 把两侧的会话/消息全打出来。
 			//
 			// 失败断言原来只打 `%+v`：nil 切片和空切片都渲染成 `[]`，而 Messages 的 error

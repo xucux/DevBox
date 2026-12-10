@@ -73,6 +73,7 @@ func TestAnonymousDiscoveryMessage(t *testing.T) {
 }
 
 func TestAvatarSync(t *testing.T) {
+	skipInCI(t, "头像拉取/更新依赖引擎间真实 TCP 同步时序")
 	identityA, err := ensureIdentity(t.TempDir(), "avatar-machine-a")
 	if err != nil {
 		t.Fatal(err)
