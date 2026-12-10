@@ -421,3 +421,161 @@ func TestJSONSearchIgnoresCollapse(t *testing.T) {
 		t.Fatalf("清空搜索后行数 = %d，想要 2（折叠状态还在）", got)
 	}
 }
+
+// 下标路径 → 父节点与位置；根没有父，越界/非法段都返回失败。
+func TestJSONParentOf(t *testing.T) {
+	tree, err := parseJSONTree(`{"a":{"b":[1,2]},"c":3}`)
+	if err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	parent, idx := jsonParentOf(tree, "0")
+	if parent != tree || idx != 0 {
+		t.Fatalf("0 的父应当是根第 0 个，得到 %v/%d", parent, idx)
+	}
+	parent, idx = jsonParentOf(tree, "0.0.1")
+	if parent == nil || parent.kind != jsonArray || idx != 1 {
+		t.Fatalf("0.0.1 的父应当是数组，得到 %+v/%d", parent, idx)
+	}
+	for _, bad := range []string{"", "9", "0.x", "0.0.9"} {
+		if p, i := jsonParentOf(tree, bad); p != nil || i != -1 {
+			t.Errorf("%q 不该找到父节点", bad)
+		}
+	}
+}
+
+func TestUniqueJSONKey(t *testing.T) {
+	tree, err := parseJSONTree(`{"newKey":1,"newKey2":2}`)
+	if err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	if got := uniqueJSONKey(tree, "newKey"); got != "newKey3" {
+		t.Errorf("撞名顺延 = %q，想要 newKey3", got)
+	}
+	if got := uniqueJSONKey(tree, "other"); got != "other" {
+		t.Errorf("不撞名应当原样 = %q", got)
+	}
+}
+
+func TestJSONKeyPath(t *testing.T) {
+	tree, err := parseJSONTree(`{"build":{"target":"windows"},"list":[{"x":1}]}`)
+	if err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	cases := map[string]string{
+		"":      "$",
+		"0":     "$.build",
+		"0.0":   "$.build.target",
+		"1":     "$.list",
+		"1.0":   "$.list[0]",
+		"1.0.0": "$.list[0].x",
+	}
+	for path, want := range cases {
+		if got := jsonKeyPath(tree, path); got != want {
+			t.Errorf("路径 %q = %q，想要 %q", path, got, want)
+		}
+	}
+}
+
+// 「复制值」：容器给完整 JSON，标量给原文本。
+func TestJSONClipText(t *testing.T) {
+	tree, err := parseJSONTree(`{"s":"hi","n":[1,2]}`)
+	if err != nil {
+		t.Fatalf("解析失败: %v", err)
+	}
+	if got := jsonClipText(tree.children[0]); got != "hi" {
+		t.Errorf("字符串应当复制原文，得到 %q", got)
+	}
+	if got := jsonClipText(tree.children[1]); !strings.Contains(got, "[") || !strings.Contains(got, "2") {
+		t.Errorf("数组应当复制完整 JSON，得到 %q", got)
+	}
+}
+
+// 新增成员：键名自动避撞、立刻回写左侧、父节点展开。
+func TestJSONAddChild(t *testing.T) {
+	f := newTestFeature(t)
+	st := &f.json
+	st.input = `{"build":{"target":"windows"}}`
+	f.syncJSON()
+	st.collapsed = map[string]bool{"0": true}
+	f.syncJSON()
+
+	build := jsonNodeAt(st.tree, "0")
+	f.jsonAddChild(jsonRow{node: build, path: "0"})
+
+	if len(build.children) != 2 {
+		t.Fatalf("新增后子节点 = %d，想要 2", len(build.children))
+	}
+	if got := build.children[1].key; got != "newKey" {
+		t.Errorf("新增键名 = %q，想要 newKey", got)
+	}
+	if !strings.Contains(st.input, `"newKey": null`) {
+		t.Errorf("新增后没回写左侧:\n%s", st.input)
+	}
+	// 父节点被展开：新行要能看见。
+	if st.collapsed["0"] {
+		t.Error("新增之后父节点应当展开")
+	}
+	// 根 + build + target + 新增的 newKey = 4
+	if st.stats.nodes() != 4 {
+		t.Errorf("统计没跟着更新：%d", st.stats.nodes())
+	}
+}
+
+// 删除成员/元素；根删不了。
+func TestJSONDeleteNode(t *testing.T) {
+	f := newTestFeature(t)
+	st := &f.json
+	st.input = `{"a":1,"b":[10,20]}`
+	f.syncJSON()
+
+	arr := jsonNodeAt(st.tree, "1")
+	f.jsonDeleteNode(jsonRow{node: arr.children[0], path: "1.0"})
+	if len(arr.children) != 1 || arr.children[0].text != "20" {
+		t.Fatalf("删元素之后 = %+v", arr.children)
+	}
+	if strings.Contains(st.input, "10") {
+		t.Errorf("删掉的元素还在左侧:\n%s", st.input)
+	}
+
+	f.jsonDeleteNode(jsonRow{node: jsonNodeAt(st.tree, "0"), path: "0"})
+	if len(st.tree.children) != 1 || st.tree.children[0].key != "b" {
+		t.Fatalf("删成员之后 = %+v", st.tree.children)
+	}
+
+	// 根没有父节点：调用应当无事发生。
+	before := st.input
+	f.jsonDeleteNode(jsonRow{node: st.tree, path: ""})
+	if st.input != before {
+		t.Error("根不该被删掉")
+	}
+}
+
+// 改键名：左侧跟着变，搜索缓存作废（重新匹配）。
+func TestJSONEditKey(t *testing.T) {
+	f := newTestFeature(t)
+	st := &f.json
+	st.input = `{"old":1}`
+	f.syncJSON()
+	st.query = "old"
+	f.syncJSON()
+	if len(st.rows) != 2 {
+		t.Fatalf("按 old 搜索应当命中，行数 = %d", len(st.rows))
+	}
+
+	node := st.tree.children[0]
+	node.key = "renamed"
+	f.editJSONKey(node)
+	if !strings.Contains(st.input, `"renamed": 1`) {
+		t.Errorf("改键没回写:\n%s", st.input)
+	}
+	// 缓存作废后按新键名能搜到。
+	f.rebuildJSONRows()
+	if len(st.rows) != 0 {
+		t.Errorf("旧关键字 old 不该再命中，行数 = %d", len(st.rows))
+	}
+	st.query = "renamed"
+	f.syncJSON()
+	if len(st.rows) != 2 {
+		t.Errorf("新关键字 renamed 应当命中，行数 = %d", len(st.rows))
+	}
+}

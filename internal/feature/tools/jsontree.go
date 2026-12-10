@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 )
 
@@ -30,6 +31,7 @@ type jsonNode struct {
 	key      string // 对象成员名；数组元素与根为空
 	text     string // 标量原文：字符串是解码后的文本，数字/布尔/空是字面量
 	saved    string // 上一帧已回写到 input 的值（TextField 没有 Changed，只能比对）
+	savedKey string // 同上，键名用
 	children []*jsonNode
 }
 
@@ -94,7 +96,7 @@ func parseJSONValue(dec *json.Decoder, src string) (*jsonNode, error) {
 				if err != nil {
 					return nil, err
 				}
-				child.key = key
+				child.key, child.savedKey = key, key
 				node.children = append(node.children, child)
 			}
 			if _, err := dec.Token(); err != nil { // 收尾的 '}'
@@ -433,4 +435,87 @@ func isJSONNumber(text string) bool {
 	}
 	_, err = dec.Token()
 	return errors.Is(err, io.EOF)
+}
+
+// jsonParentOf 按下标路径找到父节点与该节点在父里的位置；根返回 (nil, -1)。
+func jsonParentOf(root *jsonNode, path string) (*jsonNode, int) {
+	if root == nil || path == "" {
+		return nil, -1
+	}
+	node := root
+	segments := strings.Split(path, ".")
+	for i, segment := range segments {
+		idx, err := strconv.Atoi(segment)
+		if err != nil || idx < 0 || idx >= len(node.children) {
+			return nil, -1
+		}
+		if i == len(segments)-1 {
+			return node, idx
+		}
+		node = node.children[idx]
+	}
+	return nil, -1
+}
+
+// jsonNodeAt 按下标路径取节点本身。
+func jsonNodeAt(root *jsonNode, path string) *jsonNode {
+	if root == nil {
+		return nil
+	}
+	if path == "" {
+		return root
+	}
+	node := root
+	for _, segment := range strings.Split(path, ".") {
+		idx, err := strconv.Atoi(segment)
+		if err != nil || idx < 0 || idx >= len(node.children) {
+			return nil
+		}
+		node = node.children[idx]
+	}
+	return node
+}
+
+// uniqueJSONKey 给新增成员取一个不撞车的键名：newKey、newKey2、newKey3…
+func uniqueJSONKey(parent *jsonNode, base string) string {
+	exists := func(name string) bool {
+		for _, child := range parent.children {
+			if child.key == name {
+				return true
+			}
+		}
+		return false
+	}
+	if !exists(base) {
+		return base
+	}
+	for i := 2; ; i++ {
+		name := fmt.Sprintf("%s%d", base, i)
+		if !exists(name) {
+			return name
+		}
+	}
+}
+
+// jsonKeyPath 把下标路径翻成给人复制出去的键路径：$.build.target、$.list[0]。
+func jsonKeyPath(root *jsonNode, path string) string {
+	if root == nil || path == "" {
+		return "$"
+	}
+	out := "$"
+	node := root
+	for _, segment := range strings.Split(path, ".") {
+		idx, err := strconv.Atoi(segment)
+		if err != nil || idx < 0 || idx >= len(node.children) {
+			return out
+		}
+		child := node.children[idx]
+		if node.kind == jsonArray {
+			out += "[" + segment + "]"
+		} else {
+			out += "." + child.key
+		}
+		node = child
+	}
+	return out
 }

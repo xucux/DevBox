@@ -6,10 +6,12 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/ui"
 
@@ -259,6 +261,66 @@ func TestRenderJSONSearch(t *testing.T) {
 	renderTools(t, feature, "tools-json-search.png", "匹配", "target", "windows")
 }
 
+// TestJSONMenuItemsAct 右键树行 → 菜单里有复制三项与增删，且「新增键」真的改到左侧。
+func TestJSONMenuItemsAct(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := New(Deps{I18n: i18n})
+	feature.active = toolJSON
+	feature.json.input = `{
+  "name": "DevBox",
+  "build": {
+    "target": "windows",
+    "debug": false
+  }
+}`
+	session := openToolsSessionHeight(t, feature, 660)
+
+	// 键名输入框按深度优先排：name、build、target…；第 2 个是 build（对象）。
+	var target gfx.Rect
+	found := 0
+	for _, node := range session.Access() {
+		if node.Label == i18n.T("tools.json.keyName") {
+			found++
+			if found == 2 {
+				target = node.Bounds
+				break
+			}
+		}
+	}
+	if found < 2 {
+		t.Fatalf("没找到 build 的键名输入框（找到 %d 个）", found)
+	}
+	if err := session.RightClick(target.X+target.Width/2, target.Y+target.Height/2); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Wait(300 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"复制键", "复制值", "复制路径", "新增键", "删除"} {
+		if !session.HasText(want) {
+			t.Errorf("菜单里缺少 %q", want)
+		}
+	}
+	// 截图留给人看菜单的样子（图标、分隔线、危险色）。
+	writeToolsShot(t, session, "tools-json-menu.png")
+
+	if err := session.ClickLabel("新增键"); err != nil {
+		t.Fatalf("点不到「新增键」: %v", err)
+	}
+	if err := session.Wait(200 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(feature.json.input, `"newKey": null`) {
+		t.Errorf("点「新增键」没有插入成员，左侧现在是:\n%s", feature.json.input)
+	}
+	if !strings.Contains(feature.json.input, `"debug": false`) {
+		t.Errorf("新增不该动别的成员:\n%s", feature.json.input)
+	}
+}
+
 // TestRenderHexGen 截 Hex 生成页：位数输入、快捷位数、生成结果。
 func TestRenderHexGen(t *testing.T) {
 	i18n, err := kit.NewI18n(kit.LangZH)
@@ -268,7 +330,10 @@ func TestRenderHexGen(t *testing.T) {
 	feature := New(Deps{I18n: i18n})
 	feature.active = toolHexGen
 	feature.generateHex(16, nil, 2)
-	renderTools(t, feature, "tools-hexgen.png", "位数", "快捷", "8 字节")
+	feature.hexgen.convInput = "3735928559"
+	feature.hexgen.prefix = true
+	// 位数 16 + 0x：转换结果会补零成 0x0000deadbeef，正好演示「指定位数」。
+	renderTools(t, feature, "tools-hexgen.png", "位数", "快捷", "8 字节", "数值转换", "0x00000000deadbeef")
 }
 
 // TestRenderEveryTool 逐页渲染一遍：任何一页的声明错误都会在这里 panic。
@@ -295,36 +360,9 @@ func TestRenderEveryTool(t *testing.T) {
 	}
 }
 
-// renderTools 打开无头窗口、等待绘制、检查文案并写出截图。
-func renderTools(t *testing.T, feature *Feature, name string, wants ...string) {
+// writeToolsShot 把当前帧写到 build/ 下。
+func writeToolsShot(t *testing.T, session *headless.Session, name string) {
 	t.Helper()
-	renderToolsSize(t, feature, name, 660, wants...)
-}
-
-// renderToolsSize 与 renderTools 相同，只是窗口高度可调（首页要装下全部分组）。
-func renderToolsSize(t *testing.T, feature *Feature, name string, height int, wants ...string) {
-	t.Helper()
-
-	theme := kit.Build(kit.ThemeDeepSeek, true)
-	page := ui.NewPage(ui.PageConfig{
-		View:  func(c ui.C) { ui.Column(c).Width(1040).FillHeight().Children(func() { feature.View(c) }) },
-		Theme: &theme,
-	})
-	cfgUI := ui.Configure(page, app.Config{Title: "tools", Width: 1040, Height: height})
-	session, err := headless.Open(cfgUI, nil, headless.Options{Scale: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(session.Close)
-	if err := session.Wait(350 * time.Millisecond); err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range wants {
-		if !session.HasText(want) {
-			t.Errorf("截图里缺少文案 %q", want)
-		}
-	}
-
 	dir := filepath.Join("..", "..", "..", "build")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -341,4 +379,43 @@ func renderToolsSize(t *testing.T, feature *Feature, name string, height int, wa
 	if err := png.Encode(file, img); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// openToolsSessionHeight 打开一页工具箱的同款无头会话（1040 宽、指定高）。
+func openToolsSessionHeight(t *testing.T, feature *Feature, height int) *headless.Session {
+	t.Helper()
+	theme := kit.Build(kit.ThemeDeepSeek, true)
+	page := ui.NewPage(ui.PageConfig{
+		View:  func(c ui.C) { ui.Column(c).Width(1040).FillHeight().Children(func() { feature.View(c) }) },
+		Theme: &theme,
+	})
+	cfgUI := ui.Configure(page, app.Config{Title: "tools", Width: 1040, Height: height})
+	session, err := headless.Open(cfgUI, nil, headless.Options{Scale: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(session.Close)
+	if err := session.Wait(350 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	return session
+}
+
+// renderTools 打开无头窗口、等待绘制、检查文案并写出截图。
+func renderTools(t *testing.T, feature *Feature, name string, wants ...string) {
+	t.Helper()
+	renderToolsSize(t, feature, name, 660, wants...)
+}
+
+// renderToolsSize 与 renderTools 相同，只是窗口高度可调（首页要装下全部分组）。
+func renderToolsSize(t *testing.T, feature *Feature, name string, height int, wants ...string) {
+	t.Helper()
+
+	session := openToolsSessionHeight(t, feature, height)
+	for _, want := range wants {
+		if !session.HasText(want) {
+			t.Errorf("截图里缺少文案 %q", want)
+		}
+	}
+	writeToolsShot(t, session, name)
 }

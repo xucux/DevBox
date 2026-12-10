@@ -150,3 +150,104 @@ func TestHexGenKeepsLastFifty(t *testing.T) {
 		t.Fatalf("条目数 = %d，想要 50", len(f.hexgen.items))
 	}
 }
+
+// 十进制 → 十六进制：任意精度、大小写、0x 前缀、按位数左补零。
+func TestDecToHex(t *testing.T) {
+	cases := []struct {
+		in     string
+		padTo  int
+		upper  bool
+		prefix bool
+		want   string
+	}{
+		{"255", 0, false, false, "ff"},
+		{"255", 8, false, false, "000000ff"},
+		{"255", 2, false, false, "ff"},
+		{"255", 0, true, false, "FF"},
+		{"255", 4, true, true, "0x00FF"},
+		{"0", 4, false, false, "0000"},
+		{"3735928559", 0, false, true, "0xdeadbeef"},
+		{"18446744073709551615", 0, false, false, "ffffffffffffffff"}, // 2^64-1，不溢出
+		{"1_000", 0, false, false, "3e8"},                             // 下划线分隔可读
+	}
+	for _, tc := range cases {
+		got, err := decToHex(tc.in, tc.padTo, tc.upper, tc.prefix)
+		if err != nil {
+			t.Errorf("%q 转换失败: %v", tc.in, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("decToHex(%q, pad=%d) = %q，想要 %q", tc.in, tc.padTo, got, tc.want)
+		}
+	}
+
+	for _, bad := range []string{"", "12a", "1.5", "-1"} {
+		if _, err := decToHex(bad, 0, false, false); err == nil {
+			t.Errorf("%q 应当报错", bad)
+		}
+	}
+	if _, err := decToHex("-1", 0, false, false); err == nil ||
+		!strings.Contains(err.Error(), "非负") {
+		t.Errorf("负数应当明确说只支持非负，得到 %v", err)
+	}
+}
+
+// 十六进制 → 十进制：接受 0x 前缀、空格/下划线分隔、大小写。
+func TestHexToDec(t *testing.T) {
+	cases := map[string]string{
+		"ff":          "255",
+		"0xff":        "255",
+		"0XFF":        "255",
+		"deadbeef":    "3735928559",
+		"00 00 00 ff": "255",
+		"ffff_ffff":   "4294967295",
+		"0":           "0",
+	}
+	for in, want := range cases {
+		got, err := hexToDec(in)
+		if err != nil {
+			t.Errorf("%q 转换失败: %v", in, err)
+			continue
+		}
+		if got != want {
+			t.Errorf("hexToDec(%q) = %q，想要 %q", in, got, want)
+		}
+	}
+
+	for _, bad := range []string{"", "0x", "zz", "12g"} {
+		if _, err := hexToDec(bad); err == nil {
+			t.Errorf("%q 应当报错", bad)
+		}
+	}
+}
+
+// 转换结果与「位数」联动：指定位数补零；非法位数时退化为不补零。
+func TestHexConvertValueUsesDigits(t *testing.T) {
+	f := newTestFeature(t)
+	f.hexgen.convMode = hexConvDecToHex
+	f.hexgen.digitsText = "8"
+	f.hexgen.convInput = "255"
+	got, err := f.convertHexValue()
+	if err != nil {
+		t.Fatalf("转换失败: %v", err)
+	}
+	if got != "000000ff" {
+		t.Errorf("按 8 位补零 = %q", got)
+	}
+
+	f.hexgen.digitsText = "0"
+	if got, err = f.convertHexValue(); err != nil || got != "ff" {
+		t.Errorf("位数非法时不补零，得到 %q / %v", got, err)
+	}
+
+	f.hexgen.convMode = hexConvHexToDec
+	f.hexgen.convInput = "0xdeadbeef"
+	if got, err = f.convertHexValue(); err != nil || got != "3735928559" {
+		t.Errorf("反方向 = %q / %v", got, err)
+	}
+
+	f.hexgen.convInput = ""
+	if got, err = f.convertHexValue(); err != nil || got != "" {
+		t.Errorf("空输入应当返回空串且无错，得到 %q / %v", got, err)
+	}
+}

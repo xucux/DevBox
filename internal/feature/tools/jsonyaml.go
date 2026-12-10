@@ -9,11 +9,16 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 	"gopkg.in/yaml.v3"
+
+	"github.com/xucux/devbox/internal/kit"
 )
 
 // jsonArrow 是树里折叠箭头的边长：与 Spacer 占位同一尺寸，叶子节点才会和
 // 容器节点的键对齐成一条竖线。
 const jsonArrow float32 = 16
+
+// jsonKeyWidth 是键名输入框的定宽：键普遍很短，给固定宽度让值那一侧对齐成一条线。
+const jsonKeyWidth float32 = 120
 
 // jsonState 是 JSON 工具的状态：左边输入是唯一真相，右边是它的保序树视图。
 //
@@ -219,20 +224,149 @@ func (f *Feature) jsonTreeRow(row ui.ListRow, theme *gfx.Theme) {
 			ui.Row(row.C).Width(jsonArrow)
 		}
 
-		label := item.label()
-		if item.root {
-			label = f.deps.I18n.T("tools.json.root")
-		}
-		labelText := ui.Text(row.C, label).FontSize(12).Color(theme.Primary).Mono()
-		// 搜索命中行加粗：一眼看出「为什么它留在这里」，上下文行保持常规字重。
-		if st.filter.active() && st.filter.nodeMatches(node) {
-			labelText.Bold()
+		matched := st.filter.active() && st.filter.nodeMatches(node)
+		switch {
+		case item.root:
+			ui.Text(row.C, f.deps.I18n.T("tools.json.root")).FontSize(12).Color(theme.Primary).Mono()
+		case item.inArray:
+			// 数组元素的下标是结构位置，不给改；命中时加粗。
+			labelText := ui.Text(row.C, item.label()).FontSize(12).Color(theme.MutedForeground).Mono()
+			if matched {
+				labelText.Bold()
+			}
+		default:
+			// 键名做成输入框：新增成员后要能立刻起名字，改键也就是顺手的事。
+			// 定宽 120 + Tooltip：键太长时字段内部滚动，不挤压值那一侧。
+			keyField := ui.TextField(row.C, &node.key, f.deps.I18n.T("tools.json.keyName"), "").
+				Mono().FontSize(12).Width(jsonKeyWidth).Color(theme.Primary).Border(0, gfx.Color{}).
+				Tooltip(node.key)
+			f.jsonRowMenu(row.C, keyField, item, node)
+			if node.key != node.savedKey {
+				f.editJSONKey(node)
+			}
+			if matched {
+				// 命中高亮靠底色：输入框没有 Bold 可言。
+				ui.Row(row.C).Width(2).Height(14).Radius(1).Background(theme.WarningColor())
+			}
 		}
 		if !item.inArray {
 			ui.Text(row.C, ":").FontSize(12).Muted()
 		}
 		f.jsonValueControl(row.C, item, node, theme)
 	})
+
+	// 右键：复制（键/值/路径）与结构增删。
+	f.jsonRowMenu(row.C, row.Element, item, node)
+}
+
+// jsonRowMenu 是树行的右键菜单。
+//
+// 容器行给「新增」；除根之外都给「删除」。复制路径给的是可用的键路径
+// （$.build.target），而不是内部的下标路径——下标路径对用户没有意义。
+func (f *Feature) jsonRowMenu(c ui.C, target ui.Box, item jsonRow, node *jsonNode) {
+	i18n := f.deps.I18n
+	ui.ContextMenu(c, target, func(menu *ui.MenuItems) {
+		if !item.inArray && !item.root {
+			if menu.Item(i18n.T("tools.json.copyKey")).Icon(kit.IconActionCopy).Clicked() {
+				f.copyJSONText(node.key)
+			}
+		}
+		if menu.Item(i18n.T("tools.json.copyValue")).Icon(kit.IconActionCopy).Clicked() {
+			f.copyJSONText(jsonClipText(node))
+		}
+		if !item.root {
+			if menu.Item(i18n.T("tools.json.copyPath")).Icon(kit.IconActionCopy).Clicked() {
+				f.copyJSONText(jsonKeyPath(f.json.tree, item.path))
+			}
+		}
+		menu.Separator()
+		if node.isContainer() {
+			label := i18n.T("tools.json.addKey")
+			if node.kind == jsonArray {
+				label = i18n.T("tools.json.addItem")
+			}
+			if menu.Item(label).Icon(kit.IconActionInsert).Clicked() {
+				f.jsonAddChild(item)
+			}
+		}
+		if !item.root {
+			if menu.Item(i18n.T("tools.json.deleteNode")).Icon(kit.IconActionDelete).
+				Destructive().Clicked() {
+				f.jsonDeleteNode(item)
+			}
+		}
+	})
+}
+
+// jsonClipText 是「复制值」放回剪贴板的内容：容器给完整 JSON，标量给原文本。
+func jsonClipText(node *jsonNode) string {
+	if node == nil {
+		return ""
+	}
+	if node.isContainer() {
+		return serializeJSONTree(node)
+	}
+	return node.text
+}
+
+// copyJSONText 复制并提示；失败原因落在右栏表头的状态行（与其他提示共用一格）。
+func (f *Feature) copyJSONText(text string) {
+	if text == "" {
+		return
+	}
+	f.copyText(text, &f.json.valueErr)
+}
+
+// editJSONKey 键名改动后回写左侧：键参与搜索匹配，所以过滤器缓存一并作废。
+func (f *Feature) editJSONKey(node *jsonNode) {
+	node.savedKey = node.key
+	f.applyJSONStructure()
+}
+
+// jsonAddChild 在容器末尾插入一个 null 成员/元素；父节点顺带展开，新行才看得见。
+func (f *Feature) jsonAddChild(item jsonRow) {
+	parent := item.node
+	if !parent.isContainer() {
+		return
+	}
+	child := &jsonNode{kind: jsonNull, text: "null", saved: "null"}
+	if parent.kind == jsonObject {
+		child.key = uniqueJSONKey(parent, "newKey")
+		child.savedKey = child.key
+	}
+	parent.children = append(parent.children, child)
+	if f.json.collapsed != nil {
+		delete(f.json.collapsed, item.path)
+	}
+	f.applyJSONStructure()
+}
+
+// jsonDeleteNode 删除一个成员/元素；根没有父节点，删不了。
+func (f *Feature) jsonDeleteNode(item jsonRow) {
+	parent, idx := jsonParentOf(f.json.tree, item.path)
+	if parent == nil || idx < 0 || idx >= len(parent.children) {
+		return
+	}
+	parent.children = append(parent.children[:idx], parent.children[idx+1:]...)
+	f.applyJSONStructure()
+}
+
+// applyJSONStructure 结构改动（增删、改键）之后：回写左侧、重算统计、丢掉过滤器缓存。
+//
+// 折叠状态保留：下标路径会因增删而错位，但那只是让个别节点的收放态变了，
+// 比起「每次改结构就把折叠全清掉」更不打扰。
+func (f *Feature) applyJSONStructure() {
+	st := &f.json
+	if st.tree == nil {
+		return
+	}
+	st.input = serializeJSONTree(st.tree)
+	st.synced = st.input
+	st.stats = countJSONStats(st.tree)
+	st.filterTree = nil // 结构变了，可见性映射必须按新树重算
+	st.valueErr = ""
+	f.rebuildJSONRows()
+	f.invalidate()
 }
 
 // jsonValueControl 按节点类型画值的编辑控件。
@@ -240,19 +374,24 @@ func (f *Feature) jsonTreeRow(row ui.ListRow, theme *gfx.Theme) {
 // 容器只显示摘要；标量就地可改——字符串/数字用单行输入框，布尔用勾选框，
 // 空值只读（改类型会造出「null 变字符串」这种迷惑行为，不做）。
 func (f *Feature) jsonValueControl(c ui.C, item jsonRow, node *jsonNode, theme *gfx.Theme) {
+	// 右键菜单同时挂在输入框/勾选框上：框架的 ContextMenu 只在「次级按键正好按在
+	// 目标自己的命中区上」时打开，而这些控件几乎盖满整行，只挂整行会导致右键永远打不开。
+	// 容器与 null 行的内容是叶子文本（不接受命名），落点自然归到整行，无需单独挂。
 	switch node.kind {
 	case jsonObject, jsonArray:
 		ui.Text(c, node.summarize()).FontSize(12).Color(theme.MutedForeground)
 
 	case jsonString:
 		// 输入框也能着色：字符串绿、数字橙，配合「键用主色」就是这套高亮。
-		ui.TextField(c, &node.text, node.key, "").Mono().Grow(1).Color(theme.Success).Border(0, gfx.Color{})
+		field := ui.TextField(c, &node.text, node.key, "").Mono().Grow(1).Color(theme.Success).Border(0, gfx.Color{})
+		f.jsonRowMenu(c, field, item, node)
 		if node.text != node.saved {
 			f.editJSONValue(item, node)
 		}
 
 	case jsonNumber:
-		ui.TextField(c, &node.text, node.key, "").Mono().Grow(1).Color(theme.WarningColor()).Border(0, gfx.Color{})
+		field := ui.TextField(c, &node.text, node.key, "").Mono().Grow(1).Color(theme.WarningColor()).Border(0, gfx.Color{})
+		f.jsonRowMenu(c, field, item, node)
 		if node.text != node.saved {
 			f.editJSONValue(item, node)
 		}
@@ -262,7 +401,9 @@ func (f *Feature) jsonValueControl(c ui.C, item jsonRow, node *jsonNode, theme *
 
 	case jsonBool:
 		value := node.text == "true"
-		if ui.Checkbox(c, &value, "").Clicked() && value != (node.text == "true") {
+		check := ui.Checkbox(c, &value, "")
+		f.jsonRowMenu(c, check, item, node)
+		if check.Clicked() && value != (node.text == "true") {
 			if value {
 				node.text = "true"
 			} else {

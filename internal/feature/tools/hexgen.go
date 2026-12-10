@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math/big"
 	"strconv"
 	"strings"
 
@@ -27,7 +28,17 @@ type hexGenState struct {
 	prefix     bool
 	items      []string
 	err        string
+
+	// 数值转换：十进制 ↔ 十六进制。输入即转换，不需要点按钮。
+	convMode  string // 见 hexConvModes
+	convInput string
 }
+
+// hexConvModes 是数值转换的两个方向，值即 ui.Choice 的绑定值。
+const (
+	hexConvDecToHex = "dec2hex"
+	hexConvHexToDec = "hex2dec"
+)
 
 // hexgenView 是 Hex 生成：按位数出随机十六进制串，可大写、可带 0x。
 func (f *Feature) hexgenView(c ui.C) {
@@ -87,13 +98,19 @@ func (f *Feature) hexgenView(c ui.C) {
 		ui.Text(c, digitsErr.Error()).FontSize(11).Color(theme.Danger)
 	} else {
 		// 位数与 bit/字节的换算写在界面上：说「位数」到底是字符还是 bit 是这东西最容易吵的地方。
-		ui.Text(c, i18n.Tf("tools.hexgen.convert",
+		ui.Text(c, i18n.Tf("tools.hexgen.sizeHint",
 			"digits", strconv.Itoa(digits),
 			"bytes", strconv.Itoa((digits+1)/2),
 			"bits", strconv.Itoa(digits*4),
 		)).FontSize(11).Muted()
 	}
 
+	// 转换区在结果列表之前：两者都放在列表上面，结果区才能一直撑到底，
+	// 不会出现「列表占满高度、转换区孤零零贴在窗口底」的空档。
+	f.hexConvertView(c)
+
+	ui.Divider(c)
+	ui.Text(c, i18n.T("tools.output")).FontSize(11).Muted()
 	if len(f.hexgen.items) == 0 {
 		ui.Text(c, i18n.T("tools.hexgen.empty")).FontSize(11).Muted()
 		return
@@ -112,6 +129,113 @@ func (f *Feature) hexgenView(c ui.C) {
 			})
 		}
 	})
+}
+
+// hexConvertView 是页尾的「数值转换」：十进制 ↔ 十六进制，输入即出结果。
+//
+// 转的是任意精度整数（math/big），64 位 ID、超长整型都不会溢出；
+// 十进制转十六进制时按上面的「位数」左补零，正好用来凑定长的 ID。
+func (f *Feature) hexConvertView(c ui.C) {
+	i18n := f.deps.I18n
+	theme := c.Theme()
+
+	ui.Text(c, i18n.T("tools.hexgen.convTitle")).FontSize(13).Bold().PadTop(6)
+
+	mode := f.hexgen.convMode
+	if mode != hexConvHexToDec {
+		mode = hexConvDecToHex
+	}
+	ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Children(func() {
+		if ui.Choice(c, &mode, []string{hexConvDecToHex, hexConvHexToDec},
+			func(value string) string {
+				if value == hexConvHexToDec {
+					return i18n.T("tools.hexgen.convHexToDec")
+				}
+				return i18n.T("tools.hexgen.convDecToHex")
+			}).Width(260).Changed() {
+			f.hexgen.convMode = mode
+			f.invalidate()
+		}
+		convBefore := f.hexgen.convInput
+		ui.TextField(c, &f.hexgen.convInput, i18n.T("tools.hexgen.convValue"),
+			i18n.T("tools.hexgen.convPlaceholder")).Mono().FillWidth().Grow(1)
+		// 值在同一帧内已写回；变了才请求下一帧，否则会一直重绘（空闲 CPU 不为 0）。
+		if f.hexgen.convInput != convBefore {
+			f.invalidate()
+		}
+	})
+
+	out, err := f.convertHexValue()
+	switch {
+	case err != nil:
+		ui.Text(c, err.Error()).FontSize(11).Color(theme.Danger)
+	case out == "":
+		ui.Text(c, i18n.T("tools.hexgen.convEmpty")).FontSize(11).Muted()
+	default:
+		ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+			ui.Text(c, out).Mono().FontSize(13).Color(theme.Primary).Grow(1)
+			if ui.Button(c, i18n.T("tools.copy")).Outline().Small().Clicked() {
+				f.copyText(out, &f.hexgen.err)
+			}
+		})
+	}
+	if digits, err := parseHexDigits(f.hexgen.digitsText); err == nil && f.hexgen.convMode != hexConvHexToDec {
+		ui.Text(c, i18n.Tf("tools.hexgen.convPadHint", "digits", strconv.Itoa(digits))).
+			FontSize(11).Muted()
+	}
+}
+
+// convertHexValue 按当前方向转换输入框里的数值；空输入返回空串、无错误。
+func (f *Feature) convertHexValue() (string, error) {
+	text := strings.TrimSpace(f.hexgen.convInput)
+	if text == "" {
+		return "", nil
+	}
+	if f.hexgen.convMode == hexConvHexToDec {
+		return hexToDec(text)
+	}
+	padTo := 0
+	if digits, err := parseHexDigits(f.hexgen.digitsText); err == nil {
+		padTo = digits
+	}
+	return decToHex(text, padTo, f.hexgen.upper, f.hexgen.prefix)
+}
+
+// decToHex 十进制 → 十六进制，padTo > 0 时左补零到这个长度。
+func decToHex(text string, padTo int, upper, prefix bool) (string, error) {
+	value, ok := new(big.Int).SetString(strings.ReplaceAll(text, "_", ""), 10)
+	if !ok {
+		return "", fmt.Errorf("不是合法的十进制整数：%s", text)
+	}
+	if value.Sign() < 0 {
+		return "", errors.New("只支持非负整数（负数没有定长的十六进制写法）")
+	}
+	digits := value.Text(16)
+	if upper {
+		digits = strings.ToUpper(digits)
+	}
+	if padTo > len(digits) {
+		digits = strings.Repeat("0", padTo-len(digits)) + digits
+	}
+	if prefix {
+		return "0x" + digits, nil
+	}
+	return digits, nil
+}
+
+// hexToDec 十六进制 → 十进制；接受 0x 前缀、空格与下划线分隔。
+func hexToDec(text string) (string, error) {
+	plain := strings.TrimSpace(text)
+	plain = strings.TrimPrefix(strings.TrimPrefix(plain, "0x"), "0X")
+	plain = strings.NewReplacer(" ", "", "_", "").Replace(plain)
+	if plain == "" {
+		return "", fmt.Errorf("请输入十六进制数值")
+	}
+	value, ok := new(big.Int).SetString(plain, 16)
+	if !ok {
+		return "", fmt.Errorf("不是合法的十六进制：%s", text)
+	}
+	return value.String(), nil
 }
 
 // setHexDigits 由快捷位数按钮写入位数并立刻出一条，点一下就拿到结果。
