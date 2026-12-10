@@ -115,17 +115,17 @@ DevBox $Version 升级包
   不需要先卸载旧版；配置、便签、剪贴板历史与聊天记录都保留在 %APPDATA%\DevBox。
 
 升级步骤
-  1. 建议先退出正在运行的 DevBox（右下角托盘图标右键 -> 退出）。
-     程序开着也能安装：安装程序会把运行中的旧镜像改名挪开，新文件直接落位，
-     旧进程继续用旧版本，下次启动就是新版本。
+  1. 不用先手动退出 DevBox。安装程序会先结束正在运行的实例（右下角托盘里的常驻进程也一起），
+     落完新文件后，结束页默认勾选的「安装完成后启动 DevBox」会把它重新拉起来 —— 装完即新版本。
   2. 双击 upgrade.cmd，或直接双击 $SetupName。
   3. 安装程序会自动识别旧版本与原安装目录，按提示完成升级。
-  4. 从开始菜单或桌面快捷方式启动 DevBox。
+  4. 若第 1 步的复选框被取消，或没看到窗口，从开始菜单或桌面快捷方式启动 DevBox 即可。
 
 静默升级（部署/脚本）
   $SetupName /S
   指定目录：$SetupName /S /D=D:\Program Files\DevBox
   注意：/D= 必须放在最后，路径不要加引号。
+  /S 会结束正在运行的 DevBox，但不会自动启动（无人值守环境可能没有桌面会话）。
 
 回滚
   重新运行旧版本的安装包即可覆盖回来；用户数据不会因升级或卸载被删除。
@@ -153,7 +153,7 @@ if not defined SETUP (
 )
 
 echo Starting DevBox upgrade...
-echo If DevBox is running, you can quit it from the tray first.
+echo The running DevBox will be closed automatically and restarted when done.
 start "" "%SETUP%"
 exit /b 0
 '@
