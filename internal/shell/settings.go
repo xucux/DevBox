@@ -21,6 +21,7 @@ const (
 	tabGeneral                       // 通用：开机自启等
 	tabClipboard                     // 剪贴板：记录开关、保留条数、忽略应用、敏感过滤
 	tabLanguage                      // 语言
+	tabUpdate                        // 更新：检查、beta 通道与安装
 	tabAbout                         // 关于
 )
 
@@ -33,6 +34,7 @@ var settingsTabs = []struct {
 	{tabGeneral, "settings.tab.general"},
 	{tabClipboard, "settings.tab.clipboard"},
 	{tabLanguage, "settings.tab.language"},
+	{tabUpdate, "settings.tab.update"},
 	{tabAbout, "settings.tab.about"},
 }
 
@@ -51,6 +53,11 @@ const (
 	keyAutoStart     = 3400
 	keyVersionRow    = 3500
 	keyAboutRepo     = 3600
+	keyUpdateBeta    = 3700
+	keyUpdateCheck   = 3710
+	keyUpdateInstall = 3711
+	keyUpdateNotes   = 3712
+	keyUpdateCopyErr = 3713
 )
 
 // clipEntriesStep 是保留条数每次增减的步长；范围限制在 200–20000。
@@ -99,6 +106,8 @@ func (s *Shell) settingsBody(c ui.C) {
 					s.clipboardPane(c)
 				case tabLanguage:
 					s.languagePane(c)
+				case tabUpdate:
+					s.updatePane(c)
 				case tabAbout:
 					s.aboutPane(c)
 				default:

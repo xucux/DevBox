@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.1.5",
+      "date": "2026-12-10",
+      "title": "软件更新与自动检查",
+      "title_en": "Software updates and automatic checks",
+      "notes": "## 本次更新\n\n### 新增\n\n- 设置新增「更新」分类：手动检查、接收测试版（Beta）开关、下载并安装。\n- 启动约 30 秒后自动检查更新；命中时在窗口顶部弹出通知，并在顶栏显示带绿点的更新图标。\n- 更新弹窗展示当前版本、Markdown 更新说明与「跳过此版本 / 稍后 / 安装并重启」。\n- 发布说明由 `ver-history.json` 注入 `latest.json` 并重新签名。\n\n### 修复\n\n- Windows 自动更新改为让安装包自行提权，避免安装目录不可写导致更新失败。",
+      "notes_en": "## What's new\n\n### Added\n\n- A new Updates section in settings: manual check, beta channel switch, download and install.\n- An automatic check about 30 seconds after launch; when a release is found, a notification appears at the top of the window and an update icon with a green dot appears in the title bar.\n- The update dialog shows the current version, Markdown release notes, and Skip this version / Later / Install and restart.\n- Release notes are injected into `latest.json` from `ver-history.json` and re-signed.\n\n### Fixed\n\n- Windows updates now let the installer elevate itself, so a read-only install directory no longer blocks the update."
+    },
+    {
       "version": "0.1.4",
       "date": "2026-12-10",
       "title": "版本历史与开源地址",

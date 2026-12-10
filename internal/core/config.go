@@ -25,7 +25,17 @@ type Config struct {
 	Recommend RecommendConfig `json:"recommend"`
 	Backup    BackupConfig    `json:"backup"`
 	AIChat    AIChatConfig    `json:"aichat"`
+	Update    UpdateConfig    `json:"update"`
 	Log       LogConfig       `json:"log"`
+}
+
+// UpdateConfig 是软件更新的偏好。
+type UpdateConfig struct {
+	// Beta 为真时检查测试通道（beta feed）；默认关，只接收正式版。
+	Beta bool `json:"beta"`
+	// SkippedVersion 是用户点过「跳过此版本」的版本；自动检查不再提示它，
+	// 手动检查仍然可以看到。
+	SkippedVersion string `json:"skippedVersion,omitempty"`
 }
 
 // AIChat 的调用模式。

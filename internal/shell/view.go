@@ -113,6 +113,8 @@ func (s *Shell) titlebar(c ui.C) {
 		ui.Row(c).Grow(1).FillHeight().Items(ui.Center).MovesWindow().Children(func() {
 			ui.Text(c, i18n.T("app.name")).FontSize(12).Bold()
 		})
+		// 有可用更新时，顶栏出现更新按钮（带绿点），点开更新弹窗。
+		s.updateTitlebarButton(c)
 		chatLabel := i18n.T("titlebar.lanchatSettings")
 		if ui.Button(c, chatLabel).Icon(kit.IconNavLanChat).
 			Ghost().IconOnly().Tooltip(chatLabel).Clicked() {

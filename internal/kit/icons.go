@@ -240,6 +240,12 @@ var (
 	IconActionClose = icon(join(
 		line(6, 6, 18, 18), line(18, 6, 6, 18),
 	)...)
+	// IconActionUpdate 更新：圆圈 + 向下箭头。
+	IconActionUpdate = icon(join(
+		circle(12, 12, 9),
+		line(12, 7, 12, 15),
+		poly(false, 8, 11, 12, 15, 16, 11),
+	)...)
 	// IconActionRefresh 重试：带箭头的圆弧。
 	IconActionRefresh = icon(join(
 		[]gfx.PathCommand{

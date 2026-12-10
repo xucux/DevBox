@@ -11,6 +11,14 @@ import "embed"
 //go:embed i18n/*.json
 var I18n embed.FS
 
+// UpdatePubKey 是更新 feed 的 Ed25519 公钥（base64，32 字节）。
+//
+// 与发布流程的签名私钥成对：客户端只认这把公钥，私钥丢失等于所有已发布版本
+// 再也收不到更新（见 docs/更新检查.md）。
+//
+//go:embed update-pubkey.txt
+var UpdatePubKey string
+
 // Manual 是 assets/manual/<category>.json 速查手册。
 //
 //go:embed manual/*.json

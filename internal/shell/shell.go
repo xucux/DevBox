@@ -6,12 +6,15 @@ package shell
 
 import (
 	"strings"
+	"time"
 
+	vivaapp "github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 	mdview "github.com/vivaui/viva/ui/markdown"
 
 	"github.com/xucux/devbox/internal/core"
+	updatecore "github.com/xucux/devbox/internal/core/update"
 	"github.com/xucux/devbox/internal/kit"
 	"github.com/xucux/devbox/internal/platform/caps"
 )
@@ -42,6 +45,18 @@ type Deps struct {
 	AutoStart    bool
 	AutoStartErr string
 	SetAutoStart func(bool) error
+	// BetaUpdates 是「接收测试版」开关的当前值；OnBetaUpdates 在改动后回调落盘。
+	BetaUpdates   bool
+	OnBetaUpdates func(bool)
+	// SkippedVersion 是用户跳过自动提示的版本；OnSkipVersion 负责落盘。
+	SkippedVersion string
+	OnSkipVersion  func(string)
+	// UpdateDir 是更新包的下载缓存目录。
+	UpdateDir string
+	// NewUpdateBackend 供测试注入；为 nil 时走 internal/core/update。
+	NewUpdateBackend func(current string, beta bool) (UpdateBackend, error)
+	// Post 把回调投递到窗口线程（后台下载/检查用）；为 nil 时直接调用。
+	Post func(func()) bool
 	// Views 是按导航项 ID 注册的页面。没注册的显示「建设中」占位。
 	// 外壳只负责分发，不认识任何 feature 的内部结构。
 	Views map[string]View
@@ -104,6 +119,22 @@ type Shell struct {
 	// md 是版本详情弹窗的 Markdown 渲染状态（解析与排版缓存归它持有）。
 	md mdview.State
 
+	// 软件更新：beta 开关、检查/下载状态与发布说明。
+	app            *vivaapp.Application
+	betaUpdates    bool
+	skippedVersion string
+	updater        UpdateBackend
+	updState       updateState
+	updRelease     *updatecore.Release
+	updErr         string
+	updProgress    float32
+	updMD          mdview.State
+	// 更新弹窗与通知：自动检查命中后弹 Toast，顶栏图标同步出现。
+	updateOpen    bool
+	updateToastID ui.ToastID
+	toaster       ui.Toaster
+	updModalMD    mdview.State
+
 	// shown 是上一次声明内容区时激活的页面 ID，用于触发 OnShow/OnHide。
 	shown string
 }
@@ -111,18 +142,22 @@ type Shell struct {
 // New 构建外壳，默认选中第一个导航项。
 func New(d Deps) *Shell {
 	s := &Shell{
-		deps:         d,
-		history:      d.VersionHistory,
-		clip:         d.Clipboard.WithDefaults(),
-		autoStart:    d.AutoStart,
-		autoStartErr: d.AutoStartErr,
-		themeID:      kit.NormalizeThemeID(string(d.ThemeID)),
-		mode:         kit.NormalizeMode(string(d.Mode)),
-		systemDark:   d.SystemDark,
-		active:       items()[0].ID,
+		deps:           d,
+		history:        d.VersionHistory,
+		betaUpdates:    d.BetaUpdates,
+		skippedVersion: d.SkippedVersion,
+		clip:           d.Clipboard.WithDefaults(),
+		autoStart:      d.AutoStart,
+		autoStartErr:   d.AutoStartErr,
+		themeID:        kit.NormalizeThemeID(string(d.ThemeID)),
+		mode:           kit.NormalizeMode(string(d.Mode)),
+		systemDark:     d.SystemDark,
+		active:         items()[0].ID,
 	}
 	s.ignoreText = strings.Join(s.clip.IgnoreApps, ", ")
 	s.theme = kit.Build(s.themeID, s.Dark())
+	s.toaster.Position = ui.ToastTopCenter
+	s.toaster.Timeout = 12 * time.Second
 	return s
 }
 
@@ -169,6 +204,10 @@ func (s *Shell) SetSystemDark(dark bool) {
 // 原本底部还有一条状态栏（版本/平台/能力），信息重复且常年没人看：
 // 版本、平台、能力探测都搬进了设置弹窗的「关于」，这里不再画。
 func (s *Shell) View(c ui.C) {
+	// 更新安装完成后要退出事件循环，先留住应用句柄（后台 goroutine 用）。
+	if s.app == nil {
+		s.app = ui.Application(c)
+	}
 	ui.Column(c).Fill().Children(func() {
 		s.titlebar(c)
 		ui.Divider(c)
@@ -188,10 +227,17 @@ func (s *Shell) View(c ui.C) {
 	s.settings(c)
 	// 版本历史详情叠在设置弹窗之上：点「关于」里的某条记录后打开。
 	s.versionDetail(c)
+	// 更新弹窗：顶栏更新图标或通知 Toast 的「查看」打开。
+	s.updateDialog(c)
 	// 自绘文件选择器再叠一层，任何功能都能调用 kit.OpenFilePicker。
 	kit.FilePickerModal(c)
 	// 图片选择器是独立组件，只列图片；两弹窗各自维护开关，同一时刻只会开一个。
 	kit.ImagePickerModal(c)
+	// 通知层最后声明：它画在页面与弹窗之上，由框架维护进出与超时。
+	ui.Toasts(c, &s.toaster)
+	if id, ok := s.toaster.Acted(); ok && id == s.updateToastID {
+		s.openUpdateDialog()
+	}
 }
 
 // current 返回当前选中的导航项；ID 失效时回落到第一项。

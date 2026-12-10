@@ -346,6 +346,22 @@ func Boot(o Options) error {
 			}
 			return nil
 		},
+		BetaUpdates:    o.Config.Update.Beta,
+		SkippedVersion: o.Config.Update.SkippedVersion,
+		OnBetaUpdates: func(beta bool) {
+			o.Config.Update.Beta = beta
+			if err := core.Save(o.Paths, o.Config); err != nil && o.Logger != nil {
+				o.Logger.Warn("保存更新通道失败", "err", err)
+			}
+		},
+		OnSkipVersion: func(version string) {
+			o.Config.Update.SkippedVersion = version
+			if err := core.Save(o.Paths, o.Config); err != nil && o.Logger != nil {
+				o.Logger.Warn("保存跳过版本失败", "err", err)
+			}
+		},
+		UpdateDir: filepath.Join(o.Paths.Cache, "update"),
+		Post:      func(fn func()) bool { return invalidator.Post(fn) },
 		Unread: func(id string) int {
 			if id == "lanchat" {
 				return lanchatFeature.UnreadCount()
@@ -447,6 +463,8 @@ func Boot(o Options) error {
 		// 局域网聊天默认启用（D-27）：引擎在这里起，不等用户打开页面，
 		// 否则托盘未读、后台收消息都要「先点一次页面」才生效。
 		lanchatFeature.Start()
+		// 启动后静默检查更新；命中时弹通知 Toast 并点亮顶栏图标。
+		sh.AutoCheckUpdate()
 		if o.Logger != nil {
 			o.Logger.Info("界面就绪",
 				"mode", string(sh.Mode()),

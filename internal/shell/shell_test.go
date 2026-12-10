@@ -1,6 +1,7 @@
 package shell_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/vivaui/viva/ui"
 
 	"github.com/xucux/devbox/internal/core"
+	updatecore "github.com/xucux/devbox/internal/core/update"
 	"github.com/xucux/devbox/internal/kit"
 	"github.com/xucux/devbox/internal/platform/caps"
 	"github.com/xucux/devbox/internal/shell"
@@ -24,9 +26,16 @@ type prefs struct {
 	theme kit.ThemeID
 	mode  kit.Mode
 	lang  kit.Lang
+	beta  bool
 }
 
 func open(t *testing.T) (*shell.Shell, *app.Driver, *prefs) {
+	t.Helper()
+	return openWith(t, nil)
+}
+
+// openWith 允许测试改装配层依赖（例如注入假的更新后端）。
+func openWith(t *testing.T, setup func(*shell.Deps)) (*shell.Shell, *app.Driver, *prefs) {
 	t.Helper()
 
 	i18n, err := kit.NewI18n(kit.LangZH)
@@ -34,7 +43,7 @@ func open(t *testing.T) (*shell.Shell, *app.Driver, *prefs) {
 		t.Fatal(err)
 	}
 	p := &prefs{}
-	sh := shell.New(shell.Deps{
+	deps := shell.Deps{
 		I18n:    i18n,
 		ThemeID: kit.ThemeMono,
 		Mode:    kit.ModeDark,
@@ -48,10 +57,25 @@ func open(t *testing.T) (*shell.Shell, *app.Driver, *prefs) {
 			p.calls++
 			p.theme, p.mode, p.lang = themeID, mode, lang
 		},
-	})
+		OnBetaUpdates: func(beta bool) { p.beta = beta },
+	}
+	if setup != nil {
+		setup(&deps)
+	}
+	// 和真实窗口一样接上 Invalidator：后台检查/下载的结果要能请求重绘。
+	var invalidator app.Invalidator
+	if deps.Invalidate == nil {
+		deps.Invalidate = invalidator.Invalidate
+	}
+	if deps.Post == nil {
+		deps.Post = func(fn func()) bool { return invalidator.Post(fn) }
+	}
+	sh := shell.New(deps)
 
 	page := ui.NewPage(ui.PageConfig{View: sh.View, Theme: sh.Theme()})
-	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "DevBox", Width: 1180, Height: 760}), nil)
+	driver, err := app.NewDriver(ui.Configure(page, app.Config{
+		Title: "DevBox", Width: 1180, Height: 760, Invalidator: &invalidator,
+	}), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,6 +96,41 @@ func click(t *testing.T, driver *app.Driver, name string) {
 		}
 	}
 	t.Fatalf("界面上没有名为 %q 的控件", name)
+}
+
+// fakeUpdater 是更新后端的假实现：检查固定返回一个版本，下载不会被这些用例走到。
+type fakeUpdater struct{ release *updatecore.Release }
+
+func (f fakeUpdater) Check(context.Context) (*updatecore.Release, error) { return f.release, nil }
+
+func (f fakeUpdater) Download(context.Context, *updatecore.Release, string, func(float32)) (string, error) {
+	return "", nil
+}
+
+// waitShows 反复推帧直到出现目标文案：后台检查回到窗口线程需要下一帧才生效。
+func waitShows(t *testing.T, driver *app.Driver, want string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := driver.Pump(); err != nil {
+			t.Fatal(err)
+		}
+		if shows(driver, want) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("界面上没有等到 %q", want)
+}
+
+// hasHit 判断界面上是否有这个无障碍名称的控件（图标按钮没有可见文字）。
+func hasHit(driver *app.Driver, label string) bool {
+	for _, hit := range driver.Snapshot().Hits {
+		if hit.Label == label {
+			return true
+		}
+	}
+	return false
 }
 
 func shows(driver *app.Driver, want string) bool {
@@ -136,6 +195,100 @@ func TestAboutShowsVersionHistory(t *testing.T) {
 	click(t, driver, "关闭")
 	if shows(driver, "版本历史详情") {
 		t.Fatal("点「关闭」后版本详情弹窗仍然可见")
+	}
+}
+
+// 「更新」分类展示当前版本与通道；打开 beta 开关会回调落盘并切换通道文案。
+func TestUpdateTabAndBetaSwitch(t *testing.T) {
+	_, driver, p := open(t)
+	click(t, driver, "设置")
+	click(t, driver, "更新")
+	for _, want := range []string{"软件更新", "版本 test", "正式版通道", "接收测试版（Beta）", "检查更新"} {
+		if !shows(driver, want) {
+			t.Fatalf("设置的「更新」缺少 %q", want)
+		}
+	}
+
+	click(t, driver, "接收测试版（Beta）")
+	if !p.beta {
+		t.Fatal("打开 beta 开关后没有回调落盘")
+	}
+	if !shows(driver, "测试版通道") {
+		t.Fatal("打开 beta 开关后通道文案没有切换")
+	}
+}
+
+// 自动检查命中后弹通知 Toast、点亮顶栏更新入口；点「查看」打开更新弹窗。
+func TestAutoUpdateShowsToastAndDialog(t *testing.T) {
+	release := &updatecore.Release{
+		Version:     "9.9.9",
+		Date:        time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC),
+		Description: "### 新功能\n\n- 一条说明",
+	}
+	sh, driver, _ := openWith(t, func(deps *shell.Deps) {
+		deps.NewUpdateBackend = func(string, bool) (shell.UpdateBackend, error) {
+			return fakeUpdater{release: release}, nil
+		}
+	})
+	sh.CheckUpdate(true)
+	waitShows(t, driver, "DevBox 9.9.9 可更新。")
+	if !hasHit(driver, "有新版本可更新") {
+		t.Fatal("发现更新后顶栏没有更新入口")
+	}
+
+	click(t, driver, "查看")
+	waitShows(t, driver, "一条说明")
+	for _, want := range []string{"当前版本 test", "更新源", "稳定通道", "跳过此版本", "稍后", "安装并重启"} {
+		if !shows(driver, want) {
+			t.Fatalf("更新弹窗缺少 %q", want)
+		}
+	}
+
+	click(t, driver, "稍后")
+	if shows(driver, "一条说明") {
+		t.Fatal("点「稍后」后弹窗仍然可见")
+	}
+	if !hasHit(driver, "有新版本可更新") {
+		t.Fatal("关闭弹窗后顶栏入口不该消失")
+	}
+
+	// 顶栏图标同样能打开弹窗。
+	click(t, driver, "有新版本可更新")
+	waitShows(t, driver, "一条说明")
+	click(t, driver, "稍后")
+}
+
+// 「跳过此版本」会记住版本，之后自动检查不再提示，顶栏入口也消失。
+func TestSkipUpdateVersion(t *testing.T) {
+	release := &updatecore.Release{Version: "9.9.9", Date: time.Now(), Description: "### 新功能\n\n- 一条说明"}
+	skipped := ""
+	sh, driver, _ := openWith(t, func(deps *shell.Deps) {
+		deps.NewUpdateBackend = func(string, bool) (shell.UpdateBackend, error) {
+			return fakeUpdater{release: release}, nil
+		}
+		deps.OnSkipVersion = func(version string) { skipped = version }
+	})
+	sh.CheckUpdate(true)
+	waitShows(t, driver, "DevBox 9.9.9 可更新。")
+	click(t, driver, "查看")
+	waitShows(t, driver, "跳过此版本")
+	click(t, driver, "跳过此版本")
+
+	if skipped != "9.9.9" {
+		t.Fatalf("跳过版本回调 = %q", skipped)
+	}
+	if hasHit(driver, "有新版本可更新") {
+		t.Fatal("跳过版本后顶栏入口应消失")
+	}
+
+	// 下一次自动检查拿到同一版本时保持安静。
+	sh.CheckUpdate(true)
+	time.Sleep(50 * time.Millisecond)
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if shows(driver, "DevBox 9.9.9 可更新。") {
+		t.Fatal("已跳过的版本不应再弹通知")
 	}
 }
 

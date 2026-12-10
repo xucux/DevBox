@@ -339,8 +339,16 @@ jobs:
             -version "$VER" \
             -notes "$notes" \
             -key "$RUNNER_TEMP/update.key"
+          # viva feed 只写 notes_url；发布说明从 ver-history.json 注入并重新签名。
+          go run ./tools/feednote \
+            -feed dist/latest.json \
+            -history ver-history.json \
+            -version "$VER" \
+            -key "$RUNNER_TEMP/update.key"
           test -s dist/latest.json
           test -s dist/latest.json.sig
+          # 客户端设置页直接展示正文；为空说明 ver-history.json 漏了这条记录。
+          jq -e '.latest.description | length > 0' dist/latest.json >/dev/null
           rm -f "$RUNNER_TEMP/update.key"
 
       - name: 校验和

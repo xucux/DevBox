@@ -24,6 +24,7 @@ import (
 
 	"github.com/xucux/devbox/internal/core"
 	"github.com/xucux/devbox/internal/core/handoff"
+	updatecore "github.com/xucux/devbox/internal/core/update"
 	"github.com/xucux/devbox/internal/feature/notes"
 	"github.com/xucux/devbox/internal/feature/recommend"
 	"github.com/xucux/devbox/internal/feature/sticky"
@@ -308,6 +309,78 @@ func TestRenderSettingsAbout(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeShot(t, session, filepath.Join(dir, "settings-about-history.png"))
+}
+
+// TestRenderUpdateToastAndDialog 渲染自动检查命中的通知 Toast 与更新弹窗：
+// 顶栏图标、标题/正文/操作、更新日志边框与底部三个按钮都靠截图确认。
+func TestRenderUpdateToastAndDialog(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := &updatecore.Release{
+		Version: "0.1.5",
+		Date:    time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC),
+		Description: "## 本次更新\n\n### 新增\n\n- 「关于」页展示版本历史与开源地址。\n" +
+			"- 设置新增更新菜单，支持手动检查与 beta 通道。\n" +
+			"- 启动后自动检查更新，命中时弹出通知。\n\n### 修复\n\n- 群公告收起后右侧按钮跟随左移。",
+	}
+	var invalidator app.Invalidator
+	sh := shell.New(shell.Deps{
+		I18n:       i18n,
+		ThemeID:    kit.ThemeDeepSeek,
+		Mode:       kit.ModeLight,
+		Version:    "0.1.4",
+		OS:         "windows",
+		Invalidate: invalidator.Invalidate,
+		Post:       func(fn func()) bool { return invalidator.Post(fn) },
+		NewUpdateBackend: func(string, bool) (shell.UpdateBackend, error) {
+			return fakeUpdater{release: release}, nil
+		},
+	})
+	page := ui.NewPage(ui.PageConfig{View: sh.View, Theme: sh.Theme()})
+	cfg := ui.Configure(page, app.Config{Title: "DevBox", Width: 1180, Height: 760, Invalidator: &invalidator})
+	session, err := headless.Open(cfg, nil, headless.Options{Scale: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(session.Close)
+
+	sh.CheckUpdate(true)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !session.HasText("DevBox 0.1.5 可更新。") {
+		if err := session.Frame(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := session.Wait(300 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	writeShot(t, session, filepath.Join(buildDir(t), "update-toast.png"))
+
+	if err := session.ClickLabel("查看"); err != nil {
+		t.Fatalf("没点到通知的「查看」: %v", err)
+	}
+	if err := session.Wait(400 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	writeShot(t, session, filepath.Join(buildDir(t), "update-dialog.png"))
+}
+
+// TestRenderSettingsUpdate 渲染「更新」分类：通道开关、检查按钮与状态行的排版。
+func TestRenderSettingsUpdate(t *testing.T) {
+	session := openShell(t, kit.ThemeDeepSeek, false)
+	if err := session.ClickLabel("设置"); err != nil {
+		t.Fatalf("没点到「设置」入口: %v", err)
+	}
+	if err := session.ClickLabel("更新"); err != nil {
+		t.Fatalf("没点到「更新」分类: %v", err)
+	}
+	if err := session.Wait(400 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	writeShot(t, session, filepath.Join(buildDir(t), "settings-update.png"))
 }
 
 // TestRenderSettingsClipboard 单独渲染设置里的「剪贴板」分类：控件排布、步进器与

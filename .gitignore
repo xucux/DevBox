@@ -42,3 +42,4 @@ Thumbs.db
 # Agent 本地记忆（保留在磁盘，不入库）
 .workbuddy/
 fixdoc
+参考/**
