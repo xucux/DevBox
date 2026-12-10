@@ -1,7 +1,7 @@
 [app]
 name = "DevBox"
 id = "dev.xucux.devbox"
-version = "0.1.6"
+version = "0.1.7"
 executable = "devbox"
 package = "./cmd/devbox"
 # 发行版 exe 的图标（PNG ≥128，1024 推荐）；由 tools/brandgen 生成。
