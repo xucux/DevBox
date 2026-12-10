@@ -308,6 +308,12 @@ func Boot(o Options) error {
 		OnSaved: invalidator.Invalidate,
 	})
 
+	// 版本历史内嵌在二进制里：解析失败只记日志，「关于」页降级为不显示历史。
+	versionHistory, historyErr := core.LoadVersionHistory()
+	if historyErr != nil && o.Logger != nil {
+		o.Logger.Warn("版本历史读取失败", "err", historyErr)
+	}
+
 	// 开机自启状态以系统为准；读失败时设置页会显示原因，但不阻断启动。
 	autoStart, autoStartErr := platform.AutoStartEnabled()
 	autoStartErrText := ""
@@ -319,17 +325,18 @@ func Boot(o Options) error {
 	}
 
 	sh := shell.New(shell.Deps{
-		I18n:         i18n,
-		ThemeID:      kit.NormalizeThemeID(o.Config.UI.Theme),
-		Mode:         kit.NormalizeMode(o.Config.UI.Mode),
-		SystemDark:   systemDark(),
-		Caps:         o.Caps,
-		Version:      o.Version,
-		OS:           runtime.GOOS,
-		Views:        views,
-		Invalidate:   invalidator.Invalidate,
-		AutoStart:    autoStart,
-		AutoStartErr: autoStartErrText,
+		I18n:           i18n,
+		ThemeID:        kit.NormalizeThemeID(o.Config.UI.Theme),
+		Mode:           kit.NormalizeMode(o.Config.UI.Mode),
+		SystemDark:     systemDark(),
+		Caps:           o.Caps,
+		Version:        o.Version,
+		VersionHistory: versionHistory,
+		OS:             runtime.GOOS,
+		Views:          views,
+		Invalidate:     invalidator.Invalidate,
+		AutoStart:      autoStart,
+		AutoStartErr:   autoStartErrText,
 		SetAutoStart: func(enabled bool) error {
 			if err := platform.SetAutoStart(enabled); err != nil {
 				if o.Logger != nil {

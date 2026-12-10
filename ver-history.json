@@ -1,0 +1,12 @@
+{
+  "versions": [
+    {
+      "version": "0.1.4",
+      "date": "2026-12-10",
+      "title": "版本历史与开源地址",
+      "title_en": "Version history and repository link",
+      "notes": "## 本次更新\n\n### 新增\n\n- 「关于」页展示当前版本与全部更新记录，点击任意一条即可打开详情弹窗查看完整说明（支持 Markdown）。\n- 「关于」页展示项目开源地址：https://github.com/xucux/DevBox\n- 版本迭代记录统一维护在仓库根目录的 `ver-history.json`。\n\n### 发版内容\n\n- 笔记、剪贴板、进程与端口、环境变量、速查手册、工具箱、AI 助手等基础功能。\n- 局域网聊天与设备互联：单聊/群聊、文件与图片传输、实时对战、群公告与群管理。\n- 设置弹窗：外观（配色/明暗）、通用（开机自启）、剪贴板偏好、语言、关于。\n- 构建与发布：Windows 安装包、三端 GitHub Actions 打包与签名更新 Feed。\n\n### 维护方式\n\n- 每次发版时，在 `ver-history.json` 的 `versions` 数组**最前面**追加一条记录；`version` 必须与 `viva.toml` 的 `[app] version` 一致。",
+      "notes_en": "## What's new\n\n### Added\n\n- The About page now shows the current version and the full release history. Click any entry to open a dialog with the complete notes (Markdown supported).\n- The About page shows the project repository: https://github.com/xucux/DevBox\n- Release notes live in `ver-history.json` at the repository root.\n\n### Shipped in this release\n\n- Notes, clipboard, processes and ports, environment variables, cheat sheet, toolbox, and AI assistant.\n- LAN chat and device link: direct/group chats, file and image transfer, realtime games, group announcements and management.\n- Settings dialog: appearance (palette/theme), general (start on login), clipboard preferences, language, and about.\n- Build and release: Windows installer, three-platform GitHub Actions packaging, and a signed update feed.\n\n### How to maintain\n\n- Add a new entry at the **top** of the `versions` array for every release; `version` must match `[app] version` in `viva.toml`."
+    }
+  ]
+}

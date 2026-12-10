@@ -9,11 +9,15 @@ import (
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
+	mdview "github.com/vivaui/viva/ui/markdown"
 
 	"github.com/xucux/devbox/internal/core"
 	"github.com/xucux/devbox/internal/kit"
 	"github.com/xucux/devbox/internal/platform/caps"
 )
+
+// projectRepoURL 是本项目的开源地址，展示在设置的「关于」里。
+const projectRepoURL = "https://github.com/xucux/DevBox"
 
 // Deps 是外壳的依赖，全部由 app.Boot 注入，便于测试里替换。
 type Deps struct {
@@ -27,6 +31,8 @@ type Deps struct {
 	Caps       caps.Caps
 	Version    string
 	OS         string
+	// VersionHistory 是内嵌的版本迭代记录（新的在前），在「关于」里展示。
+	VersionHistory []core.VersionEntry
 	// OnPrefs 在用户切换主题/语言后回调，用于落盘。可为 nil（测试）。
 	OnPrefs func(themeID kit.ThemeID, mode kit.Mode, lang kit.Lang)
 	// Clipboard 是剪贴板偏好的当前值；OnClipboard 在用户改动后回调（落盘 + 热应用）。
@@ -90,6 +96,14 @@ type Shell struct {
 	autoStart    bool
 	autoStartErr string
 
+	// 版本历史：列表数据来自内嵌 JSON，弹窗开关与当前条目是纯界面状态。
+	history     []core.VersionEntry
+	historyOpen bool
+	historyIdx  int
+	repoErr     string
+	// md 是版本详情弹窗的 Markdown 渲染状态（解析与排版缓存归它持有）。
+	md mdview.State
+
 	// shown 是上一次声明内容区时激活的页面 ID，用于触发 OnShow/OnHide。
 	shown string
 }
@@ -98,6 +112,7 @@ type Shell struct {
 func New(d Deps) *Shell {
 	s := &Shell{
 		deps:         d,
+		history:      d.VersionHistory,
 		clip:         d.Clipboard.WithDefaults(),
 		autoStart:    d.AutoStart,
 		autoStartErr: d.AutoStartErr,
@@ -171,6 +186,8 @@ func (s *Shell) View(c ui.C) {
 
 	// 弹窗声明在页面最后：它自带遮罩与键盘作用域，压在整页之上。
 	s.settings(c)
+	// 版本历史详情叠在设置弹窗之上：点「关于」里的某条记录后打开。
+	s.versionDetail(c)
 	// 自绘文件选择器再叠一层，任何功能都能调用 kit.OpenFilePicker。
 	kit.FilePickerModal(c)
 	// 图片选择器是独立组件，只列图片；两弹窗各自维护开关，同一时刻只会开一个。

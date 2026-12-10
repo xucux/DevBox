@@ -41,6 +41,9 @@ func open(t *testing.T) (*shell.Shell, *app.Driver, *prefs) {
 		Caps:    caps.Caps{MultiWindow: true, TransparentWindow: true},
 		Version: "test",
 		OS:      "windows",
+		VersionHistory: []core.VersionEntry{
+			{Version: "test", Date: "2026-12-10", Title: "测试更新", Notes: "### 新增\n\n- 版本历史详情"},
+		},
 		OnPrefs: func(themeID kit.ThemeID, mode kit.Mode, lang kit.Lang) {
 			p.calls++
 			p.theme, p.mode, p.lang = themeID, mode, lang
@@ -111,6 +114,28 @@ func TestStatusBarRemoved(t *testing.T) {
 		if !shows(driver, want) {
 			t.Fatalf("设置的「关于」缺少 %q", want)
 		}
+	}
+}
+
+// 「关于」展示开源地址与版本记录；点某条记录会打开 Markdown 详情弹窗。
+func TestAboutShowsVersionHistory(t *testing.T) {
+	_, driver, _ := open(t)
+	click(t, driver, "设置")
+	click(t, driver, "关于")
+	for _, want := range []string{"https://github.com/xucux/DevBox", "更新记录", "测试更新", "当前版本"} {
+		if !shows(driver, want) {
+			t.Fatalf("设置的「关于」缺少 %q", want)
+		}
+	}
+
+	click(t, driver, "测试更新")
+	if !shows(driver, "版本历史详情") {
+		t.Fatal("版本详情弹窗没有渲染 Markdown 正文")
+	}
+
+	click(t, driver, "关闭")
+	if shows(driver, "版本历史详情") {
+		t.Fatal("点「关闭」后版本详情弹窗仍然可见")
 	}
 }
 

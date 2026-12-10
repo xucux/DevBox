@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"strings"
 
+	vivaapp "github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
+	mdview "github.com/vivaui/viva/ui/markdown"
 
 	"github.com/xucux/devbox/internal/core"
 	"github.com/xucux/devbox/internal/kit"
@@ -47,6 +49,8 @@ const (
 	keyClipIgnore    = 3310
 	keyClipSecrets   = 3320
 	keyAutoStart     = 3400
+	keyVersionRow    = 3500
+	keyAboutRepo     = 3600
 )
 
 // clipEntriesStep 是保留条数每次增减的步长；范围限制在 200–20000。
@@ -272,9 +276,11 @@ func (s *Shell) languagePane(c ui.C) {
 }
 
 // aboutPane 是「关于」分类：版本、平台与能力探测结果，出问题时便于让人一眼报给开发者。
+// 下方是开源地址与版本迭代记录：点任意一条记录打开详情弹窗（Markdown 正文）。
 func (s *Shell) aboutPane(c ui.C) {
 	i18n := s.deps.I18n
 	caps := s.deps.Caps
+	theme := c.Theme()
 
 	ui.Text(c, i18n.T("app.name")).FontSize(18).Bold()
 	ui.Text(c, i18n.T("app.tagline")).FontSize(12).Muted()
@@ -285,6 +291,190 @@ func (s *Shell) aboutPane(c ui.C) {
 		"transparent", s.onOff(caps.TransparentWindow),
 		"elevated", s.onOff(caps.ElevatedLaunch),
 	)).FontSize(11).Muted()
+
+	// 开源地址：整行可点，用系统默认浏览器打开。
+	cc := c.KeyInt(keyAboutRepo)
+	repo := ui.Row(cc).FillWidth().PadX(10).PadY(7).Radius(7).Gap(8).Items(ui.Center).PadTop(4).
+		Hit(ui.ID(cc), i18n.T("settings.about.repo")).
+		Hover(ui.Look{}.Background(theme.Hover))
+	if repo.Clicked() {
+		s.openURL(projectRepoURL)
+	}
+	repo.Children(func() {
+		ui.Text(cc, i18n.T("settings.about.repo")).FontSize(12).Muted()
+		ui.Text(cc, projectRepoURL).FontSize(12).Color(theme.Primary).Ellipsis().Grow(1)
+	})
+	if s.repoErr != "" {
+		ui.Text(c, i18n.Tf("settings.about.repoFailed", "err", s.repoErr)).
+			FontSize(11).Color(theme.Danger)
+	}
+
+	ui.Text(c, i18n.T("settings.about.changelog")).FontSize(12).PadTop(6)
+	if len(s.history) == 0 {
+		ui.Text(c, i18n.T("settings.about.noHistory")).FontSize(11).Muted()
+		return
+	}
+	ui.Column(c).FillWidth().Gap(3).Children(func() {
+		for idx, entry := range s.history {
+			s.historyRow(c, idx, entry)
+		}
+	})
+}
+
+// historyRow 是版本记录的一行：版本号 + 标题 + 日期，当前版本带标记。
+func (s *Shell) historyRow(c ui.C, idx int, entry core.VersionEntry) {
+	theme := c.Theme()
+	i18n := s.deps.I18n
+	cc := c.KeyInt(keyVersionRow + idx)
+	title := s.versionTitle(entry)
+	label := title
+	if strings.TrimSpace(label) == "" {
+		label = "v" + entry.Version
+	}
+
+	row := ui.Row(cc).FillWidth().PadX(10).PadY(7).Radius(7).Gap(8).Items(ui.Center).
+		Hit(ui.ID(cc), label).
+		Hover(ui.Look{}.Background(theme.Hover))
+	if row.Clicked() {
+		s.openHistory(idx)
+	}
+	row.Children(func() {
+		ui.Text(cc, "v"+entry.Version).FontSize(12).Bold()
+		if title != "" {
+			ui.Text(cc, title).FontSize(12).Ellipsis().Grow(1)
+		} else {
+			ui.Spacer(cc)
+		}
+		if s.isCurrentVersion(entry) {
+			ui.Text(cc, i18n.T("settings.about.current")).FontSize(10).Muted()
+		}
+		if entry.Date != "" {
+			ui.Text(cc, entry.Date).FontSize(10).Muted()
+		}
+	})
+}
+
+// versionDetail 声明版本详情弹窗；它叠在设置弹窗之上，关闭后回到「关于」。
+func (s *Shell) versionDetail(c ui.C) {
+	if !s.historyOpen || s.historyIdx < 0 || s.historyIdx >= len(s.history) {
+		return
+	}
+	entry := s.history[s.historyIdx]
+	i18n := s.deps.I18n
+	title := s.versionTitle(entry)
+	if title != "" {
+		title = "v" + entry.Version + " · " + title
+	} else {
+		title = "v" + entry.Version
+	}
+
+	ui.Modal(c, &s.historyOpen, title, ui.ModalSpec{Width: 720, Height: 480},
+		func() { s.versionDetailBody(c, entry) },
+		func() {
+			if ui.Button(c, i18n.T("common.close")).Clicked() {
+				s.historyOpen = false
+			}
+		},
+	)
+}
+
+// versionDetailBody 用框架的 Markdown 渲染器显示更新正文，自己滚动、点击链接打开浏览器。
+func (s *Shell) versionDetailBody(c ui.C, entry core.VersionEntry) {
+	i18n := s.deps.I18n
+	theme := c.Theme()
+
+	ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+		ui.Text(c, "v"+entry.Version).FontSize(13).Bold()
+		if entry.Date != "" {
+			ui.Text(c, entry.Date).FontSize(11).Muted()
+		}
+		ui.Spacer(c)
+		if s.isCurrentVersion(entry) {
+			ui.Text(c, i18n.T("settings.about.current")).FontSize(11).Muted()
+		}
+	})
+
+	s.md.Source = s.versionNotes(entry)
+	s.md.Style = mdview.Style{
+		Size:       theme.Metrics.FontSizeM,
+		LineHeight: 22,
+		Highlight:  kit.HighlightCode,
+	}
+	s.md.Look = kit.MarkdownLook(*theme)
+	s.md.Pointer = func(event gfx.PointerEvent) gfx.EventResult {
+		if event.Kind != gfx.PointerUp || event.Button != gfx.PointerButtonPrimary {
+			return gfx.EventResult{}
+		}
+		if idx, ok := s.md.LinkIndex(event.Target); ok {
+			s.openURL(s.md.Link(idx))
+			return gfx.EventResult{Handled: true, Repaint: true}
+		}
+		return gfx.EventResult{}
+	}
+
+	area := ui.Scroll(c).Grow(1).FillWidth().Scrollbars()
+	state := area.ScrollState()
+	laidOut := s.md.Height()
+	state.Content = max(state.Content, laidOut)
+	height := max(laidOut, state.Viewport)
+	area.Children(func() {
+		mdview.View(c, i18n.T("settings.about.changelog"), &s.md).FillWidth().Height(height)
+	})
+	// 文档高度首帧为 0：排版出真实高度后要再要一帧，滚动区才不会塌成一条缝。
+	c.After(func() {
+		if s.md.Height() != laidOut || height <= 0 {
+			s.invalidate()
+		}
+	})
+}
+
+// openHistory 打开某个版本的详情弹窗。
+func (s *Shell) openHistory(idx int) {
+	if idx < 0 || idx >= len(s.history) {
+		return
+	}
+	s.historyIdx = idx
+	s.historyOpen = true
+	s.md.Selection = mdview.Selection{}
+	s.md.Offset = 0
+	s.invalidate()
+}
+
+// openURL 用系统默认程序打开链接；失败时把原因留在「关于」页。
+func (s *Shell) openURL(target string) {
+	if strings.TrimSpace(target) == "" {
+		return
+	}
+	if err := vivaapp.OpenURL(target); err != nil {
+		s.repoErr = kit.Humanize(err)
+		s.invalidate()
+		return
+	}
+	if s.repoErr != "" {
+		s.repoErr = ""
+		s.invalidate()
+	}
+}
+
+// versionTitle 按当前界面语言取版本标题，英文缺失时回落中文。
+func (s *Shell) versionTitle(entry core.VersionEntry) string {
+	if s.deps.I18n.Lang() == kit.LangEN && strings.TrimSpace(entry.TitleEN) != "" {
+		return entry.TitleEN
+	}
+	return entry.Title
+}
+
+// versionNotes 按当前界面语言取更新正文。
+func (s *Shell) versionNotes(entry core.VersionEntry) string {
+	if s.deps.I18n.Lang() == kit.LangEN && strings.TrimSpace(entry.NotesEN) != "" {
+		return entry.NotesEN
+	}
+	return entry.Notes
+}
+
+// isCurrentVersion 判断条目是否是正在运行的版本（开发版带 -dev 后缀也算）。
+func (s *Shell) isCurrentVersion(entry core.VersionEntry) bool {
+	return entry.Version == s.deps.Version || strings.HasPrefix(s.deps.Version, entry.Version+"-")
 }
 
 // nativeLangName 返回语言的母语名：语言列表不翻译，用户在任何界面语言下都认得出来。

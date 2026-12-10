@@ -115,8 +115,22 @@ func openShell(t *testing.T, themeID kit.ThemeID, dark bool) *headless.Session {
 		Mode:       modeOf(dark),
 		SystemDark: dark,
 		Caps:       caps.Caps{MultiWindow: true, TransparentWindow: true, ElevatedLaunch: true},
-		Version:    "0.1.1",
+		Version:    "0.1.4",
 		OS:         "windows",
+		VersionHistory: []core.VersionEntry{
+			{
+				Version: "0.1.4",
+				Date:    "2026-12-10",
+				Title:   "版本历史与开源地址",
+				Notes:   "## 本次更新\n\n### 新增\n\n- 「关于」页展示当前版本与全部更新记录。\n- 点击任意一条记录可查看完整说明（支持 Markdown）。\n\n### 修复\n\n- 群公告收起后右侧按钮跟随左移。",
+			},
+			{
+				Version: "0.1.3",
+				Date:    "2026-12-09",
+				Title:   "消息撤回与通知定位",
+				Notes:   "### 调整\n\n- 消息撤回窗口调整为 3 分钟。\n- 点击通知直接定位到对应会话。",
+			},
+		},
 	})
 
 	page := ui.NewPage(ui.PageConfig{View: sh.View, Theme: sh.Theme()})
@@ -269,6 +283,31 @@ func TestRenderSettingsGeneral(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeShot(t, session, filepath.Join(buildDir(t), "settings-general.png"))
+}
+
+// TestRenderSettingsAbout 渲染「关于」分类与版本详情弹窗：开源地址行、版本记录列表
+// 与 Markdown 正文的排版都靠截图确认。
+func TestRenderSettingsAbout(t *testing.T) {
+	dir := buildDir(t)
+	session := openShell(t, kit.ThemeDeepSeek, false)
+	if err := session.ClickLabel("设置"); err != nil {
+		t.Fatalf("没点到「设置」入口: %v", err)
+	}
+	if err := session.ClickLabel("关于"); err != nil {
+		t.Fatalf("没点到「关于」分类: %v", err)
+	}
+	if err := session.Wait(400 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	writeShot(t, session, filepath.Join(dir, "settings-about.png"))
+
+	if err := session.ClickLabel("版本历史与开源地址"); err != nil {
+		t.Fatalf("没点到版本记录: %v", err)
+	}
+	if err := session.Wait(400 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	writeShot(t, session, filepath.Join(dir, "settings-about-history.png"))
 }
 
 // TestRenderSettingsClipboard 单独渲染设置里的「剪贴板」分类：控件排布、步进器与
