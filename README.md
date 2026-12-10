@@ -61,7 +61,7 @@ DevBox 是一个 Windows / Linux 桌面端开发者工具箱：单进程、原�
 | **Git 与 SSH** | `gitconfig` 分组编辑（身份 / 行为 / 网络）、SSH 密钥生成与 ssh-agent 管理、公钥注释变徽章、私钥只读查看；`ssh config` 按块编辑，保序且只改被编辑的块，附带 GitHub / GitLab / Gitee / Bitbucket 模板 |
 | **速查手册** | Linux / Windows / Docker / Git 四类命令，JSON 承载可随包更新，支持搜索、收藏、只复制不执行 |
 | **AI 助手** | OpenAI 兼容供应商配置（SSE / HTTP 可切换）、聊天、快速翻译（可改提示词）、供应商配置导入导出 |
-| **工具箱** | 21 个工具：编码转换、Hex 查看、JSON/YAML 互转、正则测试、UUID 与雪花 ID、JWT 解析与 HS256 生成、RSA 加解密、二维码、密码生成、计算器、进制转换、Base64 与图片互转、图片编辑、颜色取色与配色、Cron 解析、ADB 设备与厂商上报组件体检；另有三个联网工具（仅在你点「发送 / 检测」时才出网）：cURL 请求（100 条历史）、远程端口检测、IPv4 子网计算 |
+| **工具箱** | 22 个工具：编码转换、Hex 查看与生成、JSON 树形查看/编辑、YAML 互转、正则测试、UUID 与雪花 ID、JWT 解析与 HS256 生成、RSA 加解密、二维码、密码生成、计算器、进制转换、Base64 与图片互转、图片编辑、颜色取色与配色、Cron 解析、ADB 设备与厂商上报组件体检；另有三个联网工具（仅在你点「发送 / 检测」时才出网）：cURL 请求（100 条历史）、远程端口检测、IPv4 子网计算 |
 
 ### 其他
 
@@ -89,7 +89,7 @@ DevBox 是一个 Windows / Linux 桌面端开发者工具箱：单进程、原�
   </tr>
   <tr>
     <td width="50%"><img src="docs/screenshots/git-ssh.png" width="440" alt="Git 与 SSH"><br><sub><b>Git 与 SSH</b></sub></td>
-    <td width="50%"><img src="docs/screenshots/tools.png" width="440" alt="工具箱 · 21 个工具"><br><sub><b>工具箱 · 21 个工具</b></sub></td>
+    <td width="50%"><img src="docs/screenshots/tools.png" width="440" alt="工具箱 · 22 个工具"><br><sub><b>工具箱 · 22 个工具</b></sub></td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/screenshots/manual.png" width="440" alt="速查手册"><br><sub><b>速查手册</b></sub></td>

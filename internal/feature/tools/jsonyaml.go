@@ -6,15 +6,38 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 	"gopkg.in/yaml.v3"
 )
 
-// jsonState 是 JSON 工具的状态。
+// jsonArrow 是树里折叠箭头的边长：与 Spacer 占位同一尺寸，叶子节点才会和
+// 容器节点的键对齐成一条竖线。
+const jsonArrow float32 = 16
+
+// jsonState 是 JSON 工具的状态：左边输入是唯一真相，右边是它的保序树视图。
+//
+// synced 记录「树与输入对齐过」的那一版输入。右侧改值会把结果写回 input，
+// 同时把 synced 也设成同一串——否则下一帧看见 input 变了就重解析、重建树，
+// 正在编辑的输入框会绑到已经脱离树的旧节点上，表现是「打一个字就丢」。
 type jsonState struct {
-	input  string
-	output string
-	err    string
+	input     string
+	synced    string
+	tree      *jsonNode
+	parseErr  string
+	valueErr  string
+	collapsed map[string]bool
+	rows      []jsonRow
+	stats     jsonStats
+	list      ui.ListState
+
+	// 搜索：query 是输入框里的原文，filter 是它作用在这棵树上的结果。
+	// filterQuery/filterTree 记着「这份过滤结果是哪个关键字、哪棵树算出来的」，
+	// 两者都没变就不重算——一趟全树遍历不该每帧做。
+	query       string
+	filter      *jsonFilter
+	filterQuery string
+	filterTree  *jsonNode
 }
 
 // yamlState 是 YAML ↔ JSON 工具的状态。
@@ -24,10 +47,15 @@ type yamlState struct {
 	err    string
 }
 
-// jsonView 是 JSON 查看/编辑：格式化、压缩、校验。
+// jsonView 是 JSON 查看/编辑：左右分栏，左边输入、右边对象树。
+//
+// 树的每一行都是「键 + 标量控件」：字符串/数字就地输入、布尔用勾选框，
+// 改完立刻把整棵树回写成左侧文本（序列化只差被改的那一处）。
 func (f *Feature) jsonView(c ui.C) {
 	i18n := f.deps.I18n
-	f.errorBar(c, &f.json.err)
+	theme := c.Theme()
+	f.syncJSON()
+	f.errorBar(c, &f.json.parseErr)
 
 	ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
 		if ui.Button(c, i18n.T("tools.json.format")).Clicked() {
@@ -41,25 +69,319 @@ func (f *Feature) jsonView(c ui.C) {
 		}
 		ui.Spacer(c)
 		if ui.Button(c, i18n.T("tools.copyResult")).Outline().Small().Clicked() {
-			f.copyText(f.json.output, &f.json.err)
+			f.copyText(f.json.input, &f.json.parseErr)
 		}
 		if ui.Button(c, i18n.T("tools.clear")).Ghost().Small().Clicked() {
-			f.json.input, f.json.output, f.json.err = "", "", ""
+			f.json.input, f.json.synced = "", ""
+			f.json.tree, f.json.rows = nil, nil
+			f.json.parseErr, f.json.valueErr = "", ""
+			f.json.stats = jsonStats{}
+			f.invalidate()
 		}
 	})
 
-	ui.Text(c, i18n.T("tools.input")).FontSize(11).Muted()
-	ui.TextArea(c, &f.json.input, "", i18n.T("tools.json.placeholder")).
-		FillWidth().Grow(1).Mono()
+	ui.Row(c).Grow(1).FillWidth().Gap(10).Children(func() {
+		// 左：可编辑输入。
+		ui.Column(c).Grow(1).FillHeight().Gap(4).Children(func() {
+			ui.Text(c, i18n.T("tools.input")).FontSize(11).Muted()
+			ui.TextArea(c, &f.json.input, "", i18n.T("tools.json.placeholder")).
+				FillWidth().Grow(1).Mono()
+		})
+		ui.Divider(c)
+		// 右：对象树 + 分析。
+		ui.Column(c).Grow(1).FillHeight().Gap(4).Children(func() {
+			f.jsonTreeHeader(c)
+			f.jsonTreeBody(c, theme)
+		})
+	})
+}
 
-	ui.Text(c, i18n.T("tools.output")).FontSize(11).Muted()
-	ui.TextArea(c, &f.json.output, "", "").FillWidth().Grow(1).Mono().ReadOnly(true)
+// jsonTreeHeader 是右栏顶部：分析统计 + 展开/收起。
+func (f *Feature) jsonTreeHeader(c ui.C) {
+	i18n := f.deps.I18n
+	st := &f.json
+
+	filtering := st.filter.active()
+
+	// 一行搞定：标题 + 搜索框 + 匹配条数。表头每多一行，树就少一行。
+	ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+		ui.Text(c, i18n.T("tools.output")).FontSize(11).Muted()
+		if st.tree != nil {
+			ui.TextField(c, &st.query, i18n.T("tools.json.search"), i18n.T("tools.json.searchPlaceholder")).
+				FillWidth().Grow(1)
+			if st.query != st.filterQuery {
+				// 行是这一帧开头按旧关键字摊平的，请求下一帧重算，输入才不滞后。
+				f.invalidate()
+			}
+			if filtering {
+				ui.Text(c, i18n.Tf("tools.json.matchCount", "n", fmt.Sprintf("%d", st.filter.matched))).
+					FontSize(10).Muted()
+			}
+			return
+		}
+		ui.Spacer(c)
+	})
+
+	if st.tree == nil {
+		return
+	}
+	// 分析一行、类型一行；「全部展开/收起」跟在分析行右侧，不另占一行。
+	ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+		ui.Text(c, i18n.Tf("tools.json.stats",
+			"nodes", fmt.Sprintf("%d", st.stats.nodes()),
+			"depth", fmt.Sprintf("%d", st.stats.depth),
+			"size", humanBytes(int64(len(st.input))),
+		)).FontSize(10).Muted().Grow(1)
+		// 搜索期间折叠不参与：命中行可能藏在收起的分支里，那时「搜到了却看不见」。
+		if !filtering && len(st.rows) > 0 {
+			if ui.Button(c, i18n.T("tools.json.expandAll")).Ghost().Small().Clicked() {
+				st.collapsed = nil
+				f.invalidate()
+			}
+			if ui.Button(c, i18n.T("tools.json.collapseAll")).Ghost().Small().Clicked() {
+				st.collapsed = collectJSONPaths(st.tree)
+				f.invalidate()
+			}
+		}
+	})
+	ui.Text(c, i18n.Tf("tools.json.types",
+		"objects", fmt.Sprintf("%d", st.stats.objects),
+		"arrays", fmt.Sprintf("%d", st.stats.arrays),
+		"strings", fmt.Sprintf("%d", st.stats.strings),
+		"numbers", fmt.Sprintf("%d", st.stats.numbers),
+		"bools", fmt.Sprintf("%d", st.stats.bools),
+		"nulls", fmt.Sprintf("%d", st.stats.nulls),
+	)).FontSize(10).Muted()
+	if st.valueErr != "" {
+		ui.Text(c, st.valueErr).FontSize(10).Color(c.Theme().Danger)
+	}
+}
+
+// jsonTreeBody 是右栏主体：树（虚拟化列表）或空态/错误态。
+func (f *Feature) jsonTreeBody(c ui.C, theme *gfx.Theme) {
+	i18n := f.deps.I18n
+	st := &f.json
+
+	switch {
+	case st.parseErr != "":
+		ui.Text(c, i18n.T("tools.json.broken")).FontSize(11).Muted().FillWidth()
+		return
+	case st.tree == nil:
+		ui.Text(c, i18n.T("tools.json.treeEmpty")).FontSize(11).Muted().FillWidth()
+		return
+	case st.filter.active() && len(st.rows) == 0:
+		ui.Text(c, i18n.Tf("tools.json.noMatch", "q", st.filter.query)).FontSize(11).Muted().FillWidth()
+		return
+	}
+
+	ui.List(c, &st.list, len(st.rows), func(row ui.ListRow) {
+		f.jsonTreeRow(row, theme)
+	}).Grow(1).FillWidth()
+}
+
+// jsonTreeRow 声明树的一行：缩进 + 折叠箭头 + 键 + 值控件。
+func (f *Feature) jsonTreeRow(row ui.ListRow, theme *gfx.Theme) {
+	st := &f.json
+	if row.Index < 0 || row.Index >= len(st.rows) {
+		return
+	}
+	item := st.rows[row.Index]
+	node := item.node
+
+	row.Element.PadX(4).PadY(2).Gap(6).Items(ui.Center)
+	row.Element.Children(func() {
+		// 缩进用空容器而不是 Spacer：Spacer 自带 Grow(1)，会把整行内容顶到右边。
+		ui.Row(row.C).Width(float32(item.depth) * 14)
+
+		if node.isContainer() && st.filter.active() {
+			// 搜索期间一律展开，箭头没有意义：留个占位保持键对齐。
+			ui.Row(row.C).Width(jsonArrow)
+		} else if node.isContainer() {
+			// 箭头用字形而不是图标：框架的下三角图标只有「下」一个朝向，
+			// 收起态需要一个朝右的。整块 16×16 可点，命中区比字形本身大。
+			open := !st.collapsed[item.path]
+			glyph := "▸"
+			name := f.deps.I18n.T("tools.json.expand")
+			if open {
+				glyph = "▾"
+				name = f.deps.I18n.T("tools.json.collapse")
+			}
+			toggle := ui.Row(row.C).Size(jsonArrow, jsonArrow).Radius(4).Items(ui.Center).
+				Hit(ui.ID(row.C), name).
+				Hover(ui.Look{}.Background(theme.Hover))
+			if toggle.Clicked() {
+				f.toggleJSONNode(item.path)
+			}
+			toggle.Children(func() {
+				ui.Text(row.C, glyph).FontSize(10).Color(theme.MutedForeground)
+			})
+		} else {
+			ui.Row(row.C).Width(jsonArrow)
+		}
+
+		label := item.label()
+		if item.root {
+			label = f.deps.I18n.T("tools.json.root")
+		}
+		labelText := ui.Text(row.C, label).FontSize(12).Color(theme.Primary).Mono()
+		// 搜索命中行加粗：一眼看出「为什么它留在这里」，上下文行保持常规字重。
+		if st.filter.active() && st.filter.nodeMatches(node) {
+			labelText.Bold()
+		}
+		if !item.inArray {
+			ui.Text(row.C, ":").FontSize(12).Muted()
+		}
+		f.jsonValueControl(row.C, item, node, theme)
+	})
+}
+
+// jsonValueControl 按节点类型画值的编辑控件。
+//
+// 容器只显示摘要；标量就地可改——字符串/数字用单行输入框，布尔用勾选框，
+// 空值只读（改类型会造出「null 变字符串」这种迷惑行为，不做）。
+func (f *Feature) jsonValueControl(c ui.C, item jsonRow, node *jsonNode, theme *gfx.Theme) {
+	switch node.kind {
+	case jsonObject, jsonArray:
+		ui.Text(c, node.summarize()).FontSize(12).Color(theme.MutedForeground)
+
+	case jsonString:
+		// 输入框也能着色：字符串绿、数字橙，配合「键用主色」就是这套高亮。
+		ui.TextField(c, &node.text, node.key, "").Mono().Grow(1).Color(theme.Success).Border(0, gfx.Color{})
+		if node.text != node.saved {
+			f.editJSONValue(item, node)
+		}
+
+	case jsonNumber:
+		ui.TextField(c, &node.text, node.key, "").Mono().Grow(1).Color(theme.WarningColor()).Border(0, gfx.Color{})
+		if node.text != node.saved {
+			f.editJSONValue(item, node)
+		}
+		if !isJSONNumber(node.text) {
+			ui.Text(c, f.deps.I18n.T("tools.json.badNumber")).FontSize(10).Color(theme.Danger)
+		}
+
+	case jsonBool:
+		value := node.text == "true"
+		if ui.Checkbox(c, &value, "").Clicked() && value != (node.text == "true") {
+			if value {
+				node.text = "true"
+			} else {
+				node.text = "false"
+			}
+			f.editJSONValue(item, node)
+		}
+		// 布尔用「亮前景 + 粗体」：主题里没有紫色令牌，Accent 是悬停底色，当文字色读不出来。
+		ui.Text(c, node.text).FontSize(12).Mono().Bold().Color(theme.Foreground)
+
+	default: // jsonNull
+		ui.Text(c, "null").FontSize(12).Mono().Color(theme.MutedForeground)
+	}
+}
+
+// editJSONValue 把右侧的改动回写成左侧文本。
+//
+// 数字允许中途非法（用户正在敲 "-" 或 "1e"）：此时只提示、不落盘，
+// 序列化也会退回上一个合法值，所以左侧始终是合法 JSON，什么都不丢。
+func (f *Feature) editJSONValue(item jsonRow, node *jsonNode) {
+	if node.kind == jsonNumber && !isJSONNumber(node.text) {
+		f.json.valueErr = f.deps.I18n.Tf("tools.json.badNumberAt", "path", jsonPathText(item))
+		f.invalidate()
+		return
+	}
+	node.saved = node.text
+	f.json.valueErr = ""
+	f.json.input = serializeJSONTree(f.json.tree)
+	f.json.synced = f.json.input
+	f.invalidate()
+}
+
+// jsonPathText 把下标路径转成给人看的定位，如「根.1.2」。
+func jsonPathText(item jsonRow) string {
+	if item.path == "" {
+		return "根"
+	}
+	return "根." + item.path
+}
+
+// syncJSON 在左侧输入变化时重解析；否则只按折叠状态重算可见行。
+func (f *Feature) syncJSON() {
+	st := &f.json
+	if st.input != st.synced {
+		st.synced = st.input
+		st.valueErr = ""
+		tree, err := parseJSONTree(st.input)
+		if err != nil {
+			st.tree, st.stats = nil, jsonStats{}
+			st.parseErr = err.Error()
+		} else {
+			st.parseErr = ""
+			st.tree = tree
+			st.stats = countJSONStats(tree)
+		}
+	}
+	f.rebuildJSONRows()
+}
+
+// rebuildJSONRows 按当前关键字与折叠状态摊平可见行。
+//
+// 过滤器只在「关键字变了」或「换了一棵树」时重建：一趟全树遍历放每帧做不值。
+func (f *Feature) rebuildJSONRows() {
+	st := &f.json
+	if st.tree == nil {
+		st.rows, st.filter = nil, nil
+		st.filterQuery, st.filterTree = st.query, nil
+		return
+	}
+	if st.query != st.filterQuery || st.filterTree != st.tree {
+		st.filter = newJSONFilter(st.tree, st.query)
+		st.filterQuery, st.filterTree = st.query, st.tree
+	}
+	// 搜索期间忽略折叠：命中可能就在收起的分支里。
+	collapsed := st.collapsed
+	if st.filter.active() {
+		collapsed = nil
+	}
+	st.rows = flattenJSONRowsFiltered(st.tree, collapsed, st.filter)
+}
+
+// toggleJSONNode 折叠/展开一个容器节点。
+func (f *Feature) toggleJSONNode(path string) {
+	if f.json.collapsed == nil {
+		f.json.collapsed = map[string]bool{}
+	}
+	if f.json.collapsed[path] {
+		delete(f.json.collapsed, path)
+	} else {
+		f.json.collapsed[path] = true
+	}
+	f.invalidate()
+}
+
+// collectJSONPaths 收集所有容器节点的下标路径，供「全部收起」。
+func collectJSONPaths(root *jsonNode) map[string]bool {
+	out := map[string]bool{}
+	var walk func(n *jsonNode, path string)
+	walk = func(n *jsonNode, path string) {
+		if n == nil {
+			return
+		}
+		if n.isContainer() {
+			out[path] = true
+		}
+		for idx, child := range n.children {
+			walk(child, childPath(path, idx))
+		}
+	}
+	walk(root, "")
+	return out
 }
 
 // runJSON 按动作执行：format / minify / validate。
+// runJSON 按动作执行：format / minify 改左侧文本（树在下一帧自动重解析），
+// validate 只给结论。
 func (f *Feature) runJSON(action string) {
 	if f.json.input == "" {
-		f.json.output, f.json.err = "", ""
+		f.json.parseErr = ""
 		f.invalidate()
 		return
 	}
@@ -75,21 +397,19 @@ func (f *Feature) runJSON(action string) {
 	default:
 		err = validateJSON(f.json.input)
 		if err == nil {
-			f.json.output = f.json.input
-			f.json.err = ""
+			f.json.parseErr = ""
 			f.toaster.Show(f.deps.I18n.T("tools.json.valid"), "", ui.ToastSuccess)
 			f.invalidate()
 			return
 		}
 	}
 	if err != nil {
-		f.json.output = ""
-		f.json.err = err.Error()
+		f.json.parseErr = err.Error()
 		f.invalidate()
 		return
 	}
-	f.json.output = out
-	f.json.err = ""
+	f.json.input = out
+	f.json.parseErr = ""
 	f.invalidate()
 }
 

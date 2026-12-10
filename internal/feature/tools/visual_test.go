@@ -215,6 +215,62 @@ func TestRenderPortCheck(t *testing.T) {
 	renderTools(t, feature, "tools-portcheck-result.png", "开放", "6379", "SSH")
 }
 
+// TestRenderJSONTree 截 JSON 的左右分栏：左边输入、右边对象树 + 分析统计。
+func TestRenderJSONTree(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := New(Deps{I18n: i18n})
+	feature.active = toolJSON
+	feature.json.input = `{
+  "name": "DevBox",
+  "version": "0.1.4",
+  "tags": ["go", "viva", "native"],
+  "build": {
+    "target": "windows",
+    "debug": false,
+    "ratio": 1.0,
+    "count": 12
+  },
+  "extra": null
+}`
+	renderTools(t, feature, "tools-json-tree.png", "根", "节点", "字符串", "对象")
+}
+
+// TestRenderJSONSearch 截 JSON 树搜索态：只剩命中分支，匹配条数在搜索框右侧。
+func TestRenderJSONSearch(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := New(Deps{I18n: i18n})
+	feature.active = toolJSON
+	feature.json.input = `{
+  "name": "DevBox",
+  "build": {
+    "target": "windows",
+    "debug": false
+  },
+  "targets": ["windows", "linux"],
+  "extra": null
+}`
+	feature.json.query = "target"
+	renderTools(t, feature, "tools-json-search.png", "匹配", "target", "windows")
+}
+
+// TestRenderHexGen 截 Hex 生成页：位数输入、快捷位数、生成结果。
+func TestRenderHexGen(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := New(Deps{I18n: i18n})
+	feature.active = toolHexGen
+	feature.generateHex(16, nil, 2)
+	renderTools(t, feature, "tools-hexgen.png", "位数", "快捷", "8 字节")
+}
+
 // TestRenderEveryTool 逐页渲染一遍：任何一页的声明错误都会在这里 panic。
 func TestRenderEveryTool(t *testing.T) {
 	for _, tool := range toolCatalog {

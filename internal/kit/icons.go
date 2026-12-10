@@ -294,6 +294,13 @@ var (
 		poly(true, 9.5, 15, 14.5, 15, 14.5, 20, 9.5, 20),
 		poly(true, 16, 15, 21, 15, 21, 20, 16, 20),
 	)...)
+	// IconToolHexGen Hex 生成：六边形轮廓 + 右下角一个加号（「造一串新的」）。
+	// 与 IconToolHex 的字节格区分开：那是「看字节」，这是「出字节」。
+	IconToolHexGen = icon(join(
+		poly(false, 12, 3, 18, 6.5, 18, 13.5, 12, 17, 6, 13.5, 6, 6.5),
+		line(17.5, 16.5, 17.5, 21.5),
+		line(15, 19, 20, 19),
+	)...)
 	// IconToolCalc 计算器：机身 + 一屏 + 四个按键。
 	IconToolCalc = icon(join(
 		poly(true, 5, 3, 19, 3, 19, 21, 5, 21),

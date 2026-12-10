@@ -18,6 +18,7 @@ const (
 	toolHome     toolID = ""
 	toolEncoding toolID = "encoding"
 	toolHex      toolID = "hex"
+	toolHexGen   toolID = "hexgen"
 	toolCalc     toolID = "calc"
 	toolJSON     toolID = "json"
 	toolYAML     toolID = "yaml"
@@ -67,6 +68,7 @@ var toolCatalog = []toolInfo{
 	{toolRegex, "tools.tool.regex", "tools.tool.regex.desc", kit.IconToolRegex, groupEncode},
 
 	{toolUUID, "tools.tool.uuid", "tools.tool.uuid.desc", kit.IconToolUUID, groupSecurity},
+	{toolHexGen, "tools.tool.hexgen", "tools.tool.hexgen.desc", kit.IconToolHexGen, groupSecurity},
 	{toolSnow, "tools.tool.snowflake", "tools.tool.snowflake.desc", kit.IconToolSnowflake, groupSecurity},
 	{toolJWT, "tools.tool.jwt", "tools.tool.jwt.desc", kit.IconToolKey, groupSecurity},
 	{toolRSA, "tools.tool.rsa", "tools.tool.rsa.desc", kit.IconToolLock, groupSecurity},

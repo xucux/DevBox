@@ -36,24 +36,25 @@ type Feature struct {
 	// active 为空表示卡片首页，否则是正在使用的工具。
 	active toolID
 
-	enc   encodingState
-	hex   hexState
-	calc  calcState
-	json  jsonState
-	yaml  yamlState
-	base  baseState
-	uuid  uuidState
-	snow  snowState
-	jwt   jwtState
-	rsa   rsaState
-	image imageState
-	qr    qrState
-	cron  cronState
-	pass  passwordState
-	edit  imgEditState
-	color colorState
-	regex regexState
-	adb   adbState
+	enc    encodingState
+	hex    hexState
+	hexgen hexGenState
+	calc   calcState
+	json   jsonState
+	yaml   yamlState
+	base   baseState
+	uuid   uuidState
+	snow   snowState
+	jwt    jwtState
+	rsa    rsaState
+	image  imageState
+	qr     qrState
+	cron   cronState
+	pass   passwordState
+	edit   imgEditState
+	color  colorState
+	regex  regexState
+	adb    adbState
 
 	curl   curlState
 	pc     portCheckState
@@ -72,6 +73,7 @@ func New(d Deps) *Feature {
 		enc:    encodingState{charset: charsets[0], fromBase: 16, toBase: 10},
 		base:   baseState{from: 10},
 		snow:   snowState{count: 1},
+		hexgen: hexGenState{digitsText: "16"},
 		rsa:    rsaState{size: 2048},
 		qr:     qrState{size: 256},
 		cron:   cronState{expr: "*/15 * * * *", count: 5},
@@ -197,6 +199,8 @@ func (f *Feature) toolView(c ui.C) {
 			f.encodingView(c)
 		case toolHex:
 			f.hexView(c)
+		case toolHexGen:
+			f.hexgenView(c)
 		case toolCalc:
 			f.calcView(c)
 		case toolJSON:
