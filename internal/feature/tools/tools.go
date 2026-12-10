@@ -34,6 +34,9 @@ const (
 	toolColor    toolID = "color"
 	toolRegex    toolID = "regex"
 	toolADB      toolID = "adb"
+	toolCurl     toolID = "curl"
+	toolPort     toolID = "portcheck"
+	toolSubnet   toolID = "subnet"
 )
 
 // 卡片分组，顺序即展示顺序。
@@ -41,6 +44,7 @@ const (
 	groupEncode = iota
 	groupSecurity
 	groupDevice
+	groupNet
 	groupOther
 	groupCount
 )
@@ -71,6 +75,10 @@ var toolCatalog = []toolInfo{
 
 	{toolADB, "tools.tool.adb", "tools.tool.adb.desc", kit.IconToolADB, groupDevice},
 
+	{toolCurl, "tools.tool.curl", "tools.tool.curl.desc", kit.IconToolCurl, groupNet},
+	{toolPort, "tools.tool.portcheck", "tools.tool.portcheck.desc", kit.IconToolPort, groupNet},
+	{toolSubnet, "tools.tool.subnet", "tools.tool.subnet.desc", kit.IconToolSubnet, groupNet},
+
 	{toolCalc, "tools.tool.calc", "tools.tool.calc.desc", kit.IconToolCalc, groupOther},
 	{toolBase, "tools.tool.baseconv", "tools.tool.baseconv.desc", kit.IconNavNet, groupOther},
 	{toolImage, "tools.tool.image", "tools.tool.image.desc", kit.IconToolImage, groupOther},
@@ -88,6 +96,8 @@ func groupTitleKey(group int) string {
 		return "tools.group.security"
 	case groupDevice:
 		return "tools.group.device"
+	case groupNet:
+		return "tools.group.network"
 	default:
 		return "tools.group.other"
 	}

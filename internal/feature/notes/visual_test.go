@@ -6,6 +6,7 @@
 package notes
 
 import (
+	"image"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/ui"
 
@@ -265,11 +267,36 @@ func TestRenderNotesSplitAndSidebar(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 分屏：编辑与预览并存，mode 分段控件三项都在；预览渲染当前笔记正文。
-	for _, label := range []string{"编辑", "分屏", "预览", "牛奶、鸡蛋"} {
+	// 分屏：预览渲染当前笔记正文。模式分段是图标按钮（Hit 标签能点、
+	// HasText 看不见），用点击 + 状态断言验证三个模式都能切。
+	for _, label := range []string{"牛奶、鸡蛋"} {
 		if !session.HasText(label) {
 			t.Errorf("分屏模式下看不到 %q", label)
 		}
+	}
+	if err := session.ClickLabel("预览"); err != nil {
+		t.Fatalf("点不到预览模式: %v", err)
+	}
+	if err := session.ClickLabel("分屏"); err != nil {
+		t.Fatalf("点不到分屏模式: %v", err)
+	}
+	if err := session.ClickLabel("编辑"); err != nil {
+		t.Fatalf("点不到编辑模式: %v", err)
+	}
+	if err := session.Wait(200 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if feature.viewMode != viewEdit {
+		t.Fatalf("点编辑后应回到编辑模式，得到 %d", feature.viewMode)
+	}
+	if err := session.ClickLabel("分屏"); err != nil {
+		t.Fatalf("点不到分屏模式: %v", err)
+	}
+	if err := session.Wait(200 * time.Millisecond); err != nil {
+		t.Fatal(err)
 	}
 
 	// 打开部署手册再搜正文：标题不含关键词 → 命中行应出现摘要，
@@ -344,4 +371,239 @@ func TestRenderNotesSplitAndSidebar(t *testing.T) {
 	if !session.HasText("根目录") {
 		t.Error("恢复后列表应回来")
 	}
+}
+
+// TestRenderNotesTree 目检目录树：目录行/笔记行的图标与缩进、
+// 静音复制按钮（22px 灰字）、复制后的对勾态。
+//
+//	go test -tags visual -count=1 ./internal/feature/notes -run TestRenderNotesTree -v
+func TestRenderNotesTree(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	store, err := NewStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Write("根笔记.md", "# 根笔记\n\n正文\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Write("工作/部署.md", "# 部署\n\n```go\nfmt.Println(\"hi\")\n```\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateGroup("空目录"); err != nil {
+		t.Fatal(err)
+	}
+
+	feature := New(Deps{Store: store, I18n: i18n})
+	feature.viewMode = viewPreview
+
+	theme := kit.Build(kit.ThemeMint, false)
+	page := ui.NewPage(ui.PageConfig{
+		View:  func(c ui.C) { ui.Column(c).Width(940).FillHeight().Children(func() { feature.View(c) }) },
+		Theme: &theme,
+	})
+	cfg := ui.Configure(page, app.Config{Title: "notes", Width: 940, Height: 620})
+	session, err := headless.Open(cfg, nil, headless.Options{Scale: 1})
+	if err != nil {
+		t.Fatalf("无头会话打开失败: %v", err)
+	}
+	t.Cleanup(session.Close)
+	if err := session.Wait(300 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 目录行（含空目录）与根笔记都在；「工作」收起时看不到部署。
+	for _, label := range []string{"工作", "空目录", "根笔记"} {
+		if !session.HasText(label) {
+			t.Errorf("目录树里看不到 %q", label)
+		}
+	}
+	if session.HasText("部署") {
+		t.Error("「工作」未展开时不应看到部署")
+	}
+
+	// 点目录行展开 → 子笔记出现；点它打开。
+	if err := session.ClickLabel("工作"); err != nil {
+		t.Fatalf("点不到目录行: %v", err)
+	}
+	if err := session.Wait(200 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if !session.HasText("部署") {
+		t.Error("展开后应看到部署")
+	}
+
+	snapshot := func(name string) {
+		dir := filepath.Join("..", "..", "..", "build")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		img, err := session.Image()
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, name)
+		file, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		if err := png.Encode(file, img); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("截图已写入 %s", path)
+	}
+	snapshot("notes-tree.png")
+
+	if err := session.ClickLabel("部署"); err != nil {
+		t.Fatalf("点不到部署行: %v", err)
+	}
+	if err := session.Wait(300 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if err := session.Frame(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 复制按钮：点击 → Toast + 对勾态。
+	if err := session.ClickLabel("复制代码"); err != nil {
+		t.Fatalf("点不到复制按钮: %v", err)
+	}
+	if err := session.Wait(200 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if !session.HasText("代码已复制") {
+		t.Error("点复制按钮后没有出现「代码已复制」")
+	}
+	snapshot("notes-code-copy.png")
+}
+
+// TestRenderNotesModeSwitch 目检「编辑 | 分屏 | 预览」的图标分段，并守住一条几何：
+// 图标要在按钮正中（曾经因为只写了 Items(Center)——它只对齐竖轴——图标贴左边缘、
+// 右侧留一大块空底）。
+//
+//	go test -tags visual -count=1 ./internal/feature/notes -run TestRenderNotesModeSwitch -v
+func TestRenderNotesModeSwitch(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateWithTitle("模式分段", "# 模式分段\n\n正文\n"); err != nil {
+		t.Fatal(err)
+	}
+
+	feature := New(Deps{Store: store, I18n: i18n})
+	feature.viewMode = viewEdit
+
+	// 黑白配色：选中态图标是近黑色，与未选中的灰最容易看出偏左。
+	theme := kit.Build(kit.ThemeMono, false)
+	page := ui.NewPage(ui.PageConfig{
+		View: func(c ui.C) {
+			ui.Column(c).Width(940).FillHeight().Children(func() { feature.View(c) })
+		},
+		Theme: &theme,
+	})
+	cfg := ui.Configure(page, app.Config{Title: "notes", Width: 940, Height: 620})
+	session, err := headless.Open(cfg, nil, headless.Options{Scale: 1})
+	if err != nil {
+		t.Fatalf("无头会话打开失败: %v", err)
+	}
+	t.Cleanup(session.Close)
+	if err := session.Wait(300 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := filepath.Join("..", "..", "..", "build")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := func(name string) {
+		img, err := session.Image()
+		if err != nil {
+			t.Fatal(err)
+		}
+		file, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		if err := png.Encode(file, img); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("截图已写入 %s", file.Name())
+	}
+
+	// 三颗按钮各自：图标墨迹到左右边缘的留白应该差不多（差 ≤ 2px 容忍抗锯齿）。
+	for _, label := range []string{"编辑", "分屏", "预览"} {
+		hit, ok := session.Hit(label)
+		if !ok {
+			t.Fatalf("找不到「%s」按钮", label)
+		}
+		img, err := session.Image()
+		if err != nil {
+			t.Fatal(err)
+		}
+		left, right, ok := iconMargins(img, hit.Bounds)
+		if !ok {
+			t.Fatalf("「%s」按钮里没找到图标墨迹", label)
+		}
+		if d := left - right; d > 2 || d < -2 {
+			t.Errorf("「%s」图标没居中：左留白 %.0f，右留白 %.0f（按钮宽 %.0f）", label, left, right, hit.Bounds.Width)
+		}
+	}
+
+	// 悬停到未选中的「预览」上：出现悬停底色；再悬停到选中的「编辑」上，
+	// 底色应仍是选中态（悬停底色只给未选中的按钮，否则一放上去就像没选中）。
+	if hit, ok := session.Hit("预览"); ok {
+		if err := session.Move(hit.Bounds.X+hit.Bounds.Width/2, hit.Bounds.Y+hit.Bounds.Height/2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	snapshot("notes-mode-switch-hover.png")
+}
+
+// iconMargins 量按钮框内图标墨迹到左右边缘的留白（逻辑像素）。
+// 墨迹判定：任一通道亮度低于 200 的像素；只看按钮框内缩 1px 的范围，
+// 避开边框与抗锯齿。
+func iconMargins(img *image.RGBA, box gfx.Rect) (float32, float32, bool) {
+	x0, y0 := int(box.X)+1, int(box.Y)+1
+	x1, y1 := int(box.X+box.Width)-1, int(box.Y+box.Height)-1
+	minX, maxX := x1, -1
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			if x >= img.Bounds().Max.X || y >= img.Bounds().Max.Y {
+				continue
+			}
+			c := img.RGBAAt(x, y)
+			if c.R < 200 && c.G < 200 && c.B < 200 {
+				if x < minX {
+					minX = x
+				}
+				if x > maxX {
+					maxX = x
+				}
+			}
+		}
+	}
+	if maxX < 0 {
+		return 0, 0, false
+	}
+	return float32(minX - x0), float32(x1 - maxX), true
 }

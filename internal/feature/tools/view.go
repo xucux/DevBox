@@ -13,6 +13,7 @@ import (
 	"github.com/vivaui/viva/ui/alert"
 
 	"github.com/xucux/devbox/internal/core/handoff"
+	"github.com/xucux/devbox/internal/core/store"
 	"github.com/xucux/devbox/internal/kit"
 	"github.com/xucux/devbox/internal/platform/clip"
 )
@@ -22,6 +23,8 @@ type Deps struct {
 	I18n *kit.I18n
 	// Invalidate 请求重绘；可为 nil（测试）。
 	Invalidate func()
+	// DB 是 data.db（bbolt）：目前只给 cURL 历史用，可为 nil（测试或库打不开）。
+	DB *store.DB
 }
 
 // Feature 是工具箱页。字段只在窗口线程读写；工具自己的状态都留在本结构里，
@@ -52,6 +55,10 @@ type Feature struct {
 	regex regexState
 	adb   adbState
 
+	curl   curlState
+	pc     portCheckState
+	subnet subnetState
+
 	// toaster 是操作反馈（已复制…）；notice 是错误条的开关状态。
 	toaster ui.Toaster
 	notice  *alert.Alert
@@ -71,6 +78,9 @@ func New(d Deps) *Feature {
 		pass:   passwordState{length: 16, upper: true, lower: true, digits: true, symbols: true, count: 1},
 		edit:   imgEditState{keepRatio: true, format: 0, quality: 85},
 		color:  newColorState(),
+		curl:   curlState{method: "GET", timeoutS: curlDefaultTimeoutS},
+		pc:     portCheckState{host: "127.0.0.1", ports: "22,80,443,3306,6379", timeoutS: 3},
+		subnet: subnetState{ipText: subnetDefaultIP, maskText: subnetDefaultMask},
 	}
 	f.color.sv = ui.Handlers{Cursor: gfx.PointerCursorCrosshair, Pointer: f.pickSV}
 	f.color.hue = ui.Handlers{Cursor: gfx.PointerCursorCrosshair, Pointer: f.pickHue}
@@ -219,6 +229,12 @@ func (f *Feature) toolView(c ui.C) {
 			f.regexView(c)
 		case toolADB:
 			f.adbView(c)
+		case toolCurl:
+			f.curlView(c)
+		case toolPort:
+			f.portCheckView(c)
+		case toolSubnet:
+			f.subnetView(c)
 		}
 	})
 }

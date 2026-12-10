@@ -23,7 +23,8 @@ func TestRenderToolsHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	feature := New(Deps{I18n: i18n})
-	renderTools(t, feature, "tools-home.png", "编码工具箱", "计算器", "二维码")
+	// 首页要高一点才能把「网络工具」分组也拍进文档截图。
+	renderToolsSize(t, feature, "tools-home.png", 1020, "编码工具箱", "计算器", "网络工具")
 }
 
 // TestRenderEncodingBase64 截编码工具箱的 Base64 标签：输入与结果都在。
@@ -142,6 +143,78 @@ func TestRenderUUIDNoHyphens(t *testing.T) {
 	renderTools(t, feature, "tools-uuid-no-hyphens.png", "UUID 生成", "不带横线")
 }
 
+// TestRenderCurlResponse 截 cURL 工具的结果页：状态行、响应头与美化后的 JSON。
+func TestRenderCurlResponse(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := New(Deps{I18n: i18n})
+	feature.active = toolCurl
+	feature.curl.urlText = "https://api.example.com/users"
+	feature.curl.method = "POST"
+	feature.curl.headersText = "Content-Type: application/json"
+	feature.curl.bodyText = `{"name":"张三"}`
+	feature.curl.resp = &curlResult{
+		Status:     200,
+		StatusText: "OK",
+		Headers: []curlHeader{
+			{"Content-Type", "application/json"},
+			{"Server", "nginx"},
+		},
+		RawBody:   `{"ok":true,"items":[1,2,3],"name":"张三"}`,
+		ElapsedMS: 128,
+		Size:      4096,
+	}
+	feature.curl.pretty = true
+	feature.syncCurlResponseText()
+	// 文件名与 TestRenderEveryTool 的空白页区分开。
+	renderTools(t, feature, "tools-curl-response.png", "200 OK", "128 ms", "美化 JSON")
+}
+
+// TestRenderCurlHistory 截历史 tab。
+func TestRenderCurlHistory(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := New(Deps{I18n: i18n})
+	feature.active = toolCurl
+	feature.curl.loaded = true
+	feature.curl.tab = curlTabHistory
+	now := time.Now()
+	feature.curl.history = []curlHistoryEntry{
+		{AtUnixMS: now.UnixMilli(), Method: "POST", URL: "https://api.example.com/users", Status: 200, ElapsedMS: 128, Command: "curl -X POST https://api.example.com/users"},
+		{AtUnixMS: now.Add(-time.Minute).UnixMilli(), Method: "GET", URL: "https://api.example.com/health", Status: 204, ElapsedMS: 12, Command: "curl https://api.example.com/health"},
+		{AtUnixMS: now.Add(-2 * time.Minute).UnixMilli(), Method: "GET", URL: "http://127.0.0.1:9/", Err: "connection refused", Command: "curl http://127.0.0.1:9/"},
+	}
+	renderTools(t, feature, "tools-curl-history.png", "历史", "清空历史", "api.example.com")
+}
+
+// TestRenderPortCheck 截端口检测的结果表。
+func TestRenderPortCheck(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := New(Deps{I18n: i18n})
+	feature.active = toolPort
+	feature.pc.loaded = true
+	feature.pc.total = 6
+	feature.pc.done = 6
+	feature.pc.elapsed = 421
+	feature.pc.rows = []portProbeResult{
+		{Port: 22, Status: portStatusOpen, LatencyMS: 18, Banner: "SSH-2.0-OpenSSH_9.6"},
+		{Port: 80, Status: portStatusOpen, LatencyMS: 4, Banner: "HTTP/1.1 301 Moved"},
+		{Port: 443, Status: portStatusOpen, LatencyMS: 12},
+		{Port: 3306, Status: portStatusClosed, LatencyMS: 2},
+		{Port: 6379, Status: portStatusTimeout, LatencyMS: 3000},
+		{Port: 8080, Status: portStatusError, LatencyMS: 9, Detail: "no route to host"},
+	}
+	feature.pc.open = countOpen(feature.pc.rows)
+	renderTools(t, feature, "tools-portcheck-result.png", "开放", "6379", "SSH")
+}
+
 // TestRenderEveryTool 逐页渲染一遍：任何一页的声明错误都会在这里 panic。
 func TestRenderEveryTool(t *testing.T) {
 	for _, tool := range toolCatalog {
@@ -169,13 +242,19 @@ func TestRenderEveryTool(t *testing.T) {
 // renderTools 打开无头窗口、等待绘制、检查文案并写出截图。
 func renderTools(t *testing.T, feature *Feature, name string, wants ...string) {
 	t.Helper()
+	renderToolsSize(t, feature, name, 660, wants...)
+}
+
+// renderToolsSize 与 renderTools 相同，只是窗口高度可调（首页要装下全部分组）。
+func renderToolsSize(t *testing.T, feature *Feature, name string, height int, wants ...string) {
+	t.Helper()
 
 	theme := kit.Build(kit.ThemeDeepSeek, true)
 	page := ui.NewPage(ui.PageConfig{
 		View:  func(c ui.C) { ui.Column(c).Width(1040).FillHeight().Children(func() { feature.View(c) }) },
 		Theme: &theme,
 	})
-	cfgUI := ui.Configure(page, app.Config{Title: "tools", Width: 1040, Height: 660})
+	cfgUI := ui.Configure(page, app.Config{Title: "tools", Width: 1040, Height: height})
 	session, err := headless.Open(cfgUI, nil, headless.Options{Scale: 1})
 	if err != nil {
 		t.Fatal(err)

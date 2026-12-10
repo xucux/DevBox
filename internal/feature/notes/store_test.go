@@ -312,3 +312,158 @@ func TestSearchBody(t *testing.T) {
 		t.Fatal("读不到应返回空串")
 	}
 }
+
+func TestGroupsAndCreate(t *testing.T) {
+	s, _ := newStore(t)
+	if err := s.CreateGroup("工作/部署"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateGroup("空目录"); err != nil {
+		t.Fatal(err)
+	}
+	// 脏字符被清洗；已存在不算错。
+	if err := s.CreateGroup("工作/部署"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateGroup("  "); err == nil {
+		t.Fatal("空目录名应报错")
+	}
+
+	groups := s.Groups()
+	want := []string{"工作", "工作/部署", "空目录"}
+	if len(groups) != len(want) {
+		t.Fatalf("Groups = %v", groups)
+	}
+	for i, g := range want {
+		if groups[i] != g {
+			t.Fatalf("Groups[%d] = %q, want %q", i, groups[i], g)
+		}
+	}
+}
+
+func TestRenameGroup(t *testing.T) {
+	s, root := newStore(t)
+	if err := s.CreateGroup("旧目录"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Write("旧目录/a.md", "# A\n"); err != nil {
+		t.Fatal(err)
+	}
+
+	newPath, err := s.RenameGroup("旧目录", "新目录/子级")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if newPath != "新目录/子级" {
+		t.Fatalf("newPath = %q", newPath)
+	}
+	if _, _, err := s.Read("新目录/子级/a.md"); err != nil {
+		t.Fatalf("子树里的笔记应跟随改名: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "旧目录")); !os.IsNotExist(err) {
+		t.Fatal("旧目录应消失")
+	}
+
+	// 目标已存在 → 报错不合并。
+	if err := s.CreateGroup("另外"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RenameGroup("另外", "新目录"); err == nil {
+		t.Fatal("目标已存在应报错")
+	}
+}
+
+func TestDeleteGroupMovesToBackup(t *testing.T) {
+	s, root := newStore(t)
+	if err := s.CreateGroup("要删的"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Write("要删的/a.md", "# A\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteGroup("要删的"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "要删的")); !os.IsNotExist(err) {
+		t.Fatal("目录应从笔记根目录消失")
+	}
+	backup := filepath.Join(filepath.Dir(root), "backups")
+	matches, err := filepath.Glob(filepath.Join(backup, "notes", "*", "要删的", "a.md"))
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("备份里应找回 a.md: %v %v", matches, err)
+	}
+}
+
+func TestMoveNote(t *testing.T) {
+	s, _ := newStore(t)
+	if err := s.Write("a.md", "# A\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Write("work/b.md", "# B\n"); err != nil {
+		t.Fatal(err)
+	}
+
+	moved, err := s.MoveNote("a.md", "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved.Rel != "work/a.md" {
+		t.Fatalf("moved.Rel = %q", moved.Rel)
+	}
+	if _, _, err := s.Read("work/a.md"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 移到同名文件所在的目录 → 重名加序号。
+	if err := s.Write("d.md", "# D\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Write("work/d.md", "# D2\n"); err != nil {
+		t.Fatal(err)
+	}
+	moved, err = s.MoveNote("d.md", "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved.Rel != "work/d-2.md" {
+		t.Fatalf("重名应加序号: %q", moved.Rel)
+	}
+
+	// 移到笔记所在目录本身 = 无操作。
+	moved, err = s.MoveNote("work/a.md", "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved.Rel != "work/a.md" {
+		t.Fatalf("原地移动应无操作: %q", moved.Rel)
+	}
+}
+
+func TestMoveGroup(t *testing.T) {
+	s, _ := newStore(t)
+	if err := s.CreateGroup("父/子"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Write("父/子/a.md", "# A\n"); err != nil {
+		t.Fatal(err)
+	}
+
+	newPath, err := s.MoveGroup("父/子", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if newPath != "子" {
+		t.Fatalf("newPath = %q", newPath)
+	}
+	if _, _, err := s.Read("子/a.md"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 不能移进自己的子树。
+	if err := s.CreateGroup("子/孙"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.MoveGroup("子", "子/孙"); err == nil {
+		t.Fatal("移进自身子树应报错")
+	}
+}

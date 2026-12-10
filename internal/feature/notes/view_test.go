@@ -119,3 +119,90 @@ func TestBootstrapRestoresViewPrefs(t *testing.T) {
 		t.Fatalf("应恢复上次打开的笔记，得到 %q", f.active)
 	}
 }
+
+// 目录树：目录行、折叠跳过子树、展开后子目录与笔记按深度缩进出现。
+func TestBuildTree(t *testing.T) {
+	root := t.TempDir()
+	store, _ := NewStore(root)
+	for rel, body := range map[string]string{
+		"a.md":       "# 根笔记\n",
+		"工作/b.md":    "# 部署\n",
+		"工作/子级/c.md": "# 子级\n",
+		"归档/d.md":    "# 归档\n",
+	} {
+		if err := store.Write(rel, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.CreateGroup("空目录"); err != nil {
+		t.Fatal(err)
+	}
+
+	i18n, _ := kit.NewI18n(kit.LangZH)
+	f := New(Deps{Store: store, I18n: i18n})
+	f.notes, _ = store.List()
+
+	// 全收起：只有顶层目录行（含空目录）+ 根笔记。
+	rows := f.buildTree()
+	folders := 0
+	notes := 0
+	for _, r := range rows {
+		if r.folder {
+			folders++
+		} else {
+			notes++
+		}
+	}
+	if folders != 3 { // 工作 / 归档 / 空目录
+		t.Fatalf("顶层目录应有 3 个，得到 %d: %+v", folders, rows)
+	}
+	if notes != 1 {
+		t.Fatalf("根笔记应只有 1 条，得到 %d", notes)
+	}
+
+	// 展开「工作」：子级目录与 b.md 出现。
+	f.treeExpanded["工作"] = true
+	rows = f.buildTree()
+	depths := map[string]int{}
+	for _, r := range rows {
+		depths[r.label] = r.depth
+	}
+	if depths["子级"] != 1 || depths["部署"] != 1 {
+		t.Fatalf("展开后应有子级行: %v", depths)
+	}
+
+	// 父目录收起后，子目录的展开状态不再显示。
+	delete(f.treeExpanded, "工作")
+	f.treeExpanded["工作/子级"] = true
+	rows = f.buildTree()
+	for _, r := range rows {
+		if r.label == "子级笔记" || r.label == "子级" {
+			t.Fatalf("父目录收起后不应出现子级行: %+v", rows)
+		}
+	}
+}
+
+// 目录改名/移动后，展开态与 active 都要迁到新路径。
+func TestRemapAfterGroupMove(t *testing.T) {
+	root := t.TempDir()
+	store, _ := NewStore(root)
+	if err := store.Write("旧目录/a.md", "# A\n"); err != nil {
+		t.Fatal(err)
+	}
+	i18n, _ := kit.NewI18n(kit.LangZH)
+	f := New(Deps{Store: store, I18n: i18n})
+	f.notes, _ = store.List()
+	f.treeExpanded = map[string]bool{"旧目录": true, "旧目录/子": true}
+	f.active = "旧目录/a.md"
+
+	f.remapAfterGroupMove("旧目录", "新目录")
+	if f.active != "新目录/a.md" {
+		t.Fatalf("active 应跟随新路径: %q", f.active)
+	}
+	if !f.treeExpanded["新目录"] || !f.treeExpanded["新目录/子"] {
+		t.Fatalf("展开态应迁移: %v", f.treeExpanded)
+	}
+	if f.treeExpanded["旧目录"] {
+		t.Fatal("旧路径的展开态应清除")
+	}
+}

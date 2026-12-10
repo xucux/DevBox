@@ -376,6 +376,190 @@ func (s *Store) ExportZip(dest string) error {
 	return out.Sync()
 }
 
+// Groups 返回全部子目录（"/" 分隔，跳过隐藏目录），含空目录，排序返回。
+func (s *Store) Groups() []string {
+	var groups []string
+	err := filepath.WalkDir(s.root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() {
+			return nil
+		}
+		if path != s.root && strings.HasPrefix(entry.Name(), ".") {
+			return filepath.SkipDir
+		}
+		if path == s.root {
+			return nil
+		}
+		rel, relErr := filepath.Rel(s.root, path)
+		if relErr != nil {
+			return nil
+		}
+		groups = append(groups, filepath.ToSlash(rel))
+		return nil
+	})
+	if err != nil {
+		return nil
+	}
+	sort.Strings(groups)
+	return groups
+}
+
+// cleanGroupPath 把目录路径逐段清洗成安全形式（"/" 分隔）；空段丢弃。
+// 返回空串表示没有有效段。
+func cleanGroupPath(path string) string {
+	segments := strings.Split(filepath.ToSlash(strings.TrimSpace(path)), "/")
+	out := make([]string, 0, len(segments))
+	for _, seg := range segments {
+		seg = sanitizeName(seg)
+		if seg != "" {
+			out = append(out, seg)
+		}
+	}
+	return strings.Join(out, "/")
+}
+
+// CreateGroup 新建目录（逐级创建）；已存在不算错误。
+func (s *Store) CreateGroup(path string) error {
+	clean := cleanGroupPath(path)
+	if clean == "" {
+		return errors.New("目录名不能为空")
+	}
+	if err := os.MkdirAll(filepath.Join(s.root, filepath.FromSlash(clean)), 0o755); err != nil {
+		return fmt.Errorf("创建目录失败: %w", err)
+	}
+	return nil
+}
+
+// RenameGroup 重命名目录（可含移动语义： newPath 是完整的新路径）。
+//
+// 目标已存在时报错，不做合并；返回新路径。整棵子树连同其中的笔记一起改名。
+func (s *Store) RenameGroup(oldPath, newPath string) (string, error) {
+	oldClean := cleanGroupPath(oldPath)
+	newClean := cleanGroupPath(newPath)
+	if oldClean == "" || newClean == "" {
+		return "", errors.New("目录名不能为空")
+	}
+	if oldClean == newClean {
+		return oldClean, nil
+	}
+	if s.exists(newClean) {
+		return "", fmt.Errorf("目录 %s 已存在", newClean)
+	}
+	oldAbs := filepath.Join(s.root, filepath.FromSlash(oldClean))
+	newAbs := filepath.Join(s.root, filepath.FromSlash(newClean))
+	// 目标父目录可能还不存在。
+	if err := os.MkdirAll(filepath.Dir(newAbs), 0o755); err != nil {
+		return "", fmt.Errorf("创建目标目录失败: %w", err)
+	}
+	if err := os.Rename(oldAbs, newAbs); err != nil {
+		return "", fmt.Errorf("重命名目录失败: %w", err)
+	}
+	return newClean, nil
+}
+
+// DeleteGroup 把整个目录（连同其中笔记）移到备份目录，不做不可恢复删除。
+func (s *Store) DeleteGroup(path string) error {
+	clean := cleanGroupPath(path)
+	if clean == "" {
+		return errors.New("目录名不能为空")
+	}
+	return s.moveTreeToBackup(clean)
+}
+
+// moveTreeToBackup 把 root 下的一段子树移进备份目录。
+func (s *Store) moveTreeToBackup(clean string) error {
+	src := filepath.Join(s.root, filepath.FromSlash(clean))
+	if _, err := os.Stat(src); err != nil {
+		return fmt.Errorf("目录不存在: %w", err)
+	}
+	destDir := filepath.Join(s.backupRoot(), "notes", time.Now().Format("20060102-150405"))
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		return fmt.Errorf("创建备份目录失败: %w", err)
+	}
+	dest := filepath.Join(destDir, filepath.Base(src))
+	if err := os.Rename(src, dest); err != nil {
+		return fmt.Errorf("移动到备份失败: %w", err)
+	}
+	return nil
+}
+
+// backupRoot 返回备份根目录：默认取笔记目录的兄弟目录 backups
+// （%APPDATA%\DevBox\notes → %APPDATA%\DevBox\backups），与 core.Paths 一致。
+func (s *Store) backupRoot() string {
+	return filepath.Join(filepath.Dir(s.root), "backups")
+}
+
+// MoveNote 把笔记移动到目标目录（"" = 根目录），重名自动加 -2/-3。
+// 返回移动后的笔记。
+func (s *Store) MoveNote(rel, targetGroup string) (Note, error) {
+	if _, err := s.path(rel); err != nil {
+		return Note{}, err
+	}
+	target := cleanGroupPath(targetGroup)
+	base := strings.TrimSuffix(filepath.Base(filepath.FromSlash(rel)), ".md")
+	candidate := base + ".md"
+	if target != "" {
+		candidate = target + "/" + candidate
+	}
+	suffix := 2
+	for s.exists(candidate) && !strings.EqualFold(candidate, filepath.ToSlash(rel)) {
+		candidate = fmt.Sprintf("%s-%d.md", base, suffix)
+		if target != "" {
+			candidate = target + "/" + candidate
+		}
+		suffix++
+	}
+	if candidate == filepath.ToSlash(rel) {
+		return Note{Rel: candidate, Title: base, Group: target}, nil
+	}
+	oldPath, err := s.path(rel)
+	if err != nil {
+		return Note{}, err
+	}
+	newPath, err := s.path(candidate)
+	if err != nil {
+		return Note{}, err
+	}
+	if target != "" {
+		if err := os.MkdirAll(filepath.Dir(newPath), 0o755); err != nil {
+			return Note{}, fmt.Errorf("创建目标目录失败: %w", err)
+		}
+	}
+	if err := os.Rename(oldPath, newPath); err != nil {
+		return Note{}, fmt.Errorf("移动笔记失败: %w", err)
+	}
+	return Note{Rel: candidate, Title: base, Group: target}, nil
+}
+
+// MoveGroup 把目录移动到另一个父目录（"" = 根目录），返回新路径。
+//
+// 目标父目录下已有同名目录时报错；调用方需保证 targetParent 不在 path 自身子树内。
+func (s *Store) MoveGroup(path, targetParent string) (string, error) {
+	clean := cleanGroupPath(path)
+	parent := cleanGroupPath(targetParent)
+	if clean == "" {
+		return "", errors.New("目录名不能为空")
+	}
+	name := filepath.Base(filepath.FromSlash(clean))
+	newPath := name
+	if parent != "" {
+		newPath = parent + "/" + name
+	}
+	if newPath == clean {
+		return clean, nil
+	}
+	if s.exists(newPath) {
+		return "", fmt.Errorf("目录 %s 已存在", newPath)
+	}
+	// 防呆：目标父目录在被移动目录自己的子树里也拒绝。
+	if parent != "" && strings.HasPrefix(parent+"/", clean+"/") {
+		return "", errors.New("不能移动到自身或其子目录")
+	}
+	return s.RenameGroup(clean, newPath)
+}
+
 // path 把相对路径解析成绝对路径，并挡住 ../ 越界。
 func (s *Store) path(rel string) (string, error) {
 	clean := filepath.Clean(filepath.FromSlash(rel))

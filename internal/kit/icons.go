@@ -405,6 +405,28 @@ var (
 		line(7, 8.2, 13, 11.8),
 		line(13, 8.2, 7, 11.8),
 	)...)
+	// IconToolCurl cURL 请求：终端窗口 + 提示符。
+	IconToolCurl = icon(join(
+		poly(true, 3, 4, 21, 4, 21, 20, 3, 20),
+		line(3, 8.5, 21, 8.5),
+		poly(false, 7, 12, 10, 14, 7, 16),
+		line(12, 16, 17, 16),
+	)...)
+	// IconToolPort 端口检测：插座面板 + 两个插孔。
+	IconToolPort = icon(join(
+		poly(true, 4, 5, 20, 5, 20, 17, 4, 17),
+		poly(false, 7, 9, 10, 9, 10, 13, 7, 13),
+		poly(false, 14, 9, 17, 9, 17, 13, 14, 13),
+		line(8, 17, 8, 21),
+		line(16, 17, 16, 21),
+	)...)
+	// IconToolSubnet 子网划分：四格网段。
+	IconToolSubnet = icon(join(
+		poly(true, 3, 3, 11, 3, 11, 11, 3, 11),
+		poly(true, 13, 3, 21, 3, 21, 11, 13, 11),
+		poly(true, 3, 13, 11, 13, 11, 21, 3, 21),
+		poly(false, 13, 13, 21, 13, 21, 21, 13, 21),
+	)...)
 )
 
 // 操作（第二批）：笔记页导入/导出/目录栏。
@@ -431,6 +453,52 @@ var (
 	IconActionSidebar = icon(join(
 		poly(true, 3, 4, 21, 4, 21, 20, 3, 20),
 		line(9, 4, 9, 20),
+	)...)
+	// IconChevronRight 展开/收起：右尖角。
+	IconChevronRight = icon(poly(false, 9, 6, 15, 12, 9, 18)...)
+	// IconChevronDown 展开/收起：下尖角。
+	IconChevronDown = icon(poly(false, 6, 9, 12, 15, 18, 9)...)
+	// IconActionFolderOpen 打开的文件夹。
+	IconActionFolderOpen = icon(join(
+		poly(false, 3, 7, 10, 7, 12, 10, 21, 10),
+		poly(false, 21, 10, 21, 20, 3, 20, 3, 7),
+		poly(false, 5.5, 20, 8, 13, 22.5, 13, 20, 20),
+	)...)
+	// IconActionFolderPlus 新建目录：文件夹 + 加号。
+	IconActionFolderPlus = icon(join(
+		poly(false, 3, 7, 10, 7, 12, 10, 21, 10, 21, 20, 3, 20, 3, 7),
+		line(12, 13.5, 12, 17.5),
+		line(10, 15.5, 14, 15.5),
+	)...)
+	// IconActionTrash 删除：垃圾桶（trash-2）。
+	IconActionTrash = icon(join(
+		poly(false, 4, 7, 20, 7),
+		line(9, 7, 9, 4.5),
+		line(15, 7, 15, 4.5),
+		poly(false, 6, 7, 7, 20.5, 17, 20.5, 18, 7),
+		line(10, 11, 10, 16.5),
+		line(14, 11, 14, 16.5),
+	)...)
+	// IconActionFolderUp 移动到：文件夹 + 向上箭头（folder-up）。
+	IconActionFolderUp = icon(join(
+		poly(false, 3, 7, 10, 7, 12, 10, 21, 10, 21, 20, 3, 20, 3, 7),
+		line(12, 17, 12, 12.5),
+		poly(false, 9.5, 14.5, 12, 12, 14.5, 14.5),
+	)...)
+	// IconActionPlus 新建：加号。
+	IconActionPlus = icon(join(
+		line(12, 5, 12, 19),
+		line(5, 12, 19, 12),
+	)...)
+	// IconActionPencil 重命名：铅笔（pencil）。
+	IconActionPencil = icon(join(
+		poly(false, 4, 20, 4.5, 16.5, 16, 5, 19, 8, 7.5, 19.5, 4, 20),
+		poly(false, 14.5, 6.5, 17.5, 9.5),
+	)...)
+	// IconActionSplit 分屏：columns-2（外框 + 居中竖分栏）。
+	IconActionSplit = icon(join(
+		poly(true, 3, 4, 21, 4, 21, 20, 3, 20),
+		line(12, 4, 12, 20),
 	)...)
 )
 

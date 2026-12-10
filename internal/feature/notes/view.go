@@ -24,11 +24,14 @@ import (
 // 自动保存的静默期：停手 800ms 才落盘，避免每个按键都写文件。
 const saveDebounce = 800 * time.Millisecond
 
-// 视图模式：编辑 / 分屏 / 预览。
+// 视图模式：编辑 / 分屏 / 预览；目录弹窗的模式。
 const (
 	viewEdit    = 0
 	viewSplit   = 1
 	viewPreview = 2
+
+	groupCreate = 0
+	groupRename = 1
 )
 
 // Deps 是笔记模块的依赖。
@@ -70,6 +73,35 @@ type Feature struct {
 	renameText string
 	renameErr  string
 
+	// 目录树展开状态：目录路径 → 是否展开。会话内记忆，不落配置。
+	treeExpanded map[string]bool
+
+	// 目录新建/重命名弹窗。groupParent 是新建时的父目录（"" = 根目录）。
+	groupOpen   bool
+	groupMode   int
+	groupParent string
+	groupOld    string
+	groupText   string
+	groupErr    string
+
+	// 移动弹窗：笔记或目录，单选目标目录。
+	moveOpen     bool
+	moveIsNote   bool
+	moveSource   string
+	moveChoices  []string
+	moveSelected int
+	moveErr      string
+
+	// 删除确认弹窗：笔记或目录（目录连其中的笔记一起进备份）。
+	confirmOpen   bool
+	confirmIsNote bool
+	confirmPath   string
+	confirmName   string
+
+	// 代码块复制按钮的对勾态：最近复制的块序号与时刻。
+	codeCopiedIdx int
+	codeCopiedAt  time.Time
+
 	application *app.Application
 	// md 是预览渲染器的状态（解析/排版缓存、选区、指针回调），必须留在 model 里，
 	// 不能每帧新建，也不能在声明后拷贝。
@@ -84,7 +116,12 @@ type Feature struct {
 
 // New 构造笔记页。
 func New(d Deps) *Feature {
-	f := &Feature{deps: d, index: map[string]string{}}
+	f := &Feature{
+		deps:          d,
+		index:         map[string]string{},
+		treeExpanded:  map[string]bool{},
+		codeCopiedIdx: -1,
+	}
 	// 回调只在这里绑一次：每帧新建方法值会分配。
 	f.md.Pointer = f.mdPointer
 	return f
@@ -176,6 +213,9 @@ func (f *Feature) View(c ui.C) {
 	// Toast 声明在页面最后：它自带层级，压在内容之上。
 	ui.Toasts(c, &f.toaster)
 	f.renameDialog(c)
+	f.groupDialog(c)
+	f.moveDialog(c)
+	f.confirmDeleteDialog(c)
 
 	// 内容变了就排一次保存；回调在窗口线程执行。
 	if !f.conflict && f.draft != f.saved && !f.saveQueued {
@@ -186,17 +226,17 @@ func (f *Feature) View(c ui.C) {
 	f.persistViewPrefs()
 }
 
-// list 声明左侧笔记列表。
+// list 声明左侧目录树。
 //
-// 排布参考 motty：顶部是「标题 + 条数 + 新建」一行，搜索框独占一行，
-// 分组标题带计数，行内标题左、相对时间右。新建按钮用实心主色——它是这一屏
-// 唯一的主动作，描边按钮在浅色列表里根本跳不出来。
+// 排布参考 motty：顶部是「标题 + 条数 + 工具按钮」一行，搜索框独占一行，
+// 下面是目录树——目录行（chevron + 文件夹图标 + 计数）可折叠展开，
+// 笔记行带缩进。搜索时树退化为平铺过滤结果。右键目录/笔记行出操作菜单。
 func (f *Feature) list(c ui.C) {
 	i18n := f.deps.I18n
 	theme := c.Theme()
 
 	ui.Column(c).Width(288).FillHeight().Pad(12).Gap(8).Background(theme.Card).Children(func() {
-		ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+		ui.Row(c).FillWidth().Items(ui.Center).Gap(6).Children(func() {
 			ui.Text(c, i18n.T("notes.title")).FontSize(15).Bold()
 			ui.Text(c, strconv.Itoa(len(f.notes))).FontSize(11).Muted()
 			ui.Spacer(c)
@@ -210,15 +250,21 @@ func (f *Feature) list(c ui.C) {
 				Tooltip(exportAllLabel).Clicked() {
 				f.exportAll()
 			}
-			if ui.Button(c, i18n.T("notes.new")).Icon(kit.IconActionFile).Small().Clicked() {
+			newGroupLabel := i18n.T("notes.newGroup")
+			if ui.Button(c, newGroupLabel).Icon(kit.IconActionFolderPlus).Ghost().Small().IconOnly().
+				Tooltip(newGroupLabel).Clicked() {
+				f.openGroupDialog(groupCreate, "")
+			}
+			newNoteLabel := i18n.T("notes.new")
+			if ui.Button(c, newNoteLabel).Icon(kit.IconActionPlus).Small().IconOnly().
+				Tooltip(newNoteLabel).Clicked() {
 				f.create()
 			}
 		})
 
 		ui.TextField(c, &f.query, "", i18n.T("notes.search")).FillWidth()
 
-		visible := f.filtered()
-		if len(visible) == 0 {
+		if len(f.notes) == 0 && strings.TrimSpace(f.query) == "" && len(f.deps.Store.Groups()) == 0 {
 			ui.Column(c).Grow(1).FillWidth().PadTop(24).Gap(6).Items(ui.Center).Children(func() {
 				ui.Icon(c, kit.IconEmptyInbox).Size(28, 28).Color(theme.MutedForeground)
 				ui.Text(c, i18n.T("notes.empty")).FontSize(12).Muted()
@@ -228,64 +274,219 @@ func (f *Feature) list(c ui.C) {
 
 		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 			q := strings.TrimSpace(strings.ToLower(f.query))
-			lastGroup := "\x00"
-			counts := f.groupCounts(visible)
-			for idx, note := range visible {
-				if note.Group != lastGroup {
-					lastGroup = note.Group
-					label := note.Group
-					if label == "" {
-						label = i18n.T("notes.rootGroup")
-					}
-					ui.Row(cc2(c, idx)).FillWidth().PadTop(10).PadBottom(2).Gap(6).Items(ui.Center).Children(func() {
-						ui.Text(cc2(c, idx), label).FontSize(10).Muted()
-						ui.Text(cc2(c, idx), strconv.Itoa(counts[note.Group])).FontSize(10).Muted()
-					})
-				}
-
-				// 正文命中的行在标题下补一行灰色摘要；标题/路径已命中的不再重复展示。
-				titleMatch := strings.Contains(strings.ToLower(note.Title), q) ||
-					strings.Contains(strings.ToLower(note.Rel), q)
-				snippet := ""
-				if q != "" && !titleMatch {
-					snippet = f.contentSnippet(note.Rel, q)
-				}
-
-				cc := c.KeyInt(idx)
-				selected := note.Rel == f.active
-				ui.Column(cc).FillWidth().Gap(2).Children(func() {
-					row := ui.Row(cc).FillWidth().PadY(6).PadRight(8).Radius(6).Gap(8).Items(ui.Center).
-						Hit(ui.ID(cc), note.Title).
-						Hover(ui.Look{}.Background(theme.Hover))
-					if selected {
-						row = row.Background(theme.Secondary)
-					}
-					if row.Clicked() {
-						f.open(note.Rel)
-					}
-					row.Children(func() {
-						// 选中行左侧的主色竖条：列表宽、行多时，靠底色分辨选中态不够快。
-						// 未选中时画一条全透明竖条占位，避免选中/未选中之间文字横向跳动。
-						bar := gfx.Color{}
-						if selected {
-							bar = theme.Primary
+			if q != "" {
+				// 搜索态：平铺过滤结果，树折叠不再参与。
+				visible := f.filtered()
+				counts := f.groupCounts(visible)
+				lastGroup := "\x00"
+				for idx, note := range visible {
+					if note.Group != lastGroup {
+						lastGroup = note.Group
+						label := note.Group
+						if label == "" {
+							label = i18n.T("notes.rootGroup")
 						}
-						ui.Row(cc).Width(3).Height(16).Radius(1.5).Background(bar)
-						ui.Text(cc, note.Title).FontSize(13).Grow(1).Ellipsis()
-						ui.Text(cc, noteTimeLabel(i18n, note.ModTime)).FontSize(10).Muted()
-					})
-					if snippet != "" {
-						ui.Text(cc, snippet).FontSize(11).Muted().Ellipsis().PadRight(8)
+						gc := c.Key("search.group." + strconv.Itoa(idx))
+						ui.Row(gc).FillWidth().PadTop(10).PadBottom(2).Gap(6).Items(ui.Center).Children(func() {
+							ui.Text(gc, label).FontSize(10).Muted()
+							ui.Text(gc, strconv.Itoa(counts[note.Group])).FontSize(10).Muted()
+						})
 					}
-				})
+					// 正文命中的行在标题下补一行灰色摘要；标题/路径已命中的不再重复展示。
+					titleMatch := strings.Contains(strings.ToLower(note.Title), q) ||
+						strings.Contains(strings.ToLower(note.Rel), q)
+					snippet := ""
+					if !titleMatch {
+						snippet = f.contentSnippet(note.Rel, q)
+					}
+					f.noteRow(c, note, 0, snippet)
+				}
+				return
+			}
+
+			// 目录树态：目录行 + 展开的笔记行。
+			for idx, entry := range f.buildTree() {
+				if entry.folder {
+					f.folderRow(c, idx, entry)
+				} else {
+					f.noteRow(c, entry.note, entry.depth, "")
+				}
 			}
 		})
 	})
 }
 
-// cc2 给分组标题生成稳定的 Key：分组标题不是循环里的叶子，但它和行共用 idx，
-// 加一个后缀避免与行抢名字。
-func cc2(c ui.C, idx int) ui.C { return c.Key("notes.group." + strconv.Itoa(idx)) }
+// treeEntry 是目录树的一个扁平行。
+type treeEntry struct {
+	folder bool
+	// folder 时 path 是目录路径；note 时 rel 是笔记相对路径。
+	path string
+	note Note
+	// label 是展示名：目录取最后一段，笔记用标题。
+	label string
+	depth int
+}
+
+// buildTree 把目录与笔记展平成树行：目录按字典序天然形成 DFS 前序
+// （"a" < "a/b" < "ab"），父目录收起时跳过整棵子树；根目录笔记排最后。
+func (f *Feature) buildTree() []treeEntry {
+	notesByGroup := make(map[string][]Note, len(f.notes))
+	for _, n := range f.notes {
+		notesByGroup[n.Group] = append(notesByGroup[n.Group], n)
+	}
+
+	var rows []treeEntry
+	for _, g := range f.deps.Store.Groups() {
+		if !f.ancestorsExpanded(g) {
+			continue
+		}
+		rows = append(rows, treeEntry{
+			folder: true,
+			path:   g,
+			label:  filepath.Base(filepath.FromSlash(g)),
+			depth:  strings.Count(g, "/"),
+		})
+		if f.treeExpanded[g] {
+			for _, n := range notesByGroup[g] {
+				rows = append(rows, treeEntry{note: n, label: n.Title, depth: strings.Count(g, "/") + 1})
+			}
+		}
+	}
+	for _, n := range notesByGroup[""] {
+		rows = append(rows, treeEntry{note: n, label: n.Title, depth: 0})
+	}
+	return rows
+}
+
+// ancestorsExpanded 报告目录的每一级父目录都处于展开状态。
+func (f *Feature) ancestorsExpanded(group string) bool {
+	for g := parentOf(group); g != ""; g = parentOf(g) {
+		if !f.treeExpanded[g] {
+			return false
+		}
+	}
+	return true
+}
+
+// parentOf 返回目录的父目录（"" = 根目录）。
+func parentOf(group string) string {
+	if idx := strings.LastIndex(group, "/"); idx > 0 {
+		return group[:idx]
+	}
+	return ""
+}
+
+// folderCount 统计目录（含子目录）里的笔记总数，目录行右侧展示。
+func (f *Feature) folderCount(group string) int {
+	count := 0
+	prefix := group + "/"
+	for _, n := range f.notes {
+		if n.Group == group || strings.HasPrefix(n.Group, prefix) {
+			count++
+		}
+	}
+	return count
+}
+
+// folderRow 声明目录行：chevron + 文件夹图标 + 名称 + 笔记数；点击折叠/展开，
+// 右键出操作菜单。空目录也显示（新建后立即可见）。
+func (f *Feature) folderRow(c ui.C, idx int, entry treeEntry) {
+	i18n := f.deps.I18n
+	theme := c.Theme()
+
+	expanded := f.treeExpanded[entry.path]
+	cc := c.Key("notes.tree.f." + entry.path)
+	row := ui.Row(cc).FillWidth().PadY(6).PadRight(8).PadLeft(float32(14*entry.depth+6)).Radius(6).
+		Gap(6).Items(ui.Center).
+		Hit(ui.ID(cc), entry.label).
+		Hover(ui.Look{}.Background(theme.Hover))
+	if row.Clicked() {
+		if expanded {
+			delete(f.treeExpanded, entry.path)
+		} else {
+			f.treeExpanded[entry.path] = true
+		}
+	}
+	row.Children(func() {
+		chevron := kit.IconChevronRight
+		if expanded {
+			chevron = kit.IconChevronDown
+		}
+		ui.Icon(cc, chevron).Size(13, 13).Color(theme.MutedForeground)
+		folderIcon := kit.IconActionFolder
+		if expanded {
+			folderIcon = kit.IconActionFolderOpen
+		}
+		ui.Icon(cc, folderIcon).Size(15, 15).Color(theme.MutedForeground)
+		ui.Text(cc, entry.label).FontSize(13).Grow(1).Ellipsis()
+		ui.Text(cc, strconv.Itoa(f.folderCount(entry.path))).FontSize(10).Muted()
+	})
+	ui.ContextMenu(c, row, func(menu *ui.MenuItems) {
+		if menu.Item(i18n.T("notes.newSubGroup")).Icon(kit.IconActionFolderPlus).Clicked() {
+			f.openGroupDialog(groupCreate, entry.path)
+		}
+		if menu.Item(i18n.T("notes.renameGroup")).Icon(kit.IconActionFolder).Clicked() {
+			f.openGroupDialog(groupRename, entry.path)
+		}
+		if menu.Item(i18n.T("notes.moveGroup")).Icon(kit.IconActionFolderUp).Clicked() {
+			f.openMoveDialog(false, entry.path)
+		}
+		menu.Separator()
+		if menu.Item(i18n.T("notes.deleteGroup")).Icon(kit.IconActionTrash).Destructive().Clicked() {
+			f.openConfirmDelete(false, entry.path)
+		}
+	})
+}
+
+// noteRow 声明笔记行：文件图标 + 标题 + 相对时间（+可选摘要）；点击打开，
+// 右键出操作菜单。snippet 非空时在标题下补一行灰色摘要。
+func (f *Feature) noteRow(c ui.C, note Note, depth int, snippet string) {
+	i18n := f.deps.I18n
+	theme := c.Theme()
+
+	cc := c.Key("notes.tree.n." + note.Rel)
+	selected := note.Rel == f.active
+	ui.Column(cc).FillWidth().Gap(2).Children(func() {
+		row := ui.Row(cc).FillWidth().PadY(6).PadRight(8).PadLeft(float32(14*depth+6)).Radius(6).
+			Gap(8).Items(ui.Center).
+			Hit(ui.ID(cc), note.Title).
+			Hover(ui.Look{}.Background(theme.Hover))
+		if selected {
+			row = row.Background(theme.Secondary)
+		}
+		if row.Clicked() {
+			f.open(note.Rel)
+		}
+		row.Children(func() {
+			// 选中行左侧的主色竖条：列表宽、行多时，靠底色分辨选中态不够快。
+			// 未选中时画一条全透明竖条占位，避免选中/未选中之间文字横向跳动。
+			bar := gfx.Color{}
+			if selected {
+				bar = theme.Primary
+			}
+			ui.Row(cc).Width(3).Height(16).Radius(1.5).Background(bar)
+			ui.Icon(cc, kit.IconActionFile).Size(15, 15).Color(theme.MutedForeground)
+			ui.Text(cc, note.Title).FontSize(13).Grow(1).Ellipsis()
+			ui.Text(cc, noteTimeLabel(i18n, note.ModTime)).FontSize(10).Muted()
+		})
+		if snippet != "" {
+			ui.Text(cc, snippet).FontSize(11).Muted().Ellipsis().PadRight(8)
+		}
+		ui.ContextMenu(c, row, func(menu *ui.MenuItems) {
+			if menu.Item(i18n.T("notes.rename")).Icon(kit.IconActionFile).Clicked() {
+				f.active = note.Rel
+				f.openRenameDialog()
+			}
+			if menu.Item(i18n.T("notes.moveNote")).Icon(kit.IconActionFolderUp).Clicked() {
+				f.openMoveDialog(true, note.Rel)
+			}
+			menu.Separator()
+			if menu.Item(i18n.T("notes.deleteNote")).Icon(kit.IconActionTrash).Destructive().Clicked() {
+				f.openConfirmDelete(true, note.Rel)
+			}
+		})
+	})
+}
 
 // groupCounts 统计每个分组下的条数，分组标题右侧显示。
 func (f *Feature) groupCounts(notes []Note) map[string]int {
@@ -331,19 +532,56 @@ func (f *Feature) header(c ui.C) {
 				Tooltip(exportLabel).Clicked() {
 				f.exportCurrent()
 			}
-			if ui.Button(c, i18n.T("notes.rename")).Outline().Small().Clicked() {
+			renameLabel := i18n.T("notes.rename")
+			if ui.Button(c, renameLabel).Icon(kit.IconActionPencil).Ghost().Small().IconOnly().
+				Tooltip(renameLabel).Clicked() {
 				f.openRenameDialog()
 			}
-			// 编辑 | 分屏 | 预览：分段控件一次点中目标态，不再来回切换二态按钮。
-			ui.Choice(c, &f.viewMode, []int{viewEdit, viewSplit, viewPreview}, func(m int) string {
-				switch m {
-				case viewSplit:
-					return i18n.T("notes.modeSplit")
-				case viewPreview:
-					return i18n.T("notes.modePreview")
-				default:
-					return i18n.T("notes.modeEdit")
-				}
+			f.modeSwitch(c)
+		}
+	})
+}
+
+// modeSwitch 是「编辑 | 分屏 | 预览」的图标分段：三颗图标按钮，选中态
+// 用 Secondary 底 + 主色图标标记。ui.Choice 只支持文字标签，图标分段自绘。
+func (f *Feature) modeSwitch(c ui.C) {
+	i18n := f.deps.I18n
+	theme := c.Theme()
+
+	modes := []struct {
+		mode  int
+		icon  gfx.Icon
+		label string
+	}{
+		{viewEdit, kit.IconActionPencil, i18n.T("notes.modeEdit")},
+		{viewSplit, kit.IconActionSplit, i18n.T("notes.modeSplit")},
+		{viewPreview, kit.IconActionPreview, i18n.T("notes.modePreview")},
+	}
+	ui.Row(c).Gap(2).Children(func() {
+		for _, m := range modes {
+			selected := f.viewMode == m.mode
+			mc := c.Key("notes.mode." + m.label)
+			color := theme.MutedForeground
+			if selected {
+				color = theme.Primary
+			}
+			// Items 只对齐交叉轴（Row 的竖轴），横向要 Center() 才会把 15px 的图标
+			// 摆在 30px 按钮正中，否则图标贴左、右侧留一大块空底。
+			btn := ui.Row(mc).Size(30, 26).Radius(6).Center().
+				Hit(ui.ID(mc), m.label)
+			// 悬停底色只给未选中的按钮：Look 按字段叠加，Hover 的底色会把选中态的
+			// Secondary 整片盖掉，鼠标停在当前模式上时看起来就像没选中。
+			if selected {
+				btn = btn.Background(theme.Secondary)
+			} else {
+				btn = btn.Hover(ui.Look{}.Background(theme.Hover))
+			}
+			if btn.Clicked() {
+				f.viewMode = m.mode
+				f.clearSelection()
+			}
+			btn.Children(func() {
+				ui.Icon(mc, m.icon).Size(15, 15).Color(color)
 			})
 		}
 	})
@@ -577,6 +815,313 @@ func (f *Feature) renameDialog(c ui.C) {
 			}
 			if ui.Button(c, i18n.T("common.save")).Outline().Clicked() {
 				f.applyRename()
+			}
+		})
+}
+
+// openGroupDialog 打开目录新建/重命名弹窗。groupPath：新建时是父目录，
+// 重命名时是要改名的目录。
+func (f *Feature) openGroupDialog(mode int, groupPath string) {
+	f.groupMode = mode
+	f.groupErr = ""
+	if mode == groupCreate {
+		f.groupParent = groupPath
+		f.groupText = ""
+	} else {
+		f.groupParent = ""
+		f.groupOld = groupPath
+		f.groupText = filepath.Base(filepath.FromSlash(groupPath))
+	}
+	f.groupOpen = true
+}
+
+// applyGroupDialog 落盘目录操作并刷新列表；active 在被改目录里时自动跟随。
+func (f *Feature) applyGroupDialog() {
+	i18n := f.deps.I18n
+	name := strings.TrimSpace(f.groupText)
+	if name == "" {
+		f.groupErr = i18n.T("notes.groupEmpty")
+		return
+	}
+	if f.groupMode == groupCreate {
+		target := name
+		if f.groupParent != "" {
+			target = f.groupParent + "/" + name
+		}
+		if err := f.deps.Store.CreateGroup(target); err != nil {
+			f.groupErr = err.Error()
+			return
+		}
+		f.groupOpen = false
+		f.reload()
+		f.treeExpanded[f.groupParent] = true
+		return
+	}
+
+	// 重命名：只改最后一段，父目录保持。
+	newPath := name
+	if parent := parentOf(f.groupOld); parent != "" {
+		newPath = parent + "/" + name
+	}
+	newPath, err := f.deps.Store.RenameGroup(f.groupOld, newPath)
+	if err != nil {
+		f.groupErr = err.Error()
+		return
+	}
+	f.groupOpen = false
+	f.reload()
+	f.remapAfterGroupMove(f.groupOld, newPath)
+}
+
+// remapAfterGroupMove 在目录改名/移动后把展开态与 active 迁移到新路径。
+func (f *Feature) remapAfterGroupMove(oldPath, newPath string) {
+	prefix := oldPath + "/"
+	remap := func(p string) string {
+		if p == oldPath {
+			return newPath
+		}
+		if strings.HasPrefix(p, prefix) {
+			return newPath + strings.TrimPrefix(p, oldPath)
+		}
+		return p
+	}
+	expanded := make(map[string]bool, len(f.treeExpanded))
+	for g, v := range f.treeExpanded {
+		expanded[remap(g)] = v
+	}
+	f.treeExpanded = expanded
+
+	if f.active != "" {
+		oldGroup, _ := splitRel(f.active)
+		if oldGroup == oldPath || strings.HasPrefix(oldGroup+"/", prefix) {
+			f.open(remap(f.active))
+		}
+	}
+}
+
+// openMoveDialog 打开移动弹窗。isNote：移动的是笔记（rel）还是目录（路径）。
+func (f *Feature) openMoveDialog(isNote bool, source string) {
+	f.moveIsNote = isNote
+	f.moveSource = source
+	f.moveErr = ""
+
+	// 候选 = 根目录 + 全部目录；移动目录时排除自身与子目录。
+	choices := []string{""}
+	current := ""
+	if isNote {
+		_, current = splitRel(source)
+	} else {
+		current = source
+	}
+	for _, g := range f.deps.Store.Groups() {
+		if !isNote && (g == current || strings.HasPrefix(g+"/", current+"/")) {
+			continue
+		}
+		choices = append(choices, g)
+	}
+	f.moveChoices = choices
+	f.moveSelected = 0
+	for idx, g := range choices {
+		if g == current {
+			f.moveSelected = idx
+			break
+		}
+	}
+	f.moveOpen = true
+}
+
+// applyMoveDialog 执行移动并刷新；active 跟随。
+func (f *Feature) applyMoveDialog() {
+	if f.moveSelected < 0 || f.moveSelected >= len(f.moveChoices) {
+		f.moveOpen = false
+		return
+	}
+	target := f.moveChoices[f.moveSelected]
+	if f.moveIsNote {
+		note, err := f.deps.Store.MoveNote(f.moveSource, target)
+		if err != nil {
+			f.moveErr = err.Error()
+			return
+		}
+		f.moveOpen = false
+		f.reload()
+		if f.treeExpanded != nil && target != "" {
+			f.treeExpanded[target] = true
+		}
+		if f.active == f.moveSource {
+			f.open(note.Rel)
+		}
+		return
+	}
+
+	newPath, err := f.deps.Store.MoveGroup(f.moveSource, target)
+	if err != nil {
+		f.moveErr = err.Error()
+		return
+	}
+	f.moveOpen = false
+	f.reload()
+	if target != "" {
+		f.treeExpanded[target] = true
+	}
+	f.remapAfterGroupMove(f.moveSource, newPath)
+}
+
+// openConfirmDelete 打开删除确认弹窗。
+func (f *Feature) openConfirmDelete(isNote bool, source string) {
+	f.confirmIsNote = isNote
+	f.confirmPath = source
+	if isNote {
+		f.confirmName = filepath.Base(filepath.FromSlash(source))
+	} else {
+		f.confirmName = filepath.Base(filepath.FromSlash(source)) + "/"
+	}
+	f.confirmOpen = true
+}
+
+// applyConfirmDelete 执行删除（进备份目录）并刷新；active 失效时回落第一篇。
+func (f *Feature) applyConfirmDelete() {
+	i18n := f.deps.I18n
+	wasActive := false
+	if f.confirmIsNote {
+		wasActive = f.active == f.confirmPath
+		if err := f.deps.Store.Delete(f.confirmPath, f.deps.Store.backupRoot()); err != nil {
+			f.toaster.Show(i18n.T("notes.deleteFailed")+": "+kit.Humanize(err), "", ui.ToastError)
+			return
+		}
+	} else {
+		group, _ := splitRel(f.active)
+		wasActive = group == f.confirmPath || strings.HasPrefix(group+"/", f.confirmPath+"/")
+		if err := f.deps.Store.DeleteGroup(f.confirmPath); err != nil {
+			f.toaster.Show(i18n.T("notes.deleteFailed")+": "+kit.Humanize(err), "", ui.ToastError)
+			return
+		}
+	}
+	f.confirmOpen = false
+	f.reload()
+	if wasActive {
+		// 被删的正是当前笔记或其所在目录：回落到第一篇（没有就空态）。
+		f.active = ""
+		f.draft, f.saved = "", ""
+		if len(f.notes) > 0 {
+			f.open(f.notes[0].Rel)
+		}
+	}
+}
+
+// groupDialog 是目录的新建/重命名弹窗。
+func (f *Feature) groupDialog(c ui.C) {
+	if !f.groupOpen {
+		return
+	}
+	i18n := f.deps.I18n
+	title := i18n.T("notes.newGroupTitle")
+	if f.groupMode == groupRename {
+		title = i18n.T("notes.renameGroup")
+	}
+	ui.Modal(c, &f.groupOpen, title, ui.ModalSpec{Width: 460},
+		func() {
+			ui.Column(c).FillWidth().Gap(8).Children(func() {
+				if f.groupMode == groupCreate {
+					label := i18n.T("notes.rootGroup")
+					if f.groupParent != "" {
+						label = f.groupParent
+					}
+					ui.Text(c, i18n.T("notes.groupUnder")+label).FontSize(11).Muted()
+				}
+				ui.TextField(c, &f.groupText, "", i18n.T("notes.groupNamePlaceholder")).FillWidth()
+				if f.groupErr != "" {
+					ui.Text(c, f.groupErr).FontSize(10).Color(c.Theme().Danger)
+				}
+			})
+		},
+		func() {
+			if ui.Button(c, i18n.T("common.cancel")).Ghost().Clicked() {
+				f.groupOpen = false
+			}
+			if ui.Button(c, i18n.T("common.save")).Outline().Clicked() {
+				f.applyGroupDialog()
+			}
+		})
+}
+
+// moveDialog 是「移动到目录」弹窗：单选目标目录，按深度缩进。
+func (f *Feature) moveDialog(c ui.C) {
+	if !f.moveOpen {
+		return
+	}
+	i18n := f.deps.I18n
+	theme := c.Theme()
+	ui.Modal(c, &f.moveOpen, i18n.T("notes.moveTitle"), ui.ModalSpec{Width: 460},
+		func() {
+			ui.Scroll(c).FillWidth().Height(260).Children(func() {
+				for idx, g := range f.moveChoices {
+					label := i18n.T("notes.rootGroup")
+					if g != "" {
+						label = filepath.Base(filepath.FromSlash(g))
+					}
+					depth := strings.Count(g, "/")
+					mc := c.KeyInt(idx)
+					row := ui.Row(mc).FillWidth().PadY(8).PadLeft(float32(16*depth+12)).PadRight(12).
+						Radius(6).Gap(8).Items(ui.Center).
+						Hit(ui.ID(mc), label).
+						Hover(ui.Look{}.Background(theme.Hover))
+					if f.moveSelected == idx {
+						row = row.Background(theme.Secondary)
+					}
+					if row.Clicked() {
+						f.moveSelected = idx
+					}
+					row.Children(func() {
+						icon := kit.IconActionFolder
+						if f.moveSelected == idx {
+							icon = kit.IconActionFolderOpen
+						}
+						ui.Icon(mc, icon).Size(15, 15).Color(theme.MutedForeground)
+						ui.Text(mc, label).FontSize(13).Grow(1).Ellipsis()
+						if f.moveSelected == idx {
+							ui.Icon(mc, kit.IconActionCheck).Size(14, 14).Color(theme.Primary)
+						}
+					})
+				}
+			})
+			if f.moveErr != "" {
+				ui.Text(c, f.moveErr).FontSize(10).Color(c.Theme().Danger)
+			}
+		},
+		func() {
+			if ui.Button(c, i18n.T("common.cancel")).Ghost().Clicked() {
+				f.moveOpen = false
+			}
+			if ui.Button(c, i18n.T("notes.moveConfirm")).Outline().Clicked() {
+				f.applyMoveDialog()
+			}
+		})
+}
+
+// confirmDeleteDialog 是删除确认弹窗：写明会进备份目录。
+func (f *Feature) confirmDeleteDialog(c ui.C) {
+	if !f.confirmOpen {
+		return
+	}
+	i18n := f.deps.I18n
+	title := i18n.T("notes.deleteNoteTitle")
+	if !f.confirmIsNote {
+		title = i18n.T("notes.deleteGroupTitle")
+	}
+	ui.Modal(c, &f.confirmOpen, title, ui.ModalSpec{Width: 460},
+		func() {
+			ui.Column(c).FillWidth().Gap(8).Children(func() {
+				ui.Text(c, f.confirmName).FontSize(13).Bold()
+				ui.Text(c, i18n.T("notes.deleteHint")).FontSize(11).Muted()
+			})
+		},
+		func() {
+			if ui.Button(c, i18n.T("common.cancel")).Ghost().Clicked() {
+				f.confirmOpen = false
+			}
+			if ui.Button(c, i18n.T("notes.deleteConfirm")).Outline().Color(c.Theme().Danger).Clicked() {
+				f.applyConfirmDelete()
 			}
 		})
 }

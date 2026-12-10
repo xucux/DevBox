@@ -202,6 +202,7 @@ func Boot(o Options) error {
 	toolsFeature := tools.New(tools.Deps{
 		I18n:       i18n,
 		Invalidate: func() { invalidator.Invalidate() },
+		DB:         db,
 	})
 	views["tools"] = toolsFeature
 	handoff.RegisterNamed("tools", toolsFeature, "tools.base64")

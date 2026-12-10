@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/components"
@@ -23,10 +24,14 @@ const dragThreshold = 3
 
 // codeButtonSize 与 codeButtonPad 是代码块右上角「复制」按钮的占位：
 // CodeInset 让代码块右侧留出这么多空白，文字不会钻到按钮底下；按钮再用同样的尺寸定位。
+// 尺寸参考 motty：22×22 的静音小按钮，默认灰字不抢代码块的视觉。
 const (
-	codeButtonSize = 26
-	codeButtonPad  = 6
+	codeButtonSize = 22
+	codeButtonPad  = 5
 )
+
+// codeCopiedHold 是复制成功后对勾态停留的时长。
+const codeCopiedHold = 1500 * time.Millisecond
 
 // previewCodeKey 是代码块按钮的 Key 起点：列表行用的是 0..n，按钮另起一段避免串位。
 const previewCodeKey = 1 << 16
@@ -94,19 +99,37 @@ func (f *Feature) previewView(c ui.C) {
 
 // codeButton 在一个代码块的右上角画「复制」按钮。
 //
-// 绝对定位的元素不占位、画在流内子元素之后、命中优先于它们，
+// 参考motty：22×22 静音按钮，默认 MutedForeground 灰字；复制成功后 1.5s
+// 变成绿色对勾。绝对定位的元素不占位、画在流内子元素之后、命中优先于它们，
 // 所以点按钮不会触发预览区的框选，也不会挡住滚动。
 func (f *Feature) codeButton(c ui.C, idx int, code components.MarkdownCode) {
-	label := f.deps.I18n.T("notes.copyCode")
-	button := ui.Button(c.KeyInt(previewCodeKey+idx), label).
-		Icon(kit.IconActionCopy).Ghost().Small().IconOnly().
-		Tooltip(label).
+	i18n := f.deps.I18n
+	theme := c.Theme()
+
+	icon, label, color := kit.IconActionCopy, i18n.T("notes.copyCode"), theme.MutedForeground
+	if f.codeCopiedIdx == idx && time.Since(f.codeCopiedAt) < codeCopiedHold {
+		icon, label, color = kit.IconActionCheck, i18n.T("notes.codeCopied"), theme.Success
+	}
+
+	cc := c.KeyInt(previewCodeKey + idx)
+	button := ui.Row(cc).Size(codeButtonSize, codeButtonSize).Radius(6).Items(ui.Center).
+		Hit(ui.ID(cc), label).
+		Hover(ui.Look{}.Background(theme.Hover)).
 		Absolute().
 		Top(code.Bounds.Y + codeButtonPad).
 		Left(code.Bounds.X + code.Bounds.Width - codeButtonSize - codeButtonPad)
 	if button.Clicked() {
 		f.copyCode(code.Text)
+		f.codeCopiedIdx = idx
+		f.codeCopiedAt = time.Now()
+		// 对勾态到期要退回默认：排一次唤醒重绘。
+		if f.application != nil {
+			f.application.PostAfter(codeCopiedHold, f.validate)
+		}
 	}
+	button.Children(func() {
+		ui.Icon(cc, icon).Size(15, 15).Color(color)
+	})
 }
 
 // copyCode 把代码块原文放进剪贴板，并弹一条 Toast。
