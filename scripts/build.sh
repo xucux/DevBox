@@ -299,6 +299,22 @@ build_installer() {
 		echo "makensis 报告成功但没产出 $installer" >&2
 		exit 1
 	fi
+	# 完整性自检：makensis 被中断、或两次构建同时写同一个 OUT_FILE 时，会留下
+	# 「文件存在但被截断」的安装包；这种包直到用户双击才报
+	# "Installer integrity check has failed"。按体积比例与 7z 测试兜底。
+	exe_bytes=$(wc -c < "$ROOT/build/release/devbox.exe")
+	setup_bytes=$(wc -c < "$installer")
+	if [ "$setup_bytes" -lt 1048576 ] || [ $((setup_bytes * 100)) -lt $((exe_bytes * 25)) ]; then
+		echo "安装包不完整：$installer 只有 $setup_bytes 字节（程序 $exe_bytes 字节）" >&2
+		echo "常见原因是 makensis 被中断，或同时跑了多个打包进程；请重新执行 scripts/build.sh release" >&2
+		exit 1
+	fi
+	if command -v 7z >/dev/null 2>&1; then
+		if ! 7z t "$installer" >/dev/null 2>&1; then
+			echo "安装包完整性测试失败（7z t）：$installer" >&2
+			exit 1
+		fi
+	fi
 	INSTALLER_OUT="$installer"
 	echo "→ $installer  ($(size_of "$installer"))"
 	echo "  默认安装位置：D:\\Program Files\\DevBox（D: 不是固定盘时退回系统 Program Files）"

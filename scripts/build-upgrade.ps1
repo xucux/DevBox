@@ -94,6 +94,24 @@ if (-not (Test-Path -LiteralPath $Setup)) {
 "@
 }
 
+# -SkipBuild 会直接复用已有安装包：同样做一次完整性检查，避免把截断的包打进升级包。
+$SetupBytes = (Get-Item -LiteralPath $Setup).Length
+$ExePath = Join-Path $Root 'build\release\devbox.exe'
+if (Test-Path -LiteralPath $ExePath) {
+    $ExeBytes = (Get-Item -LiteralPath $ExePath).Length
+    if (($SetupBytes * 100) -lt ($ExeBytes * 25)) {
+        throw "安装包不完整：$Setup 只有 $SetupBytes 字节（程序 $ExeBytes 字节）。可能上次打包被中断，请重新运行 build-upgrade.cmd。"
+    }
+}
+$SevenZip = Get-Command 7z -ErrorAction SilentlyContinue
+if ($SevenZip) {
+    $verifyLog = & $SevenZip.Source t $Setup 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host ($verifyLog | Out-String) -ForegroundColor Red
+        throw "安装包完整性测试失败（7z t）：$Setup"
+    }
+}
+
 # ---------- 组装升级包 ----------
 
 $StageName = "DevBox-$Version-upgrade"

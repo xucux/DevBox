@@ -354,6 +354,25 @@ function Build-Installer {
     if (-not (Test-Path -LiteralPath $installer)) {
         throw "makensis 报告成功但没产出 $installer"
     }
+
+    # 完整性自检：makensis 被中断、或两次构建同时写同一个 OUT_FILE 时，会留下
+    # 「文件存在但被截断」的安装包；这种包直到用户双击才报
+    # "Installer integrity check has failed"。按体积比例与 7z 测试兜底。
+    $setupBytes = (Get-Item -LiteralPath $installer).Length
+    $exeBytes = (Get-Item -LiteralPath $RelOut).Length
+    if ($setupBytes -lt 1MB -or ($setupBytes * 100) -lt ($exeBytes * 25)) {
+        throw ("安装包不完整：$installer 只有 $setupBytes 字节（程序 $exeBytes 字节）。`n" +
+            '常见原因是 makensis 被中断，或同时跑了多个打包进程；请重新执行 build.cmd release。')
+    }
+    $sevenZip = Get-Command 7z -ErrorAction SilentlyContinue
+    if ($sevenZip) {
+        $verifyLog = & $sevenZip.Source t $installer 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host ($verifyLog | Out-String) -ForegroundColor Red
+            throw "安装包完整性测试失败（7z t）：$installer"
+        }
+    }
+
     Write-Host "-> $installer  ($(Get-FileSize $installer))" -ForegroundColor Green
     Write-Host '   默认安装位置：D:\Program Files\DevBox（D: 不是固定盘时退回系统 Program Files）'
     return $installer
