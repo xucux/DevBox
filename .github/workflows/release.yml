@@ -54,6 +54,15 @@ jobs:
       RAW: ${{ inputs.version || github.ref_name }}
       INPUT_CHANNEL: ${{ inputs.channel }}
     steps:
+      # VIVA_UPDATE_KEY 缺失要在 meta 就拦：等 feed job 查，得先烧完三平台约 40 分钟才报错。
+      - name: 签名私钥缺失提前拦截
+        env:
+          VIVA_UPDATE_KEY: ${{ secrets.VIVA_UPDATE_KEY }}
+        run: |
+          if [ -z "${VIVA_UPDATE_KEY:-}" ]; then
+            echo "仓库没有配置 VIVA_UPDATE_KEY secret（Settings → Secrets and variables → Actions）" >&2
+            exit 1
+          fi
       - uses: actions/checkout@v4
       - id: m
         name: 解析 tag、判定通道、校验版本三处一致
@@ -368,7 +377,9 @@ jobs:
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${rid}" \
             -F prerelease="$PRE" -F draft=false >/dev/null
           echo "release id=$rid  prerelease=$PRE"
-          gh release view "$TAG" --json url,isPrerelease,isDraft --jq '"resolve: \(.url) prerelease=\(.isPrerelease) draft=\(.isDraft)"'
+          # 回读也按 id 走：刚创建的 release 按 tag 名查询有秒级索引延迟（404），别回查 tag。
+          gh api "repos/${GITHUB_REPOSITORY}/releases/${rid}" \
+            --jq '"resolve: \(.html_url) prerelease=\(.prerelease) draft=\(.draft)"'
 
       - name: 上传资产
         run: gh release upload "$TAG" dist/* --clobber
