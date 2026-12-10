@@ -365,6 +365,11 @@ jobs:
             # gh release create 没有 --json 选项（那是 view 的参数），拿不到 id；
             # 改用 REST API 直接创建：响应体就是完整 release JSON（含 id），
             # 既不用按 tag 回查（有索引延迟），也一次拿到 id。
+            # tag 必须已在远端：GITHUB_TOKEN 没权经 release API 新建 tag（403）。
+            if ! git ls-remote --exit-code origin "refs/tags/$TAG" >/dev/null 2>&1; then
+              echo "远端没有 $TAG，无法创建 Release（CI 无权建新 tag）；先 git push origin $TAG" >&2
+              exit 1
+            fi
             rel=$(gh api --method POST "repos/${GITHUB_REPOSITORY}/releases" \
               -f tag_name="$TAG" \
               -f target_commitish="$GITHUB_SHA" \
@@ -398,14 +403,24 @@ jobs:
           if rel=$(gh release view beta --json databaseId,url 2>/dev/null); then
             echo "已有固定 beta Release：$rel"
           else
-            # 同上：gh release create 没有 --json，走 REST API 拿响应体里的 id
-            rel=$(gh api --method POST "repos/${GITHUB_REPOSITORY}/releases" \
-              -f tag_name="beta" \
-              -f target_commitish="$GITHUB_SHA" \
-              -f name="DevBox beta feed" \
-              -f body="测试通道：这里的 latest.json 只被 channel=beta 的客户端读取，不对外分发安装包。" \
-              -F prerelease=true)
-            echo "新建固定 beta Release：$rel"
+            # 🔴 GITHUB_TOKEN 能给已存在的 tag 挂 release，但没权经 release API 新建
+            # tag（403 Resource not accessible by integration，2026-12-10 v0.1.4-beta.1
+            # 实测）。所以 beta tag 必须先存在于远端，CI 只负责挂 release。
+            # beta tag 是固定 feed 容器，指向哪个 commit 无所谓，本地一次性推：
+            #   git push origin v0.1.4-beta.1:refs/tags/beta
+            if git ls-remote --exit-code origin refs/tags/beta >/dev/null 2>&1; then
+              # 同上：gh release create 没有 --json，走 REST API 拿响应体里的 id
+              rel=$(gh api --method POST "repos/${GITHUB_REPOSITORY}/releases" \
+                -f tag_name="beta" \
+                -f name="DevBox beta feed" \
+                -f body="测试通道：这里的 latest.json 只被 channel=beta 的客户端读取，不对外分发安装包。" \
+                -F prerelease=true)
+              echo "新建固定 beta Release：$rel"
+            else
+              echo "远端没有 beta tag，CI 无权经 release API 新建 tag（403）。" >&2
+              echo "本地一次性推送后重跑本 job：git push origin ${TAG}:refs/tags/beta" >&2
+              exit 1
+            fi
           fi
           bid=$(printf '%s' "$rel" | jq -r '.databaseId // .id')
           case "$bid" in
