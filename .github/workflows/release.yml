@@ -345,15 +345,30 @@ jobs:
       - name: 创建或取回 Release
         run: |
           set -euo pipefail
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" \
-              --target "$GITHUB_SHA" \
-              --title "DevBox $TAG" \
-              --generate-notes
+          # 只认 release 的数据库 id，后面所有写操作都按 id 走。
+          # 原因：`/releases/tags/{tag}` 在 release 刚创建后有秒级索引延迟，立刻按 tag
+          # 回查/回写会拿到 `gh: Not Found (HTTP 404)` —— 2026-12-10 的 v0.1.4-beta.1
+          # 就是这么挂的：release 建出来了（还占了 releases/latest），资产一个没传。
+          # 所以：存在就取 id，不存在就用 create 的 json 输出直接拿 id，全程不回查 tag。
+          if rel=$(gh release view "$TAG" --json databaseId,url 2>/dev/null); then
+            echo "已存在 Release：$rel"
+          else
+            args=(--target "$GITHUB_SHA" --title "DevBox $TAG" --generate-notes --json databaseId,url)
+            # 建的时候就把标记定对：beta 抢占 releases/latest 会把稳定用户升上测试版
+            if [ "$PRE" = "true" ]; then args+=(--prerelease); fi
+            rel=$(gh release create "$TAG" "${args[@]}")
+            echo "新建 Release：$rel"
           fi
+          rid=$(printf '%s' "$rel" | jq -r '.databaseId')
+          case "$rid" in
+            ''|null) echo "拿不到 release id，gh 输出：$rel" >&2; exit 1 ;;
+          esac
+
           # 预发布标记必须与通道一致（beta 抢到 releases/latest 会把稳定用户升上测试版）
-          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" \
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${rid}" \
             -F prerelease="$PRE" -F draft=false >/dev/null
+          echo "release id=$rid  prerelease=$PRE"
+          gh release view "$TAG" --json url,isPrerelease,isDraft --jq '"resolve: \(.url) prerelease=\(.isPrerelease) draft=\(.isDraft)"'
 
       - name: 上传资产
         run: gh release upload "$TAG" dist/* --clobber
@@ -362,16 +377,26 @@ jobs:
         if: env.CHANNEL == 'beta'
         run: |
           set -euo pipefail
-          if ! gh release view beta >/dev/null 2>&1; then
-            gh release create beta \
+          # 同「创建或取回 Release」：首次创建后不能按 tag 名回写（有索引延迟），只按 id。
+          if rel=$(gh release view beta --json databaseId,url 2>/dev/null); then
+            echo "已有固定 beta Release：$rel"
+          else
+            rel=$(gh release create beta \
               --prerelease \
               --target "$GITHUB_SHA" \
               --title "DevBox beta feed" \
-              --notes "测试通道：这里的 latest.json 只被 channel=beta 的客户端读取，不对外分发安装包。"
+              --notes "测试通道：这里的 latest.json 只被 channel=beta 的客户端读取，不对外分发安装包。" \
+              --json databaseId,url)
+            echo "新建固定 beta Release：$rel"
           fi
+          bid=$(printf '%s' "$rel" | jq -r '.databaseId')
+          case "$bid" in
+            ''|null) echo "拿不到 beta release id，gh 输出：$rel" >&2; exit 1 ;;
+          esac
           # 硬保证：固定 beta Release 永远是预发布，否则会抢走 releases/latest
-          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/tags/beta" \
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${bid}" \
             -F prerelease=true -F draft=false >/dev/null
+          echo "beta release id=$bid"
           gh release upload beta dist/latest.json dist/latest.json.sig --clobber
 
       - name: 发布后断言
