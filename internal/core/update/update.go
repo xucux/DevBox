@@ -59,26 +59,57 @@ type Release struct {
 	Asset vivaupdate.Asset
 }
 
-// Manager 按当前版本与通道检查与安装更新，可重复使用但只服务一个通道。
-type Manager struct {
-	current    string
-	channel    string
-	feedURL    string
-	keys       []ed25519.PublicKey
-	client     *vivaupdate.Client
-	httpClient *http.Client
+// Settings 是一次检查 / 下载所需的全部配置。
+type Settings struct {
+	// Current 是正在运行的版本。
+	Current string
+	// Beta 决定拉稳定 feed 还是测试 feed。
+	Beta bool
+	// Proxy 是网络代理设置（core.UpdateConfig.Proxy）。
+	Proxy string
+	// Source 是更新源：core.UpdateSourceGitHub / core.UpdateSourceMirror。
+	Source string
+	// Mirror 是镜像前缀，仅 Source 为 mirror 时使用。
+	Mirror string
 }
 
-// New 构造更新客户端：beta 决定拉稳定 feed 还是测试 feed，
-// proxy 是 core.UpdateConfig.Proxy 的取值（system/none/代理 URL）。
-func New(current string, beta bool, proxy string) (*Manager, error) {
+// Manager 按当前版本与通道检查与安装更新，可重复使用但只服务一个通道。
+type Manager struct {
+	current string
+	channel string
+	source  string
+	// mirrorPrefix 非空表示走镜像：feed 与资产地址都加这个前缀。
+	mirrorPrefix string
+	feedURL      string
+	keys         []ed25519.PublicKey
+	client       *vivaupdate.Client
+	httpClient   *http.Client
+}
+
+// New 构造更新客户端。
+func New(settings Settings) (*Manager, error) {
 	key, err := vivaupdate.ParsePublicKey(assets.UpdatePubKey)
 	if err != nil {
 		return nil, fmt.Errorf("内置更新公钥无效: %w", err)
 	}
-	channel, feedURL := "stable", stableFeedURL
-	if beta {
-		channel, feedURL = "beta", betaFeedURL
+	channel, rawFeedURL := "stable", stableFeedURL
+	if settings.Beta {
+		channel, rawFeedURL = "beta", betaFeedURL
+	}
+	source := core.NormalizeUpdateSource(settings.Source)
+	feedURL := rawFeedURL
+	mirrorPrefix := ""
+	proxy := settings.Proxy
+	if source == core.UpdateSourceMirror {
+		prefix, err := core.NormalizeUpdateMirror(settings.Mirror)
+		if err != nil {
+			return nil, err
+		}
+		mirrorPrefix = prefix
+		// 镜像前缀作用于 latest.json、签名与安装包地址。
+		feedURL = prefix + rawFeedURL
+		// 镜像通道直连：镜像本身就是加速入口，不再叠加用户配置的网络代理。
+		proxy = core.UpdateProxyNone
 	}
 	transport, err := proxyTransport(proxy)
 	if err != nil {
@@ -102,7 +133,7 @@ func New(current string, beta bool, proxy string) (*Manager, error) {
 		PublicKeys: []ed25519.PublicKey{key},
 		App:        AppID,
 		Channel:    channel,
-		Current:    current,
+		Current:    settings.Current,
 		// 下载资产走同一个 Transport：代理配置必须覆盖「检查 + 下载」两段，
 		// 只给 feed 设代理会出现「能检查到新版本、下载却超时」的半吊子状态。
 		HTTP: httpClient,
@@ -111,12 +142,14 @@ func New(current string, beta bool, proxy string) (*Manager, error) {
 		return nil, err
 	}
 	return &Manager{
-		current:    current,
-		channel:    channel,
-		feedURL:    feedURL,
-		keys:       []ed25519.PublicKey{key},
-		client:     client,
-		httpClient: httpClient,
+		current:      settings.Current,
+		channel:      channel,
+		source:       source,
+		mirrorPrefix: mirrorPrefix,
+		feedURL:      feedURL,
+		keys:         []ed25519.PublicKey{key},
+		client:       client,
+		httpClient:   httpClient,
 	}, nil
 }
 
@@ -186,6 +219,9 @@ func (m *Manager) Check(ctx context.Context) (*Release, error) {
 	if err != nil {
 		return nil, err
 	}
+	if m.mirrorPrefix != "" {
+		asset = mirrorAsset(asset, m.mirrorPrefix)
+	}
 	return &Release{
 		Version:       doc.Latest.Version,
 		Date:          doc.Latest.Date,
@@ -194,6 +230,23 @@ func (m *Manager) Check(ctx context.Context) (*Release, error) {
 		DescriptionEN: doc.Latest.DescriptionEN,
 		Asset:         asset,
 	}, nil
+}
+
+// mirrorAsset 给资产地址（含增量补丁）加上镜像前缀；校验用的 size / sha256 不变。
+func mirrorAsset(asset vivaupdate.Asset, prefix string) vivaupdate.Asset {
+	asset.URL = mirrorURL(prefix, asset.URL)
+	for index := range asset.Patches {
+		asset.Patches[index].URL = mirrorURL(prefix, asset.Patches[index].URL)
+	}
+	return asset
+}
+
+// mirrorURL 把镜像前缀拼在 GitHub 原始地址前：https://ghfast.top/ + https://github.com/...
+func mirrorURL(prefix, target string) string {
+	if prefix == "" || target == "" {
+		return target
+	}
+	return prefix + target
 }
 
 // Download 把更新资产下载到 dir，返回已校验的文件路径；progress 收到 0–1 的比例。

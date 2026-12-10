@@ -60,6 +60,10 @@ const (
 	keyUpdateCopyErr = 3713
 	keyUpdateProxy   = 3720
 	keyUpdateProxyOK = 3721
+	keyUpdateSource  = 3730
+	keyUpdateMirror  = 3731
+	keyUpdDlgSource  = 3740
+	keyUpdDlgChannel = 3741
 )
 
 // clipEntriesStep 是保留条数每次增减的步长；范围限制在 200–20000。

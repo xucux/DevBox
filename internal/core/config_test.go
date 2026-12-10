@@ -225,6 +225,30 @@ func TestAIChatSurvivesReload(t *testing.T) {
 	}
 }
 
+// 更新源与镜像前缀：未知源回落 GitHub，镜像地址必须 https 且统一补斜杠。
+func TestNormalizeUpdateSourceAndMirror(t *testing.T) {
+	if got := NormalizeUpdateSource(""); got != UpdateSourceGitHub {
+		t.Fatalf("空更新源 = %q", got)
+	}
+	if got := NormalizeUpdateSource("MIRROR"); got != UpdateSourceMirror {
+		t.Fatalf("mirror 应归一化为镜像源，得到 %q", got)
+	}
+
+	mirror, err := NormalizeUpdateMirror("")
+	if err != nil || mirror != DefaultUpdateMirror {
+		t.Fatalf("空镜像应回落默认：%q / %v", mirror, err)
+	}
+	mirror, err = NormalizeUpdateMirror("https://ghfast.top")
+	if err != nil || mirror != "https://ghfast.top/" {
+		t.Fatalf("镜像结尾应补斜杠：%q / %v", mirror, err)
+	}
+	for _, bad := range []string{"http://ghfast.top/", "ghfast.top", "ftp://ghfast.top/"} {
+		if _, err := NormalizeUpdateMirror(bad); err == nil {
+			t.Fatalf("非法镜像 %q 应当报错", bad)
+		}
+	}
+}
+
 // 更新代理：三种取值语义必须归一化得能直接落盘，非法输入不能被当成合法。
 func TestNormalizeUpdateProxy(t *testing.T) {
 	ok := []struct{ in, want string }{

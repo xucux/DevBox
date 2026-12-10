@@ -52,13 +52,18 @@ type Deps struct {
 	// OnUpdateProxy 在改动后回调落盘。
 	UpdateProxy   string
 	OnUpdateProxy func(string)
+	// UpdateSource 是更新源（github / mirror）；UpdateMirror 是镜像前缀。
+	UpdateSource   string
+	OnUpdateSource func(string)
+	UpdateMirror   string
+	OnUpdateMirror func(string)
 	// SkippedVersion 是用户跳过自动提示的版本；OnSkipVersion 负责落盘。
 	SkippedVersion string
 	OnSkipVersion  func(string)
 	// UpdateDir 是更新包的下载缓存目录。
 	UpdateDir string
 	// NewUpdateBackend 供测试注入；为 nil 时走 internal/core/update。
-	NewUpdateBackend func(current string, beta bool, proxy string) (UpdateBackend, error)
+	NewUpdateBackend func(updatecore.Settings) (UpdateBackend, error)
 	// Post 把回调投递到窗口线程（后台下载/检查用）；为 nil 时直接调用。
 	Post func(func()) bool
 	// Views 是按导航项 ID 注册的页面。没注册的显示「建设中」占位。
@@ -129,16 +134,21 @@ type Shell struct {
 	skippedVersion string
 	// 更新代理：proxyMode 是界面上的三选（system/none/manual），
 	// proxyURL 是自定义模式的输入框内容；proxyErr 是校验失败的原因。
-	proxy       string
-	proxyMode   string
-	proxyURL    string
-	proxyErr    string
-	updater     UpdateBackend
-	updState    updateState
-	updRelease  *updatecore.Release
-	updErr      string
-	updProgress float32
-	updMD       mdview.State
+	proxy     string
+	proxyMode string
+	proxyURL  string
+	proxyErr  string
+	// 更新源：github 直连 / mirror 走加速前缀；mirrorText 是输入框里的地址。
+	updateSource string
+	updateMirror string
+	mirrorText   string
+	mirrorErr    string
+	updater      UpdateBackend
+	updState     updateState
+	updRelease   *updatecore.Release
+	updErr       string
+	updProgress  float32
+	updMD        mdview.State
 	// 更新弹窗与通知：自动检查命中后弹 Toast，顶栏图标同步出现。
 	updateOpen    bool
 	updateToastID ui.ToastID
@@ -166,6 +176,13 @@ func New(d Deps) *Shell {
 	}
 	s.ignoreText = strings.Join(s.clip.IgnoreApps, ", ")
 	s.initUpdateProxy(d.UpdateProxy)
+	s.updateSource = core.NormalizeUpdateSource(d.UpdateSource)
+	if mirror, err := core.NormalizeUpdateMirror(d.UpdateMirror); err == nil {
+		s.updateMirror = mirror
+	} else {
+		s.updateMirror = core.DefaultUpdateMirror
+	}
+	s.mirrorText = s.updateMirror
 	s.theme = kit.Build(s.themeID, s.Dark())
 	s.toaster.Position = ui.ToastTopCenter
 	s.toaster.Timeout = 12 * time.Second

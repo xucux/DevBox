@@ -37,6 +37,11 @@ type UpdateConfig struct {
 	// SkippedVersion 是用户点过「跳过此版本」的版本；自动检查不再提示它，
 	// 手动检查仍然可以看到。
 	SkippedVersion string `json:"skippedVersion,omitempty"`
+	// Source 是更新源：github（直连 GitHub）或 mirror（用 Mirror 前缀加速）。
+	Source string `json:"source,omitempty"`
+	// Mirror 是镜像加速前缀，默认 https://ghfast.top/。
+	// 拉取 latest.json 与下载安装包时，把它拼在 GitHub 原始地址前面。
+	Mirror string `json:"mirror,omitempty"`
 	// Proxy 是检查更新与下载更新包时使用的代理：
 	//
 	//	""/"system"  跟随系统（读 HTTP_PROXY/HTTPS_PROXY，等于历史行为）
@@ -52,6 +57,43 @@ const (
 	UpdateProxySystem = "system"
 	UpdateProxyNone   = "none"
 )
+
+// 更新源：github 直连官方地址；mirror 用镜像前缀加速。
+const (
+	UpdateSourceGitHub = "github"
+	UpdateSourceMirror = "mirror"
+
+	// DefaultUpdateMirror 是 ghfast.top 加速前缀，用户可在设置里改。
+	DefaultUpdateMirror = "https://ghfast.top/"
+)
+
+// NormalizeUpdateSource 把配置里的更新源归一化；未知值按 GitHub 处理。
+func NormalizeUpdateSource(raw string) string {
+	if strings.EqualFold(strings.TrimSpace(raw), UpdateSourceMirror) {
+		return UpdateSourceMirror
+	}
+	return UpdateSourceGitHub
+}
+
+// NormalizeUpdateMirror 校验并归一化镜像前缀。
+//
+// 空串用默认 https://ghfast.top/；必须带 https 主机，结尾统一补一个 "/"，
+// 这样拼 GitHub 原始地址时不需要再判断分隔符。
+func NormalizeUpdateMirror(raw string) (string, error) {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		value = DefaultUpdateMirror
+	}
+	parsed, err := url.Parse(value)
+	if err != nil {
+		return "", fmt.Errorf("镜像地址无法解析: %w", err)
+	}
+	if !strings.EqualFold(parsed.Scheme, "https") || parsed.Host == "" {
+		return "", fmt.Errorf("镜像地址必须是 https 地址，例如 %s", DefaultUpdateMirror)
+	}
+	parsed.Path = strings.TrimRight(parsed.Path, "/") + "/"
+	return parsed.String(), nil
+}
 
 // NormalizeUpdateProxy 校验并归一化更新代理设置。
 //
@@ -485,6 +527,7 @@ func Default() *Config {
 		Clipboard: ClipboardConfig{MaxEntries: 2000, MaxTextKB: 1024},
 		Recommend: RecommendConfig{URL: DefaultRecommendURL},
 		Backup:    BackupConfig{WebDAV: WebDAVConfig{RemoteDir: "/DevBox"}},
+		Update:    UpdateConfig{Source: UpdateSourceGitHub, Mirror: DefaultUpdateMirror},
 		AIChat: AIChatConfig{
 			Mode:            AIChatModeSSE,
 			Temperature:     0.7,
@@ -577,6 +620,13 @@ func applyDefaults(cfg *Config) {
 	}
 	cfg.Backup = cfg.Backup.WithDefaults()
 	cfg.AIChat = cfg.AIChat.WithDefaults()
+	cfg.Update.Source = NormalizeUpdateSource(cfg.Update.Source)
+	if mirror, err := NormalizeUpdateMirror(cfg.Update.Mirror); err == nil {
+		cfg.Update.Mirror = mirror
+	} else {
+		// 配置里存了非法镜像（手改 config.json）：回落默认，保证更新可用。
+		cfg.Update.Mirror = DefaultUpdateMirror
+	}
 	if cfg.Version == 0 {
 		cfg.Version = ConfigVersion
 	}

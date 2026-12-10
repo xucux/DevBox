@@ -12,6 +12,10 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	vivaupdate "github.com/vivaui/viva/update"
+
+	"github.com/xucux/devbox/internal/core"
 )
 
 // sampleFeed 造一份合法 feed；资产按当前测试平台生成。
@@ -146,6 +150,64 @@ func TestSampleFeedIsValidJSON(t *testing.T) {
 	var doc map[string]any
 	if err := json.Unmarshal(sampleFeed("0.2.0", "stable"), &doc); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// 镜像源：feed 与资产地址都加前缀，且不叠加用户配置的网络代理。
+func TestMirrorSourceBuildsPrefixedURLsAndSkipsProxy(t *testing.T) {
+	manager, err := New(Settings{
+		Current: "0.1.4",
+		Source:  core.UpdateSourceMirror,
+		Mirror:  "https://ghfast.top",
+		Proxy:   "socks5://127.0.0.1:1080",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "https://ghfast.top/https://github.com/xucux/DevBox/releases/latest/download/latest.json"
+	if manager.feedURL != want {
+		t.Fatalf("feedURL = %q", manager.feedURL)
+	}
+	transport, ok := manager.httpClient.Transport.(*http.Transport)
+	if !ok || transport.Proxy == nil {
+		t.Fatal("缺少 Transport 代理函数")
+	}
+	request, _ := http.NewRequest(http.MethodGet, "https://github.com", nil)
+	if target, err := transport.Proxy(request); err != nil || target != nil {
+		t.Fatalf("镜像源应当直连，代理结果 = %v / %v", target, err)
+	}
+
+	asset := mirrorAsset(
+		vivaupdate.Asset{URL: "https://github.com/x/releases/download/v1/a.exe"},
+		"https://ghfast.top/",
+	)
+	if asset.URL != "https://ghfast.top/https://github.com/x/releases/download/v1/a.exe" {
+		t.Fatalf("资产地址 = %q", asset.URL)
+	}
+
+	if _, err := New(Settings{Current: "0.1.4", Source: core.UpdateSourceMirror, Mirror: "http://ghfast.top/"}); err == nil {
+		t.Fatal("镜像源必须拒绝非 HTTPS 地址")
+	}
+}
+
+// GitHub 源不加前缀，用户配置的代理照常生效。
+func TestGitHubSourceKeepsDirectURLAndProxy(t *testing.T) {
+	manager, err := New(Settings{
+		Current: "0.1.4",
+		Source:  core.UpdateSourceGitHub,
+		Proxy:   "socks5://127.0.0.1:1080",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manager.feedURL != stableFeedURL {
+		t.Fatalf("feedURL = %q", manager.feedURL)
+	}
+	transport := manager.httpClient.Transport.(*http.Transport)
+	request, _ := http.NewRequest(http.MethodGet, "https://github.com", nil)
+	target, err := transport.Proxy(request)
+	if err != nil || target == nil || target.Scheme != "socks5" {
+		t.Fatalf("GitHub 源应使用自定义代理：%v / %v", target, err)
 	}
 }
 

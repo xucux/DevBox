@@ -361,6 +361,20 @@ func Boot(o Options) error {
 				o.Logger.Warn("保存跳过版本失败", "err", err)
 			}
 		},
+		UpdateSource: o.Config.Update.Source,
+		OnUpdateSource: func(source string) {
+			o.Config.Update.Source = source
+			if err := core.Save(o.Paths, o.Config); err != nil && o.Logger != nil {
+				o.Logger.Warn("保存更新源失败", "err", err)
+			}
+		},
+		UpdateMirror: o.Config.Update.Mirror,
+		OnUpdateMirror: func(mirror string) {
+			o.Config.Update.Mirror = mirror
+			if err := core.Save(o.Paths, o.Config); err != nil && o.Logger != nil {
+				o.Logger.Warn("保存镜像地址失败", "err", err)
+			}
+		},
 		UpdateProxy: o.Config.Update.Proxy,
 		OnUpdateProxy: func(proxy string) {
 			o.Config.Update.Proxy = proxy

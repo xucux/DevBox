@@ -48,8 +48,47 @@ func (s *Shell) updatePane(c ui.C) {
 	if s.betaUpdates {
 		channel = i18n.T("settings.update.channelBeta")
 	}
-	ui.Text(c, i18n.Tf("settings.update.current", "version", s.deps.Version)+" · "+channel).
+	sourceLabel := i18n.T("settings.update.sourceGitHub")
+	if s.updateSource == core.UpdateSourceMirror {
+		sourceLabel = i18n.T("settings.update.sourceMirror")
+	}
+	ui.Text(c, i18n.Tf("settings.update.current", "version", s.deps.Version)+" · "+channel+" · "+sourceLabel).
 		FontSize(12).Muted()
+
+	// 更新源：GitHub 直连或镜像加速；镜像地址在下面单独配置。
+	ui.Row(c).FillWidth().Items(ui.Center).Gap(12).PadTop(10).Children(func() {
+		ui.Text(c, i18n.T("settings.update.source")).FontSize(13).Grow(1)
+		source := s.updateSource
+		choice := ui.Choice(c, &source, []string{core.UpdateSourceGitHub, core.UpdateSourceMirror},
+			func(value string) string {
+				if value == core.UpdateSourceMirror {
+					return i18n.T("settings.update.sourceMirror")
+				}
+				return i18n.T("settings.update.sourceGitHub")
+			}).Width(280)
+		if choice.Changed() && source != s.updateSource {
+			if s.updateBusy() {
+				s.invalidate()
+			} else {
+				s.setUpdateSource(source)
+			}
+		}
+	})
+	ui.Text(c, i18n.T("settings.update.sourceHint")).FontSize(11).Muted()
+
+	if s.updateSource == core.UpdateSourceMirror {
+		ui.Text(c, i18n.T("settings.update.mirror")).FontSize(13).PadTop(8)
+		beforeMirror := s.mirrorText
+		ui.TextField(c.KeyInt(keyUpdateMirror), &s.mirrorText, "",
+			i18n.T("settings.update.mirrorPlaceholder")).FillWidth().PadTop(4)
+		if s.mirrorText != beforeMirror {
+			s.applyMirrorText()
+		}
+		if s.mirrorErr != "" {
+			ui.Text(c, s.mirrorErr).FontSize(11).Color(theme.Danger).PadTop(4)
+		}
+		ui.Text(c, i18n.T("settings.update.mirrorProxyHint")).FontSize(11).Muted().PadTop(6)
+	}
 
 	// beta 开关：值同样在 Clicked 第一次读取时才写回，先读 Clicked 再比较。
 	before := s.betaUpdates
@@ -83,7 +122,10 @@ func (s *Shell) updatePane(c ui.C) {
 		}
 	})
 
-	s.updateProxyView(c)
+	// 镜像通道直连，网络代理不再生效；隐藏代理控件，避免用户以为还在用。
+	if s.updateSource != core.UpdateSourceMirror {
+		s.updateProxyView(c)
+	}
 
 	switch s.updState {
 	case updateChecking:
@@ -227,11 +269,7 @@ func (s *Shell) applyUpdateProxy(value string) {
 	if s.deps.OnUpdateProxy != nil {
 		s.deps.OnUpdateProxy(value)
 	}
-	s.updater = nil
-	s.updRelease = nil
-	s.updState = updateIdle
-	s.updErr = ""
-	s.updProgress = 0
+	s.resetUpdateCheck()
 	s.invalidate()
 }
 
@@ -311,6 +349,10 @@ func (s *Shell) checkUpdate(auto bool) {
 	if s.updateBusy() {
 		return
 	}
+	// 设置页的手动检查直接打开更新弹窗，用户不用再去点右上角图标。
+	if !auto {
+		s.updateOpen = true
+	}
 	updater, err := s.newUpdater()
 	if err != nil {
 		s.updState = updateIdle
@@ -370,10 +412,17 @@ func (s *Shell) checkUpdate(auto bool) {
 
 // newUpdater 走真实实现或测试注入的后端。
 func (s *Shell) newUpdater() (UpdateBackend, error) {
-	if s.deps.NewUpdateBackend != nil {
-		return s.deps.NewUpdateBackend(s.deps.Version, s.betaUpdates, s.proxy)
+	settings := updatecore.Settings{
+		Current: s.deps.Version,
+		Beta:    s.betaUpdates,
+		Proxy:   s.proxy,
+		Source:  s.updateSource,
+		Mirror:  s.updateMirror,
 	}
-	return updatecore.New(s.deps.Version, s.betaUpdates, s.proxy)
+	if s.deps.NewUpdateBackend != nil {
+		return s.deps.NewUpdateBackend(settings)
+	}
+	return updatecore.New(settings)
 }
 
 // showUpdateToast 弹出「可更新」通知；点「查看」会打开更新弹窗。
@@ -535,11 +584,13 @@ func (s *Shell) updateDialogBody(c ui.C) {
 			color = theme.Danger
 		}
 		ui.Text(c, text).FontSize(12).Color(color)
+		s.updateDialogOptions(c)
 		return
 	}
 
 	ui.Text(c, i18n.Tf("update.dialog.description",
 		"app", i18n.T("app.name"), "version", s.deps.Version)).FontSize(12).Muted()
+	s.updateDialogOptions(c)
 	ui.Text(c, i18n.T("settings.update.notes")).FontSize(12).PadTop(10)
 	ui.Column(c).FillWidth().Height(250).Radius(8).Border(1, theme.Border).Pad(12).Children(func() {
 		s.updateDialogNotes(c, release)
@@ -591,32 +642,60 @@ func (s *Shell) updateDialogNotes(c ui.C, release *updatecore.Release) {
 	})
 }
 
-// updateDialogFooter 是弹窗底部：左边更新源，右边三个动作。
-func (s *Shell) updateDialogFooter(c ui.C) {
+// updateDialogOptions 是弹窗正文里的「更新源 / 通道」两行选择。
+//
+// 放在正文而不是底部：底部留给动作按钮，两个选择器在窄弹窗里也不会和按钮挤在一起。
+func (s *Shell) updateDialogOptions(c ui.C) {
 	i18n := s.deps.I18n
 
-	ui.Row(c).Grow(1).Items(ui.Center).Gap(8).Children(func() {
-		ui.Text(c, i18n.T("update.dialog.source")).FontSize(11).Muted()
-		source := "stable"
-		if s.betaUpdates {
-			source = "beta"
-		}
-		choice := ui.Choice(c, &source, []string{"stable", "beta"}, func(value string) string {
-			if value == "beta" {
-				return i18n.T("update.dialog.source.beta")
+	ui.Row(c).FillWidth().Items(ui.Center).Gap(20).PadTop(12).Children(func() {
+		ui.Row(c).Items(ui.Center).Gap(8).Children(func() {
+			ui.Text(c, i18n.T("update.dialog.source")).FontSize(11).Muted()
+			source := s.updateSource
+			sourceChoice := ui.Choice(c.KeyInt(keyUpdDlgSource), &source,
+				[]string{core.UpdateSourceGitHub, core.UpdateSourceMirror}, func(value string) string {
+					if value == core.UpdateSourceMirror {
+						return i18n.T("settings.update.sourceMirror")
+					}
+					return i18n.T("settings.update.sourceGitHub")
+				}).Width(150)
+			// 检查/下载中不切通道：Choice 的链式 Disabled 不生效（AGENTS 铁律 6）。
+			if sourceChoice.Changed() && source != s.updateSource && !s.updateBusy() {
+				s.setUpdateSource(source)
+				s.checkUpdate(false)
 			}
-			return i18n.T("update.dialog.source.stable")
-		}).Width(130)
-		// 检查/下载中不切通道：Choice 的链式 Disabled 不生效（AGENTS 铁律 6）。
-		if choice.Changed() && !s.updateBusy() {
-			s.betaUpdates = source == "beta"
-			s.setBetaUpdates()
-			s.checkUpdate(false)
-		}
+		})
+		ui.Row(c).Items(ui.Center).Gap(8).Children(func() {
+			ui.Text(c, i18n.T("update.dialog.channel")).FontSize(11).Muted()
+			channelValue := "stable"
+			if s.betaUpdates {
+				channelValue = "beta"
+			}
+			channelChoice := ui.Choice(c.KeyInt(keyUpdDlgChannel), &channelValue,
+				[]string{"stable", "beta"}, func(value string) string {
+					if value == "beta" {
+						return i18n.T("update.dialog.source.beta")
+					}
+					return i18n.T("update.dialog.source.stable")
+				}).Width(150)
+			if channelChoice.Changed() && !s.updateBusy() {
+				beta := channelValue == "beta"
+				if beta != s.betaUpdates {
+					s.betaUpdates = beta
+					s.setBetaUpdates()
+					s.checkUpdate(false)
+				}
+			}
+		})
 		if s.updateBusy() {
 			ui.Spinner(c)
 		}
 	})
+}
+
+// updateDialogFooter 是弹窗底部的动作按钮。
+func (s *Shell) updateDialogFooter(c ui.C) {
+	i18n := s.deps.I18n
 
 	switch s.updState {
 	case updateAvailable:
@@ -661,6 +740,48 @@ func (s *Shell) setBetaUpdates() {
 	if s.deps.OnBetaUpdates != nil {
 		s.deps.OnBetaUpdates(s.betaUpdates)
 	}
+	s.resetUpdateCheck()
+	s.invalidate()
+}
+
+// setUpdateSource 切换 GitHub / 镜像源并落盘；旧源下的检查结果作废。
+func (s *Shell) setUpdateSource(source string) {
+	source = core.NormalizeUpdateSource(source)
+	if source == s.updateSource {
+		return
+	}
+	s.updateSource = source
+	if s.deps.OnUpdateSource != nil {
+		s.deps.OnUpdateSource(source)
+	}
+	s.resetUpdateCheck()
+	s.invalidate()
+}
+
+// applyMirrorText 校验镜像地址，合法才落盘；非法时保留错误提示。
+func (s *Shell) applyMirrorText() {
+	mirror, err := core.NormalizeUpdateMirror(s.mirrorText)
+	if err != nil {
+		s.mirrorErr = err.Error()
+		s.invalidate()
+		return
+	}
+	s.mirrorErr = ""
+	s.mirrorText = mirror
+	if mirror == s.updateMirror {
+		s.invalidate()
+		return
+	}
+	s.updateMirror = mirror
+	if s.deps.OnUpdateMirror != nil {
+		s.deps.OnUpdateMirror(mirror)
+	}
+	s.resetUpdateCheck()
+	s.invalidate()
+}
+
+// resetUpdateCheck 清掉当前更新结果与说明缓存（切换通道/源/代理后用）。
+func (s *Shell) resetUpdateCheck() {
 	s.updater = nil
 	s.updRelease = nil
 	s.updState = updateIdle
@@ -668,7 +789,8 @@ func (s *Shell) setBetaUpdates() {
 	s.updProgress = 0
 	s.updMD.Selection = mdview.Selection{}
 	s.updMD.Offset = 0
-	s.invalidate()
+	s.updModalMD.Selection = mdview.Selection{}
+	s.updModalMD.Offset = 0
 }
 
 // updateBusy 判断是否已有检查/下载/安装在跑。

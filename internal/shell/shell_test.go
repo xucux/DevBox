@@ -22,11 +22,13 @@ import (
 
 // prefs 记录 OnPrefs 回调，用来断言「界面改动确实回传给了装配层」。
 type prefs struct {
-	calls int
-	theme kit.ThemeID
-	mode  kit.Mode
-	lang  kit.Lang
-	beta  bool
+	calls  int
+	theme  kit.ThemeID
+	mode   kit.Mode
+	lang   kit.Lang
+	beta   bool
+	source string
+	mirror string
 }
 
 func open(t *testing.T) (*shell.Shell, *app.Driver, *prefs) {
@@ -57,7 +59,9 @@ func openWith(t *testing.T, setup func(*shell.Deps)) (*shell.Shell, *app.Driver,
 			p.calls++
 			p.theme, p.mode, p.lang = themeID, mode, lang
 		},
-		OnBetaUpdates: func(beta bool) { p.beta = beta },
+		OnBetaUpdates:  func(beta bool) { p.beta = beta },
+		OnUpdateSource: func(source string) { p.source = source },
+		OnUpdateMirror: func(mirror string) { p.mirror = mirror },
 	}
 	if setup != nil {
 		setup(&deps)
@@ -226,7 +230,7 @@ func TestAutoUpdateShowsToastAndDialog(t *testing.T) {
 		Description: "### 新功能\n\n- 一条说明",
 	}
 	sh, driver, _ := openWith(t, func(deps *shell.Deps) {
-		deps.NewUpdateBackend = func(string, bool, string) (shell.UpdateBackend, error) {
+		deps.NewUpdateBackend = func(updatecore.Settings) (shell.UpdateBackend, error) {
 			return fakeUpdater{release: release}, nil
 		}
 	})
@@ -263,7 +267,7 @@ func TestSkipUpdateVersion(t *testing.T) {
 	release := &updatecore.Release{Version: "9.9.9", Date: time.Now(), Description: "### 新功能\n\n- 一条说明"}
 	skipped := ""
 	sh, driver, _ := openWith(t, func(deps *shell.Deps) {
-		deps.NewUpdateBackend = func(string, bool, string) (shell.UpdateBackend, error) {
+		deps.NewUpdateBackend = func(updatecore.Settings) (shell.UpdateBackend, error) {
 			return fakeUpdater{release: release}, nil
 		}
 		deps.OnSkipVersion = func(version string) { skipped = version }
@@ -289,6 +293,54 @@ func TestSkipUpdateVersion(t *testing.T) {
 	}
 	if shows(driver, "DevBox 9.9.9 可更新。") {
 		t.Fatal("已跳过的版本不应再弹通知")
+	}
+}
+
+// 「更新源」支持 GitHub / 镜像；切到镜像后显示镜像地址与「不使用网络代理」说明。
+func TestUpdateSourceMirrorSettings(t *testing.T) {
+	_, driver, p := open(t)
+	click(t, driver, "设置")
+	click(t, driver, "更新")
+	for _, want := range []string{"更新源", "GitHub 源", "镜像源", "网络代理"} {
+		if !shows(driver, want) {
+			t.Fatalf("更新的「更新源」缺少 %q", want)
+		}
+	}
+
+	click(t, driver, "镜像源")
+	if p.source != "mirror" {
+		t.Fatalf("切换镜像源没有落盘，得到 %q", p.source)
+	}
+	for _, want := range []string{"镜像加速地址", "https://ghfast.top/", "镜像通道直连"} {
+		if !shows(driver, want) {
+			t.Fatalf("镜像源界面缺少 %q", want)
+		}
+	}
+	if shows(driver, "跟随系统") {
+		t.Fatal("镜像通道不应再显示网络代理控件")
+	}
+}
+
+// 设置页手动检查更新应直接打开更新弹窗，而不是只点亮顶栏图标。
+func TestManualCheckOpensDialog(t *testing.T) {
+	release := &updatecore.Release{
+		Version:     "9.9.9",
+		Date:        time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC),
+		Description: "### 新功能\n\n- 手动检查说明",
+	}
+	_, driver, _ := openWith(t, func(deps *shell.Deps) {
+		deps.NewUpdateBackend = func(updatecore.Settings) (shell.UpdateBackend, error) {
+			return fakeUpdater{release: release}, nil
+		}
+	})
+	click(t, driver, "设置")
+	click(t, driver, "更新")
+	click(t, driver, "检查更新")
+	waitShows(t, driver, "手动检查说明")
+	for _, want := range []string{"更新源", "通道", "跳过此版本", "安装并重启"} {
+		if !shows(driver, want) {
+			t.Fatalf("手动检查后更新弹窗缺少 %q", want)
+		}
 	}
 }
 
