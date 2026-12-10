@@ -148,3 +148,45 @@ func TestSampleFeedIsValidJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// 代理三态：跟随系统时不改 Transport（Proxy 为 nil，走环境变量），
+// none 显式返回 nil URL，自定义地址交给 http.ProxyURL。
+func TestProxyTransportModes(t *testing.T) {
+	// 跟随系统：保留 DefaultTransport 的 ProxyFromEnvironment（克隆不会丢掉它），
+	// 这样 HTTP_PROXY/HTTPS_PROXY 仍按环境变量生效——与加代理之前的行为一致。
+	system, err := proxyTransport("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if system.Proxy == nil {
+		t.Fatal("跟随系统时应当保留 ProxyFromEnvironment")
+	}
+
+	none, err := proxyTransport("none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if none.Proxy == nil {
+		t.Fatal("不使用代理时也要显式返回 nil，才能盖掉环境变量")
+	}
+	request, _ := http.NewRequest(http.MethodGet, "https://example.com", nil)
+	if target, err := none.Proxy(request); err != nil || target != nil {
+		t.Fatalf("none 应当直连，得到 %v / %v", target, err)
+	}
+
+	custom, err := proxyTransport("socks5://127.0.0.1:1080")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if custom.Proxy == nil {
+		t.Fatal("自定义代理必须设置 Proxy")
+	}
+	target, err := custom.Proxy(request)
+	if err != nil || target == nil || target.Scheme != "socks5" || target.Host != "127.0.0.1:1080" {
+		t.Fatalf("代理地址解析错误: %v / %v", target, err)
+	}
+
+	if _, err := proxyTransport("ftp://x:1"); err == nil {
+		t.Fatal("非法代理协议应当报错")
+	}
+}

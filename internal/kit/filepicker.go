@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 )
 
@@ -81,6 +82,8 @@ type FilePickerLabels struct {
 	PreviewFailed      string
 	PreviewUnsupported string
 	PreviewTruncated   string
+	// Thumbnails 是图片选择器的缩略图轨道开关（只对图片选择器出现）。
+	Thumbnails string
 }
 
 type pickerEntry struct {
@@ -113,6 +116,13 @@ type filePickerState struct {
 	list       ui.ListState
 	labels     FilePickerLabels
 	invalidate func()
+
+	// 缩略图轨道：开关、缓存与代次。代次用于丢弃「切目录前发出的后台解码」。
+	thumbs    bool
+	thumbMu   sync.Mutex
+	thumbSet  map[string]*gfx.Bitmap
+	thumbSeq  int
+	thumbBusy bool
 }
 
 func defaultPickerLabels() FilePickerLabels {
@@ -124,6 +134,7 @@ func defaultPickerLabels() FilePickerLabels {
 		Preview: "预览", ClosePreview: "关闭预览", Selected: "已选 %d 个",
 		MaxReached: "最多只能选择 %d 个文件/图片", PreviewFailed: "无法预览该文件",
 		PreviewUnsupported: "该类型不支持预览", PreviewTruncated: "文件较大，仅显示前 %d KB",
+		Thumbnails: "缩略图",
 	}
 }
 
@@ -266,6 +277,19 @@ func filePickerModal(c ui.C, p *filePickerState) {
 					if ui.Button(c, labels.Computer).Ghost().Small().Clicked() {
 						p.navigate("")
 					}
+					ui.Spacer(c)
+					// 缩略图轨道只对图片选择器有意义：文件选择器里没有它。
+					if imageOnly {
+						label := labels.Thumbnails
+						thumbBtn := ui.Button(c, label).Icon(IconToolImage).
+							Ghost().IconOnly().Tooltip(label)
+						if p.thumbsOn() {
+							thumbBtn = thumbBtn.Secondary()
+						}
+						if thumbBtn.Clicked() {
+							p.toggleThumbs(entries)
+						}
+					}
 				})
 				ui.Text(c, pickerDirLabel(dir, labels)).FontSize(11).Muted().Ellipsis()
 				if multiple && len(picked) > 0 {
@@ -273,6 +297,12 @@ func filePickerModal(c ui.C, p *filePickerState) {
 				}
 
 				ui.Row(c).Grow(1).FillWidth().FillHeight().Children(func() {
+					// 左侧缩略图轨道：一眼看清这一目录里都是些什么图，
+					// 不用挨个点「预览」；开关在工具栏，默认关（列表模式更省内存）。
+					if imageOnly && p.thumbsOn() {
+						p.thumbRail(c, entries, selected, picked, labels)
+						ui.Divider(c)
+					}
 					ui.Column(c).Grow(1).FillHeight().Children(func() {
 						if loading {
 							ui.Text(c, labels.Loading).FontSize(11).Muted()
@@ -565,7 +595,15 @@ func (p *filePickerState) loadWith(dir string, patterns []string) {
 	}
 	p.loading = false
 	p.selected = -1
+	// 换目录就作废上一批缩略图：轨道里画的必须是当前目录的图。
+	p.thumbSeq++
+	seq := p.thumbSeq
+	wantThumbs := p.thumbs
 	p.mu.Unlock()
+	p.resetThumbs()
+	if wantThumbs {
+		go p.loadThumbs(entries, seq)
+	}
 	p.invalidatePicker()
 }
 

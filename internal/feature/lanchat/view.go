@@ -87,6 +87,7 @@ type Feature struct {
 	visible        bool // 当前页是否处于壳层激活状态；由 OnShow/OnHide 维护
 	manualInput    string
 	autoAcceptText string
+	imageAutoText  string
 	errText        string
 	noticeText     string
 	notice         *alert.Alert
@@ -172,13 +173,15 @@ type Feature struct {
 	emojiTab   string
 	emojiSub   string
 
-	transferMu   sync.Mutex
-	incoming     map[string]*incomingTransfer
-	outgoing     map[string]*outgoingTransfer
-	fileProgress map[string]int64
-	thumbCache   map[string]thumbBitmapEntry
-	autoAccept   atomic.Int64
-	downloadDir  atomic.Value // string
+	transferMu      sync.Mutex
+	incoming        map[string]*incomingTransfer
+	outgoing        map[string]*outgoingTransfer
+	fileProgress    map[string]int64
+	thumbCache      map[string]thumbBitmapEntry
+	autoAccept      atomic.Int64
+	autoAcceptImage atomic.Int64
+	imagesManual    atomic.Bool
+	downloadDir     atomic.Value // string
 
 	h5Mu       sync.RWMutex
 	h5         *h5Server
@@ -487,6 +490,7 @@ func (f *Feature) bootstrap() {
 	f.savedDownloadDir = cfg.DownloadDir
 	f.soundAlert.Store(cfg.SoundAlert)
 	f.autoAcceptText = strconv.Itoa(cfg.AutoAcceptMB)
+	f.imageAutoText = strconv.Itoa(cfg.AutoAcceptImageMB)
 	f.h5PortText = strconv.Itoa(cfg.H5.Port)
 	f.nick.Store(cfg.Nickname)
 	f.visibility.Store(cfg.Visibility)
@@ -615,6 +619,21 @@ func (f *Feature) applyAndSave(parseAuto bool) {
 			return
 		}
 		f.cfg.AutoAcceptMB = value
+
+		// 图片上限单独校验：界面上填的是 1–64 的整数，留空按默认 2MB。
+		imageText := strings.TrimSpace(f.imageAutoText)
+		if imageText == "" {
+			f.cfg.AutoAcceptImageMB = DefaultAutoAcceptImageMB
+		} else {
+			imageValue, imageErr := strconv.Atoi(imageText)
+			if imageErr != nil || imageValue < 1 || imageValue > 64 {
+				f.errText = f.deps.I18n.T("lanchat.imageAutoInvalid")
+				f.invalidate()
+				return
+			}
+			f.cfg.AutoAcceptImageMB = imageValue
+		}
+		f.imageAutoText = strconv.Itoa(f.cfg.AutoAcceptImageMB)
 	}
 	if err := f.persist(); err != nil {
 		f.errText = f.deps.I18n.Tf("lanchat.saveFailed", "err", err.Error())
@@ -1004,29 +1023,32 @@ func (f *Feature) avatarPickerDialog(c ui.C) {
 	i18n := f.deps.I18n
 	theme := c.Theme()
 	ui.Modal(c, &f.avatarPickerOpen, i18n.T("lanchat.avatarPresetTitle"),
-		ui.ModalSpec{Width: 480, Height: 320},
+		ui.ModalSpec{Width: 560, Height: 434},
 		func() {
-			ui.Column(c).Fill().Gap(10).Children(func() {
-				for start := 0; start < len(avatarPresets); start += 4 {
-					end := min(start+4, len(avatarPresets))
-					rowKey := c.Key("lanchat.avatar.presets." + strconv.Itoa(start))
-					ui.Row(rowKey).Gap(10).Children(func() {
-						for _, preset := range avatarPresets[start:end] {
-							key := rowKey.Key("lanchat.avatar.preset." + preset.ID)
-							box := ui.Column(key).Pad(4).Radius(8).Items(ui.Center).Gap(4).
-								Hit(ui.ID(key), i18n.T(preset.NameKey)).Hover(ui.Look{}.Background(theme.Hover))
-							box.Children(func() {
-								if bitmap := presetAvatarBitmap(preset.ID, 56); bitmap != nil {
-									ui.Image(key, *bitmap).Size(56, 56)
+			// 20 个预设分 5 列、自己滚动：固定高度弹窗里不能靠行数硬撑。
+			ui.Scroll(c).Grow(1).FillWidth().Scrollbars().Children(func() {
+				ui.Column(c).FillWidth().Gap(6).Children(func() {
+					for start := 0; start < len(avatarPresets); start += 5 {
+						end := min(start+5, len(avatarPresets))
+						rowKey := c.Key("lanchat.avatar.presets." + strconv.Itoa(start))
+						ui.Row(rowKey).Gap(6).Children(func() {
+							for _, preset := range avatarPresets[start:end] {
+								key := rowKey.Key("lanchat.avatar.preset." + preset.ID)
+								box := ui.Column(key).Pad(4).Radius(8).Items(ui.Center).Gap(4).
+									Hit(ui.ID(key), i18n.T(preset.NameKey)).Hover(ui.Look{}.Background(theme.Hover))
+								box.Children(func() {
+									if bitmap := presetAvatarBitmap(preset.ID, 56); bitmap != nil {
+										ui.Image(key, *bitmap).Size(56, 56)
+									}
+									ui.Text(key, i18n.T(preset.NameKey)).FontSize(9).Muted()
+								})
+								if box.Clicked() {
+									f.choosePresetAvatar(preset.ID)
 								}
-								ui.Text(key, i18n.T(preset.NameKey)).FontSize(9).Muted()
-							})
-							if box.Clicked() {
-								f.choosePresetAvatar(preset.ID)
 							}
-						}
-					})
-				}
+						})
+					}
+				})
 			})
 		},
 		func() {
@@ -1314,7 +1336,8 @@ func (f *Feature) groupAvatarSection(c ui.C, group Group, owner bool) {
 	i18n := f.deps.I18n
 	theme := c.Theme()
 	ui.Text(c, i18n.T("lanchat.group.avatar")).FontSize(10).Muted()
-	ui.Row(c).Items(ui.Center).Gap(6).Children(func() {
+	// 20 个预设横排会溢出，用自动换行的 Flow；每格 26px + 间隔，两行放得下。
+	ui.Flow(c).Gap(6).LineGap(6).Children(func() {
 		for _, preset := range avatarPresets {
 			key := c.Key("lanchat.group.avatar." + preset.ID)
 			box := ui.Column(key).Pad(2).Radius(6)
@@ -2374,9 +2397,13 @@ func (f *Feature) profileSection(c ui.C) {
 	ui.Text(c, i18n.T("lanchat.visibilityHint")).FontSize(10).Muted()
 
 	ui.Row(c).FillWidth().Gap(12).Children(func() {
-		ui.Column(c).Width(180).Gap(4).Children(func() {
+		ui.Column(c).Width(150).Gap(4).Children(func() {
 			ui.Text(c, i18n.T("lanchat.autoAccept")).FontSize(11).Muted()
-			ui.TextField(c, &f.autoAcceptText, "", "0").Width(160)
+			ui.TextField(c, &f.autoAcceptText, "", "0").Width(140)
+		})
+		ui.Column(c).Width(150).Gap(4).Children(func() {
+			ui.Text(c, i18n.T("lanchat.imageAuto")).FontSize(11).Muted()
+			ui.TextField(c, &f.imageAutoText, "", "2").Width(140)
 		})
 		ui.Column(c).Grow(1).Gap(4).Children(func() {
 			ui.Text(c, i18n.T("lanchat.downloadDir")).FontSize(11).Muted()
@@ -2385,7 +2412,19 @@ func (f *Feature) profileSection(c ui.C) {
 			}
 		})
 	})
+	// 图片自动接收开关：默认开（≤2MB 直接拉取），不想收图的用户在这里关掉。
+	manualBefore := f.cfg.ImagesManual
+	ccImage := c.Key("lanchat.imagesManual")
+	ui.Row(ccImage).FillWidth().Items(ui.Center).Gap(12).PadTop(2).Children(func() {
+		ui.Text(ccImage, i18n.T("lanchat.imagesManual")).FontSize(11).Muted().Grow(1)
+		switchBox := ui.Switch(ccImage, &f.cfg.ImagesManual, "").
+			Hit(ui.ID(ccImage), i18n.T("lanchat.imagesManual"))
+		if switchBox.Clicked() && f.cfg.ImagesManual != manualBefore {
+			f.applyAndSave(false)
+		}
+	})
 	ui.Text(c, i18n.T("lanchat.autoAcceptHint")).FontSize(10).Muted()
+	ui.Text(c, i18n.T("lanchat.imageAutoHint")).FontSize(10).Muted()
 
 	ui.Row(c).Items(ui.Center).Gap(10).Children(func() {
 		if ui.Button(c, i18n.T("lanchat.save")).Clicked() {

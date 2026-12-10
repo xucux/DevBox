@@ -48,13 +48,17 @@ type Deps struct {
 	// BetaUpdates 是「接收测试版」开关的当前值；OnBetaUpdates 在改动后回调落盘。
 	BetaUpdates   bool
 	OnBetaUpdates func(bool)
+	// UpdateProxy 是更新链路的代理设置（core.UpdateConfig.Proxy 的归一化值）；
+	// OnUpdateProxy 在改动后回调落盘。
+	UpdateProxy   string
+	OnUpdateProxy func(string)
 	// SkippedVersion 是用户跳过自动提示的版本；OnSkipVersion 负责落盘。
 	SkippedVersion string
 	OnSkipVersion  func(string)
 	// UpdateDir 是更新包的下载缓存目录。
 	UpdateDir string
 	// NewUpdateBackend 供测试注入；为 nil 时走 internal/core/update。
-	NewUpdateBackend func(current string, beta bool) (UpdateBackend, error)
+	NewUpdateBackend func(current string, beta bool, proxy string) (UpdateBackend, error)
 	// Post 把回调投递到窗口线程（后台下载/检查用）；为 nil 时直接调用。
 	Post func(func()) bool
 	// Views 是按导航项 ID 注册的页面。没注册的显示「建设中」占位。
@@ -123,12 +127,18 @@ type Shell struct {
 	app            *vivaapp.Application
 	betaUpdates    bool
 	skippedVersion string
-	updater        UpdateBackend
-	updState       updateState
-	updRelease     *updatecore.Release
-	updErr         string
-	updProgress    float32
-	updMD          mdview.State
+	// 更新代理：proxyMode 是界面上的三选（system/none/manual），
+	// proxyURL 是自定义模式的输入框内容；proxyErr 是校验失败的原因。
+	proxy       string
+	proxyMode   string
+	proxyURL    string
+	proxyErr    string
+	updater     UpdateBackend
+	updState    updateState
+	updRelease  *updatecore.Release
+	updErr      string
+	updProgress float32
+	updMD       mdview.State
 	// 更新弹窗与通知：自动检查命中后弹 Toast，顶栏图标同步出现。
 	updateOpen    bool
 	updateToastID ui.ToastID
@@ -155,6 +165,7 @@ func New(d Deps) *Shell {
 		active:         items()[0].ID,
 	}
 	s.ignoreText = strings.Join(s.clip.IgnoreApps, ", ")
+	s.initUpdateProxy(d.UpdateProxy)
 	s.theme = kit.Build(s.themeID, s.Dark())
 	s.toaster.Position = ui.ToastTopCenter
 	s.toaster.Timeout = 12 * time.Second

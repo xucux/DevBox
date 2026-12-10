@@ -334,7 +334,7 @@ func TestRenderUpdateToastAndDialog(t *testing.T) {
 		OS:         "windows",
 		Invalidate: invalidator.Invalidate,
 		Post:       func(fn func()) bool { return invalidator.Post(fn) },
-		NewUpdateBackend: func(string, bool) (shell.UpdateBackend, error) {
+		NewUpdateBackend: func(string, bool, string) (shell.UpdateBackend, error) {
 			return fakeUpdater{release: release}, nil
 		},
 	})

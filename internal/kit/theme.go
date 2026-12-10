@@ -14,6 +14,7 @@ type ThemeID string
 
 const (
 	ThemeMono     ThemeID = "mono"
+	ThemeMint     ThemeID = "mint"
 	ThemeDeepSeek ThemeID = "deepseek"
 	ThemeClaude   ThemeID = "claude"
 	ThemeNvidia   ThemeID = "nvidia"
@@ -79,6 +80,14 @@ var palettes = []palette{
 		light:  colors(0x1A1A1A, 0xFFFFFF, 0xE8E8E8, 0xF2F2F2, 0xFAFAFA, 0xDEDEDE, 0xCBCBCB),
 		dark:   colors(0xF2F2F2, 0x111111, 0x080808, 0x141414, 0x1E1E1E, 0x282828, 0x363636),
 		radius: 5.5,
+	},
+	{
+		// 薄荷：中性灰阶 + 一点清透的绿（参考 motty 的浅灰面板与薄荷 logo）。
+		// 主色比 logo 的 #2BCA8B 压深到 #0B8457——亮绿配白字只有 2:1，过不了按钮的 4.5:1 门禁。
+		id:     ThemeMint,
+		light:  colors(0x0B8457, 0xFFFFFF, 0xE7E7EB, 0xF0F0F3, 0xF8F8FA, 0xDDDDE2, 0xCFCFD5),
+		dark:   colors(0x34D399, 0x06231A, 0x111214, 0x17181B, 0x1F2025, 0x2A2B31, 0x34353C),
+		radius: 8,
 	},
 	{
 		id:     ThemeDeepSeek,

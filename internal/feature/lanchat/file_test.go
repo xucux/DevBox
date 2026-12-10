@@ -406,3 +406,51 @@ func TestHandleFileReceiptPersists(t *testing.T) {
 		t.Fatalf("ownFileStatus = %q, failed=%v", status, failed)
 	}
 }
+
+// 图片自动接收：默认 2MB 上限，普通文件仍只认自己的阈值；
+// 「图片也要手动接收」打开后图片不再有独立阈值。
+func TestAutoAcceptLimit(t *testing.T) {
+	feature := &Feature{}
+	feature.autoAccept.Store(0)
+	feature.autoAcceptImage.Store(2 << 20)
+
+	image := Message{Kind: MsgKindImage, File: &FileMeta{Size: 2 << 20}}
+	file := Message{Kind: MsgKindFile, File: &FileMeta{Size: 2 << 20}}
+
+	if got := feature.autoAcceptLimit(image); got != 2<<20 {
+		t.Fatalf("图片阈值 = %d，期望 2MB", got)
+	}
+	if got := feature.autoAcceptLimit(file); got != 0 {
+		t.Fatalf("普通文件阈值 = %d，期望 0（手动）", got)
+	}
+
+	// 文件阈值更大时图片跟着放宽。
+	feature.autoAccept.Store(10 << 20)
+	if got := feature.autoAcceptLimit(image); got != 10<<20 {
+		t.Fatalf("图片阈值应当取较大者，得到 %d", got)
+	}
+
+	// 关掉自动接收图片：图片回到普通文件阈值。
+	feature.imagesManual.Store(true)
+	if got := feature.autoAcceptLimit(image); got != 10<<20 {
+		t.Fatalf("手动模式下图片阈值应等于文件阈值，得到 %d", got)
+	}
+	feature.autoAccept.Store(0)
+	if got := feature.autoAcceptLimit(image); got != 0 {
+		t.Fatalf("手动模式且文件阈值为 0 时不应自动接收，得到 %d", got)
+	}
+}
+
+// 默认配置必须带上 2MB 的图片阈值，且老配置（无字段）读出来也是 2MB。
+func TestDefaultImageAutoAccept(t *testing.T) {
+	if got := DefaultConfig().AutoAcceptImageMB; got != 2 {
+		t.Fatalf("默认图片阈值 = %d，期望 2", got)
+	}
+	legacy := Config{}.WithDefaults()
+	if legacy.AutoAcceptImageMB != 2 {
+		t.Fatalf("老配置归一化后 = %d，期望 2", legacy.AutoAcceptImageMB)
+	}
+	if legacy.ImagesManual {
+		t.Fatal("老配置不能默认成「图片也要手动接收」")
+	}
+}

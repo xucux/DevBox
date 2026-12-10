@@ -19,6 +19,14 @@ var I18n embed.FS
 //go:embed update-pubkey.txt
 var UpdatePubKey string
 
+// AppIcon 是主程序图标（1024×1024 像素画）。
+//
+// 运行期只有托盘要用它：托盘图标必须是主 logo 的缩略版，另画一套会与窗口/安装包
+// 图标对不上。viva.toml 的 icon 指同一份文件。
+//
+//go:embed app-icon.png
+var AppIcon []byte
+
 // Manual 是 assets/manual/<category>.json 速查手册。
 //
 //go:embed manual/*.json

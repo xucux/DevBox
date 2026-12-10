@@ -10,6 +10,7 @@ import (
 	"github.com/vivaui/viva/ui"
 	mdview "github.com/vivaui/viva/ui/markdown"
 
+	"github.com/xucux/devbox/internal/core"
 	updatecore "github.com/xucux/devbox/internal/core/update"
 	"github.com/xucux/devbox/internal/kit"
 )
@@ -82,6 +83,8 @@ func (s *Shell) updatePane(c ui.C) {
 		}
 	})
 
+	s.updateProxyView(c)
+
 	switch s.updState {
 	case updateChecking:
 		ui.Text(c, i18n.T("settings.update.checking")).FontSize(11).Muted()
@@ -106,6 +109,130 @@ func (s *Shell) updatePane(c ui.C) {
 			}
 		})
 	}
+}
+
+// updateProxyView 是「网络代理」一行：三选模式 + 自定义地址。
+//
+// 只作用于更新链路（检查 feed 与下载安装包）；改完即生效，不要求点「检查更新」。
+// 地址非法时保留错误提示、不写配置——静默回落会让用户以为代理已生效。
+func (s *Shell) updateProxyView(c ui.C) {
+	i18n := s.deps.I18n
+	theme := c.Theme()
+
+	// 一行放标签 + 三选，说明折到下一行：弹窗固定高度，纵向每省 20px 都值钱。
+	choices := []string{core.UpdateProxySystem, core.UpdateProxyNone, "manual"}
+	mode := s.proxyMode
+	ui.Row(c).FillWidth().Items(ui.Center).Gap(12).PadTop(10).Children(func() {
+		ui.Text(c, i18n.T("settings.update.proxy")).FontSize(13).Grow(1)
+		choice := ui.Choice(c, &mode, choices, func(value string) string {
+			switch value {
+			case core.UpdateProxyNone:
+				return i18n.T("settings.update.proxyNone")
+			case "manual":
+				return i18n.T("settings.update.proxyManual")
+			default:
+				return i18n.T("settings.update.proxySystem")
+			}
+		}).Width(280)
+		if choice.Changed() && mode != s.proxyMode {
+			s.setProxyMode(mode)
+		}
+	})
+	ui.Text(c, i18n.T("settings.update.proxyHint")).FontSize(11).Muted()
+
+	if s.proxyMode != "manual" {
+		return
+	}
+
+	before := s.proxyURL
+	ui.TextField(c.KeyInt(keyUpdateProxy), &s.proxyURL, "",
+		i18n.T("settings.update.proxyPlaceholder")).FillWidth().PadTop(6)
+	if s.proxyURL != before {
+		s.applyProxyText()
+	}
+	if s.proxyErr != "" {
+		ui.Text(c, s.proxyErr).FontSize(11).Color(theme.Danger).PadTop(4)
+	}
+}
+
+// initUpdateProxy 把配置里的归一化值还原成界面状态。
+func (s *Shell) initUpdateProxy(raw string) {
+	value, err := core.NormalizeUpdateProxy(raw)
+	if err != nil {
+		// 配置里存了非法值（手改 config.json）：当作跟随系统，避免更新彻底不可用。
+		value = core.UpdateProxySystem
+	}
+	s.proxy = value
+	switch value {
+	case core.UpdateProxySystem:
+		s.proxyMode = core.UpdateProxySystem
+		s.proxyURL = ""
+	case core.UpdateProxyNone:
+		s.proxyMode = core.UpdateProxyNone
+		s.proxyURL = ""
+	default:
+		s.proxyMode = "manual"
+		s.proxyURL = value
+	}
+}
+
+// setProxyMode 切换代理模式：跟随系统/不使用立即生效，自定义等地址合法再落盘。
+func (s *Shell) setProxyMode(mode string) {
+	switch mode {
+	case core.UpdateProxyNone:
+		s.proxyMode = core.UpdateProxyNone
+		s.proxyErr = ""
+		s.applyUpdateProxy(core.UpdateProxyNone)
+	case "manual":
+		s.proxyMode = "manual"
+		s.proxyErr = ""
+		// 从 system/none 切到自定义时输入框还是空的：先不写配置，等用户填地址。
+		if s.proxyURL == "" {
+			s.invalidate()
+			return
+		}
+		s.applyProxyText()
+	default:
+		s.proxyMode = core.UpdateProxySystem
+		s.proxyErr = ""
+		s.applyUpdateProxy(core.UpdateProxySystem)
+	}
+}
+
+// applyProxyText 校验输入框里的地址，合法才写配置。
+func (s *Shell) applyProxyText() {
+	value, err := core.NormalizeUpdateProxy(s.proxyURL)
+	if err != nil {
+		s.proxyErr = err.Error()
+		s.invalidate()
+		return
+	}
+	if value == core.UpdateProxySystem || value == core.UpdateProxyNone {
+		// 输入框里填了 "system"/"none" 这类关键字：按语义处理，不当地址。
+		s.proxyErr = ""
+		s.applyUpdateProxy(value)
+		return
+	}
+	s.proxyErr = ""
+	s.applyUpdateProxy(value)
+}
+
+// applyUpdateProxy 落盘代理设置并清掉旧设置下的检查结果。
+func (s *Shell) applyUpdateProxy(value string) {
+	if value == s.proxy {
+		s.invalidate()
+		return
+	}
+	s.proxy = value
+	if s.deps.OnUpdateProxy != nil {
+		s.deps.OnUpdateProxy(value)
+	}
+	s.updater = nil
+	s.updRelease = nil
+	s.updState = updateIdle
+	s.updErr = ""
+	s.updProgress = 0
+	s.invalidate()
 }
 
 // updateReleaseView 展示新版本信息、更新说明与操作按钮。
@@ -244,9 +371,9 @@ func (s *Shell) checkUpdate(auto bool) {
 // newUpdater 走真实实现或测试注入的后端。
 func (s *Shell) newUpdater() (UpdateBackend, error) {
 	if s.deps.NewUpdateBackend != nil {
-		return s.deps.NewUpdateBackend(s.deps.Version, s.betaUpdates)
+		return s.deps.NewUpdateBackend(s.deps.Version, s.betaUpdates, s.proxy)
 	}
-	return updatecore.New(s.deps.Version, s.betaUpdates)
+	return updatecore.New(s.deps.Version, s.betaUpdates, s.proxy)
 }
 
 // showUpdateToast 弹出「可更新」通知；点「查看」会打开更新弹窗。

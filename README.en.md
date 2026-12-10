@@ -68,7 +68,7 @@ All data stays local: no accounts, no cloud sync. WebDAV backup is opt-in and on
 - **Recommended software**: a Markdown-backed app list that can refresh from a remote URL.
 - **Backup**: WebDAV upload / restore with a fixed allowlist and a new / overwrite / skip preview before restoring.
 - **Desktop integration**: system tray, single-instance lock, launch at login (off by default), global `Ctrl+Alt+N` for the mini panel.
-- **UI**: Chinese and English, light and dark mode, four palettes (mono / DeepSeek / Claude / NVIDIA) — all driven by theme tokens, no hard-coded colors in pages.
+- **UI**: Chinese and English, light and dark mode, five palettes (mono / mint / DeepSeek / Claude / NVIDIA) — all driven by theme tokens, no hard-coded colors in pages.
 
 ---
 
@@ -102,7 +102,7 @@ All data stays local: no accounts, no cloud sync. WebDAV backup is opt-in and on
   <img src="docs/screenshots/settings-light.png" width="320" alt="Light theme" />
   <img src="docs/screenshots/settings-dark.png" width="320" alt="Dark theme" />
   <br />
-  <sub>Mini sticky panel (adjustable opacity, remembers its position) · light/dark × four palettes, with explicit three-layer surfaces (canvas / page / card)</sub>
+  <sub>Mini sticky panel (adjustable opacity, remembers its position) · light/dark × five palettes, with explicit three-layer surfaces (canvas / page / card)</sub>
 </p>
 
 ---

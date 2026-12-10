@@ -119,6 +119,8 @@ func (f *Feature) imagePreviewModal(c ui.C) {
 
 func (f *Feature) applyTransferSettings() {
 	f.autoAccept.Store(int64(f.cfg.AutoAcceptMB) << 20)
+	f.autoAcceptImage.Store(int64(f.cfg.AutoAcceptImageMB) << 20)
+	f.imagesManual.Store(f.cfg.ImagesManual)
 	f.downloadDir.Store(strings.TrimSpace(f.cfg.DownloadDir))
 }
 
@@ -314,8 +316,11 @@ func fileWireMessage(msg Message) Message {
 }
 
 // autoAcceptFile 在收到文件消息后按阈值决定是否自动拉取。
+//
+// 普通文件只看「自动接收小于（MB）」；图片另有一条默认 2MB 的阈值——
+// 聊天里最常发的是截图，还要点一次「接收」才能看到图，体验上是断的。
 func (f *Feature) autoAcceptFile(msg Message) {
-	threshold := f.autoAccept.Load()
+	threshold := f.autoAcceptLimit(msg)
 	if threshold <= 0 || msg.File == nil || msg.File.Size <= 0 || msg.File.Size > threshold {
 		return
 	}
@@ -323,6 +328,20 @@ func (f *Feature) autoAcceptFile(msg Message) {
 		return
 	}
 	f.startReceiving(msg)
+}
+
+// autoAcceptLimit 返回这条消息的自动接收阈值（字节）；0 表示必须手动点接收。
+//
+// 图片阈值只在「图片也要手动接收」关闭时生效，且取两条阈值的较大者：
+// 用户把普通文件阈值设到 10MB 时，图片也按 10MB 走，而不是被 2MB 卡住。
+func (f *Feature) autoAcceptLimit(msg Message) int64 {
+	threshold := f.autoAccept.Load()
+	if msg.Kind == MsgKindImage && !f.imagesManual.Load() {
+		if imageLimit := f.autoAcceptImage.Load(); imageLimit > threshold {
+			threshold = imageLimit
+		}
+	}
+	return threshold
 }
 
 // startReceiving 创建 .part、请求发送方从已有偏移继续。

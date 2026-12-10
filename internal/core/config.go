@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -36,6 +37,55 @@ type UpdateConfig struct {
 	// SkippedVersion 是用户点过「跳过此版本」的版本；自动检查不再提示它，
 	// 手动检查仍然可以看到。
 	SkippedVersion string `json:"skippedVersion,omitempty"`
+	// Proxy 是检查更新与下载更新包时使用的代理：
+	//
+	//	""/"system"  跟随系统（读 HTTP_PROXY/HTTPS_PROXY，等于历史行为）
+	//	"none"       不使用任何代理（内网直连、抓包排查）
+	//	"<url>"      http://、https:// 或 socks5://[user:pass@]host:port
+	//
+	// 只影响更新链路，不动其它网络请求——用户设代理通常就是为了更新这一个动作。
+	Proxy string `json:"proxy,omitempty"`
+}
+
+// 更新代理的三种取值语义；空串等价 system。
+const (
+	UpdateProxySystem = "system"
+	UpdateProxyNone   = "none"
+)
+
+// NormalizeUpdateProxy 校验并归一化更新代理设置。
+//
+// 返回值可直接落盘：空串/system → "system"，none → "none"，合法 URL 原样
+// （socks5h 归一化成 Go 的 Transport 认识的 socks5）。非法输入返回错误，
+// 由界面显示——绝不静默回落成「不使用代理」，否则用户会以为设置在生效。
+func NormalizeUpdateProxy(raw string) (string, error) {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return UpdateProxySystem, nil
+	}
+	switch strings.ToLower(value) {
+	case UpdateProxySystem:
+		return UpdateProxySystem, nil
+	case UpdateProxyNone:
+		return UpdateProxyNone, nil
+	}
+	parsed, err := url.Parse(value)
+	if err != nil {
+		return "", fmt.Errorf("代理地址无法解析: %w", err)
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	switch scheme {
+	case "http", "https":
+	case "socks5", "socks5h":
+		// Go 的 http.Transport 只认 socks5；socks5h（远端解析 DNS）行为一致。
+		parsed.Scheme = "socks5"
+	default:
+		return "", fmt.Errorf("代理只支持 http/https/socks5，当前是 %q", parsed.Scheme)
+	}
+	if parsed.Host == "" || parsed.Port() == "" {
+		return "", fmt.Errorf("代理地址必须带主机与端口，例如 socks5://127.0.0.1:1080")
+	}
+	return parsed.String(), nil
 }
 
 // AIChat 的调用模式。

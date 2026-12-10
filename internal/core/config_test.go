@@ -193,14 +193,14 @@ func TestAIChatSurvivesReload(t *testing.T) {
 	cfg := Default()
 	raw, _ := json.Marshal(map[string]any{"version": "1.1"})
 	cfg.AIChat.Providers = []AIProvider{{
-		ID:      "p1",
-		Slug:    "deepseek",
-		Name:    "DeepSeek",
-		Type:    AIProtocolOpenAI,
-		BaseURL: "https://api.deepseek.com",
-		KeyRef:  "deepseek",
-		Enabled: true,
-		Models:  []AIModel{{ID: "deepseek-chat", Name: "DeepSeek Chat", Stream: true}},
+		ID:       "p1",
+		Slug:     "deepseek",
+		Name:     "DeepSeek",
+		Type:     AIProtocolOpenAI,
+		BaseURL:  "https://api.deepseek.com",
+		KeyRef:   "deepseek",
+		Enabled:  true,
+		Models:   []AIModel{{ID: "deepseek-chat", Name: "DeepSeek Chat", Stream: true}},
 		ICodeRaw: raw,
 	}}
 	cfg.AIChat.LastProviderID = "p1"
@@ -222,5 +222,39 @@ func TestAIChatSurvivesReload(t *testing.T) {
 	}
 	if len(got.Providers[0].ICodeRaw) == 0 {
 		t.Fatal("ICodeRaw 未保留")
+	}
+}
+
+// 更新代理：三种取值语义必须归一化得能直接落盘，非法输入不能被当成合法。
+func TestNormalizeUpdateProxy(t *testing.T) {
+	ok := []struct{ in, want string }{
+		{"", UpdateProxySystem},
+		{"   ", UpdateProxySystem},
+		{"system", UpdateProxySystem},
+		{"NONE", UpdateProxyNone},
+		{"http://127.0.0.1:7890", "http://127.0.0.1:7890"},
+		{"socks5://127.0.0.1:1080", "socks5://127.0.0.1:1080"},
+		{"socks5h://user:pass@10.0.0.1:1080", "socks5://user:pass@10.0.0.1:1080"},
+	}
+	for _, tc := range ok {
+		got, err := NormalizeUpdateProxy(tc.in)
+		if err != nil {
+			t.Fatalf("%q 应当合法: %v", tc.in, err)
+		}
+		if got != tc.want {
+			t.Fatalf("%q → %q，期望 %q", tc.in, got, tc.want)
+		}
+	}
+
+	bad := []string{
+		"ftp://127.0.0.1:21",
+		"http://127.0.0.1", // 缺端口
+		"127.0.0.1:7890",   // 缺 scheme
+		"http://",
+	}
+	for _, in := range bad {
+		if _, err := NormalizeUpdateProxy(in); err == nil {
+			t.Fatalf("%q 应当被拒绝", in)
+		}
 	}
 }

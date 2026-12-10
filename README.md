@@ -68,7 +68,7 @@ DevBox 是一个 Windows / Linux 桌面端开发者工具箱：单进程、原�
 - **推荐软件**：本地 Markdown 承载的软件清单，可切换远程地址拉取更新。
 - **备份**：WebDAV 上传 / 还原，按固定白名单打包，还原前给出「新增 / 覆盖 / 跳过」预览。
 - **桌面集成**：系统托盘、单实例互斥、开机自启（默认关闭）、`Ctrl+Alt+N` 全局唤出迷你面板。
-- **界面**：中英双语、明暗主题、四套配色（黑白 / DeepSeek / Claude / NVIDIA），全部使用主题令牌，无页面写死颜色。
+- **界面**：中英双语、明暗主题、五套配色（黑白 / 薄荷 / DeepSeek / Claude / NVIDIA），全部使用主题令牌，无页面写死颜色。
 
 ---
 
@@ -102,7 +102,7 @@ DevBox 是一个 Windows / Linux 桌面端开发者工具箱：单进程、原�
   <img src="docs/screenshots/settings-light.png" width="320" alt="浅色主题" />
   <img src="docs/screenshots/settings-dark.png" width="320" alt="深色主题" />
   <br />
-  <sub>迷你便签面板（可调透明度 / 记忆位置） · 明暗模式 × 四套配色，均为显式三层背景（canvas / page / card）</sub>
+  <sub>迷你便签面板（可调透明度 / 记忆位置） · 明暗模式 × 五套配色，均为显式三层背景（canvas / page / card）</sub>
 </p>
 
 ---

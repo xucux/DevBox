@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/vivaui/viva/gfx"
 )
 
 func TestPickerAllows(t *testing.T) {
@@ -254,5 +256,65 @@ func TestImageOnlyPickerFiltersAndRejects(t *testing.T) {
 	imagePicker.mu.Unlock()
 	if picked != "" || notice != imagePicker.labels.NotImage || !open {
 		t.Fatalf("picked = %q, notice = %q, open = %v", picked, notice, open)
+	}
+}
+
+// 缩略图：长边必须收到 128 以内，损坏/伪装成图片的文件直接返回 nil。
+func TestDecodePickerThumb(t *testing.T) {
+	dir := t.TempDir()
+	bigPath := filepath.Join(dir, "big.png")
+	img := image.NewNRGBA(image.Rect(0, 0, 640, 320))
+	for y := 0; y < 320; y++ {
+		for x := 0; x < 640; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{uint8(x % 255), uint8(y % 255), 200, 255})
+		}
+	}
+	file, err := os.Create(bigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(file, img); err != nil {
+		t.Fatal(err)
+	}
+	_ = file.Close()
+
+	thumb := decodePickerThumb(bigPath, thumbDecodePixels)
+	if thumb == nil {
+		t.Fatal("应当能解码出缩略图")
+	}
+	if thumb.Width > thumbDecodePixels || thumb.Height > thumbDecodePixels {
+		t.Fatalf("缩略图尺寸 %dx%d 超过上限 %d", thumb.Width, thumb.Height, thumbDecodePixels)
+	}
+	if thumb.Width*3 != thumb.Height*6 {
+		t.Fatalf("缩略图应保持 2:1 宽高比，得到 %dx%d", thumb.Width, thumb.Height)
+	}
+
+	badPath := filepath.Join(dir, "fake.png")
+	if err := os.WriteFile(badPath, []byte("not an image"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if bitmap := decodePickerThumb(badPath, thumbDecodePixels); bitmap != nil {
+		t.Fatal("损坏文件不应生成缩略图")
+	}
+}
+
+// 开关缩略图会清缓存；关闭后不再生成。
+func TestToggleThumbsResetsCache(t *testing.T) {
+	p := &filePickerState{selected: -1, picked: map[string]bool{}}
+	entries := []pickerEntry{{Name: "a.png", Path: "a.png"}}
+	p.toggleThumbs(entries)
+	if !p.thumbsOn() {
+		t.Fatal("第一次切换应当打开缩略图")
+	}
+	p.thumbMu.Lock()
+	p.thumbSet = map[string]*gfx.Bitmap{"a.png": {Width: 1, Height: 1}}
+	p.thumbMu.Unlock()
+
+	p.toggleThumbs(entries)
+	if p.thumbsOn() {
+		t.Fatal("第二次切换应当关闭缩略图")
+	}
+	if p.thumbFor("a.png") != nil {
+		t.Fatal("切换时应当清掉缩略图缓存")
 	}
 }

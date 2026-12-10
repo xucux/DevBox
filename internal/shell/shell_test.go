@@ -226,7 +226,7 @@ func TestAutoUpdateShowsToastAndDialog(t *testing.T) {
 		Description: "### 新功能\n\n- 一条说明",
 	}
 	sh, driver, _ := openWith(t, func(deps *shell.Deps) {
-		deps.NewUpdateBackend = func(string, bool) (shell.UpdateBackend, error) {
+		deps.NewUpdateBackend = func(string, bool, string) (shell.UpdateBackend, error) {
 			return fakeUpdater{release: release}, nil
 		}
 	})
@@ -263,7 +263,7 @@ func TestSkipUpdateVersion(t *testing.T) {
 	release := &updatecore.Release{Version: "9.9.9", Date: time.Now(), Description: "### 新功能\n\n- 一条说明"}
 	skipped := ""
 	sh, driver, _ := openWith(t, func(deps *shell.Deps) {
-		deps.NewUpdateBackend = func(string, bool) (shell.UpdateBackend, error) {
+		deps.NewUpdateBackend = func(string, bool, string) (shell.UpdateBackend, error) {
 			return fakeUpdater{release: release}, nil
 		}
 		deps.OnSkipVersion = func(version string) { skipped = version }

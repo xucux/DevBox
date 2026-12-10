@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"runtime"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ import (
 	vivaupdate "github.com/vivaui/viva/update"
 
 	"github.com/xucux/devbox/assets"
+	"github.com/xucux/devbox/internal/core"
 )
 
 const (
@@ -67,8 +69,9 @@ type Manager struct {
 	httpClient *http.Client
 }
 
-// New 构造更新客户端：beta 决定拉稳定 feed 还是测试 feed。
-func New(current string, beta bool) (*Manager, error) {
+// New 构造更新客户端：beta 决定拉稳定 feed 还是测试 feed，
+// proxy 是 core.UpdateConfig.Proxy 的取值（system/none/代理 URL）。
+func New(current string, beta bool, proxy string) (*Manager, error) {
 	key, err := vivaupdate.ParsePublicKey(assets.UpdatePubKey)
 	if err != nil {
 		return nil, fmt.Errorf("内置更新公钥无效: %w", err)
@@ -77,35 +80,71 @@ func New(current string, beta bool) (*Manager, error) {
 	if beta {
 		channel, feedURL = "beta", betaFeedURL
 	}
+	transport, err := proxyTransport(proxy)
+	if err != nil {
+		return nil, err
+	}
+	httpClient := &http.Client{
+		Transport: transport,
+		Timeout:   feedTimeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if req.URL.Scheme != "https" {
+				return fmt.Errorf("更新地址必须使用 HTTPS")
+			}
+			if len(via) >= 10 {
+				return errors.New("重定向次数过多")
+			}
+			return nil
+		},
+	}
 	client, err := vivaupdate.New(vivaupdate.Config{
 		FeedURL:    feedURL,
 		PublicKeys: []ed25519.PublicKey{key},
 		App:        AppID,
 		Channel:    channel,
 		Current:    current,
+		// 下载资产走同一个 Transport：代理配置必须覆盖「检查 + 下载」两段，
+		// 只给 feed 设代理会出现「能检查到新版本、下载却超时」的半吊子状态。
+		HTTP: httpClient,
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &Manager{
-		current: current,
-		channel: channel,
-		feedURL: feedURL,
-		keys:    []ed25519.PublicKey{key},
-		client:  client,
-		httpClient: &http.Client{
-			Timeout: feedTimeout,
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				if req.URL.Scheme != "https" {
-					return fmt.Errorf("更新地址必须使用 HTTPS")
-				}
-				if len(via) >= 10 {
-					return errors.New("重定向次数过多")
-				}
-				return nil
-			},
-		},
+		current:    current,
+		channel:    channel,
+		feedURL:    feedURL,
+		keys:       []ed25519.PublicKey{key},
+		client:     client,
+		httpClient: httpClient,
 	}, nil
+}
+
+// proxyTransport 按代理设置构造 Transport 的代理函数。
+//
+// 三种取值：
+//   - system（空串）：Proxy=nil，走 Go 默认的 HTTP_PROXY/HTTPS_PROXY；
+//   - none：显式返回 nil，任何请求都不走代理（含环境变量里配的）；
+//   - URL：http/https/socks5 交给 net/http 自己分发（它对 socks5 有内建支持）。
+func proxyTransport(proxy string) (*http.Transport, error) {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	value, err := core.NormalizeUpdateProxy(proxy)
+	if err != nil {
+		return nil, err
+	}
+	switch value {
+	case core.UpdateProxySystem:
+		// 保持默认：Transport.Proxy 未设置时读环境变量。
+	case core.UpdateProxyNone:
+		transport.Proxy = func(*http.Request) (*url.URL, error) { return nil, nil }
+	default:
+		parsed, parseErr := url.Parse(value)
+		if parseErr != nil {
+			return nil, fmt.Errorf("更新代理地址无效: %w", parseErr)
+		}
+		transport.Proxy = http.ProxyURL(parsed)
+	}
+	return transport, nil
 }
 
 // Channel 返回当前通道（stable / beta），供界面显示。

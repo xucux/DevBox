@@ -3,11 +3,14 @@ package notes
 import (
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 	mdview "github.com/vivaui/viva/ui/markdown"
 
@@ -112,24 +115,7 @@ func (f *Feature) View(c ui.C) {
 		ui.Divider(c)
 
 		ui.Column(c).Grow(1).FillHeight().Children(func() {
-			ui.Row(c).FillWidth().PadX(16).PadY(10).Gap(8).Items(ui.Center).Children(func() {
-				ui.Text(c, f.activeTitle()).FontSize(14).Bold()
-				ui.Text(c, f.statusText()).FontSize(11).Muted()
-				ui.Spacer(c)
-				if f.active != "" {
-					if ui.Button(c, i18n.T("notes.rename")).Outline().Clicked() {
-						f.openRenameDialog()
-					}
-				}
-				label := i18n.T("notes.preview")
-				if f.preview {
-					label = i18n.T("notes.edit")
-				}
-				if ui.Button(c, label).Outline().Clicked() {
-					f.preview = !f.preview
-					f.clearSelection()
-				}
-			})
+			f.header(c)
 			ui.Divider(c)
 
 			if f.conflict {
@@ -148,11 +134,11 @@ func (f *Feature) View(c ui.C) {
 			if f.err != "" {
 				ui.Text(c, f.err).FontSize(12).Muted().Pad(16)
 			} else if f.active == "" {
-				ui.Text(c, i18n.T("notes.empty")).FontSize(13).Muted().Pad(24)
+				f.emptyState(c)
 			} else if f.preview {
 				f.previewView(c)
 			} else {
-				ui.Column(c).Grow(1).FillWidth().Pad(16).Children(func() {
+				ui.Column(c).Grow(1).FillWidth().PadX(28).PadY(20).Children(func() {
 					ui.TextArea(c, &f.draft, "", i18n.T("notes.placeholder")).FillWidth().Grow(1)
 				})
 			}
@@ -170,26 +156,38 @@ func (f *Feature) View(c ui.C) {
 }
 
 // list 声明左侧笔记列表。
+//
+// 排布参考 motty：顶部是「标题 + 条数 + 新建」一行，搜索框独占一行，
+// 分组标题带计数，行内标题左、相对时间右。新建按钮用实心主色——它是这一屏
+// 唯一的主动作，描边按钮在浅色列表里根本跳不出来。
 func (f *Feature) list(c ui.C) {
 	i18n := f.deps.I18n
 	theme := c.Theme()
 
-	ui.Column(c).Width(260).FillHeight().Pad(12).Gap(6).Background(theme.Card).Children(func() {
-		ui.Row(c).Gap(6).Children(func() {
-			ui.TextField(c, &f.query, "", i18n.T("notes.search")).FillWidth().Grow(1)
-			if ui.Button(c, i18n.T("notes.new")).Outline().Clicked() {
+	ui.Column(c).Width(288).FillHeight().Pad(12).Gap(8).Background(theme.Card).Children(func() {
+		ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+			ui.Text(c, i18n.T("notes.title")).FontSize(15).Bold()
+			ui.Text(c, strconv.Itoa(len(f.notes))).FontSize(11).Muted()
+			ui.Spacer(c)
+			if ui.Button(c, i18n.T("notes.new")).Icon(kit.IconActionFile).Small().Clicked() {
 				f.create()
 			}
 		})
 
+		ui.TextField(c, &f.query, "", i18n.T("notes.search")).FillWidth()
+
 		visible := f.filtered()
 		if len(visible) == 0 {
-			ui.Text(c, i18n.T("notes.empty")).FontSize(12).Muted().PadTop(12)
+			ui.Column(c).Grow(1).FillWidth().PadTop(24).Gap(6).Items(ui.Center).Children(func() {
+				ui.Icon(c, kit.IconEmptyInbox).Size(28, 28).Color(theme.MutedForeground)
+				ui.Text(c, i18n.T("notes.empty")).FontSize(12).Muted()
+			})
 			return
 		}
 
 		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 			lastGroup := "\x00"
+			counts := f.groupCounts(visible)
 			for idx, note := range visible {
 				if note.Group != lastGroup {
 					lastGroup = note.Group
@@ -197,29 +195,143 @@ func (f *Feature) list(c ui.C) {
 					if label == "" {
 						label = i18n.T("notes.rootGroup")
 					}
-					ui.Text(c, label).FontSize(10).Muted().PadTop(8)
+					ui.Row(cc2(c, idx)).FillWidth().PadTop(10).PadBottom(2).Gap(6).Items(ui.Center).Children(func() {
+						ui.Text(cc2(c, idx), label).FontSize(10).Muted()
+						ui.Text(cc2(c, idx), strconv.Itoa(counts[note.Group])).FontSize(10).Muted()
+					})
 				}
 
 				cc := c.KeyInt(idx)
-				title := note.Title
-				row := ui.Row(cc).FillWidth().PadX(8).PadY(6).Radius(6).
-					Hit(ui.ID(cc), title).
+				selected := note.Rel == f.active
+				row := ui.Row(cc).FillWidth().PadY(6).PadRight(8).Radius(6).Gap(8).Items(ui.Center).
+					Hit(ui.ID(cc), note.Title).
 					Hover(ui.Look{}.Background(theme.Hover))
-				if note.Rel == f.active {
+				if selected {
 					row = row.Background(theme.Secondary)
 				}
 				if row.Clicked() {
 					f.open(note.Rel)
 				}
 				row.Children(func() {
-					text := ui.Text(cc, title).FontSize(13)
-					if note.Rel == f.active {
-						text = text.Bold()
+					// 选中行左侧的主色竖条：列表宽、行多时，靠底色分辨选中态不够快。
+					// 未选中时画一条全透明竖条占位，避免选中/未选中之间文字横向跳动。
+					bar := gfx.Color{}
+					if selected {
+						bar = theme.Primary
 					}
+					ui.Row(cc).Width(3).Height(16).Radius(1.5).Background(bar)
+					ui.Text(cc, note.Title).FontSize(13).Grow(1).Ellipsis()
+					ui.Text(cc, noteTimeLabel(i18n, note.ModTime)).FontSize(10).Muted()
 				})
 			}
 		})
 	})
+}
+
+// cc2 给分组标题生成稳定的 Key：分组标题不是循环里的叶子，但它和行共用 idx，
+// 加一个后缀避免与行抢名字。
+func cc2(c ui.C, idx int) ui.C { return c.Key("notes.group." + strconv.Itoa(idx)) }
+
+// groupCounts 统计每个分组下的条数，分组标题右侧显示。
+func (f *Feature) groupCounts(notes []Note) map[string]int {
+	counts := make(map[string]int, len(notes))
+	for _, note := range notes {
+		counts[note.Group]++
+	}
+	return counts
+}
+
+// header 是内容区顶部：分组/文件名 + 保存状态 + 重命名与预览切换。
+func (f *Feature) header(c ui.C) {
+	i18n := f.deps.I18n
+	theme := c.Theme()
+
+	ui.Row(c).FillWidth().PadX(20).PadY(10).Gap(8).Items(ui.Center).Children(func() {
+		ui.Column(c).Grow(1).Gap(1).Children(func() {
+			group, name := splitRel(f.active)
+			if group != "" {
+				ui.Text(c, group).FontSize(10).Muted().Ellipsis()
+			}
+			title := name
+			if title == "" {
+				title = i18n.T("notes.title")
+			}
+			ui.Text(c, title).FontSize(14).Bold().Ellipsis()
+		})
+		// 状态用圆点 + 文案：把「已保存」缩成一颗绿点，顶栏才不会喧宾夺主。
+		ui.Row(c).Size(6, 6).Radius(3).Background(f.statusColor(theme))
+		ui.Text(c, f.statusText()).FontSize(11).Muted()
+		if f.active != "" {
+			if ui.Button(c, i18n.T("notes.rename")).Outline().Small().Clicked() {
+				f.openRenameDialog()
+			}
+		}
+		label := i18n.T("notes.preview")
+		if f.preview {
+			label = i18n.T("notes.edit")
+		}
+		if ui.Button(c, label).Outline().Small().Clicked() {
+			f.preview = !f.preview
+			f.clearSelection()
+		}
+	})
+}
+
+// statusColor 返回保存状态对应的语义色。
+func (f *Feature) statusColor(theme *gfx.Theme) gfx.Color {
+	switch {
+	case f.conflict:
+		return theme.Danger
+	case f.draft != f.saved:
+		return theme.WarningColor()
+	default:
+		return theme.Success
+	}
+}
+
+// emptyState 是「没有打开任何笔记」的居中空态。
+func (f *Feature) emptyState(c ui.C) {
+	i18n := f.deps.I18n
+	theme := c.Theme()
+	ui.Column(c).Grow(1).FillWidth().Items(ui.Center).Gap(10).Children(func() {
+		ui.Icon(c, kit.IconNavNotes).Size(36, 36).Color(theme.MutedForeground)
+		ui.Text(c, i18n.T("notes.empty")).FontSize(13).Muted()
+		if ui.Button(c, i18n.T("notes.new")).Icon(kit.IconActionFile).Small().Clicked() {
+			f.create()
+		}
+	})
+}
+
+// splitRel 把「分组/文件名.md」拆成（分组, 文件名）。
+func splitRel(rel string) (string, string) {
+	if rel == "" {
+		return "", ""
+	}
+	group, name := path.Split(rel)
+	return strings.TrimSuffix(group, "/"), name
+}
+
+// noteTimeLabel 把修改时间压成列表里的短标签：今天给时分，昨天给「昨天」，
+// 更早给月日，跨年给年月日。列表宽 288，时间列最多占 64px。
+func noteTimeLabel(i18n *kit.I18n, t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	now := time.Now()
+	y, m, d := t.Date()
+	ny, nm, nd := now.Date()
+	today := time.Date(ny, nm, nd, 0, 0, 0, 0, now.Location())
+	day := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
+	switch {
+	case day.Equal(today):
+		return t.Format("15:04")
+	case day.Equal(today.AddDate(0, 0, -1)):
+		return i18n.T("notes.timeYesterday")
+	case y == ny:
+		return t.Format("01-02")
+	default:
+		return t.Format("2006-01-02")
+	}
 }
 
 // bootstrap 首次进入：扫目录、恢复上次打开的笔记。
@@ -457,14 +569,6 @@ func (f *Feature) filtered() []Note {
 		}
 	}
 	return out
-}
-
-// activeTitle 返回当前笔记的显示标题。
-func (f *Feature) activeTitle() string {
-	if f.active == "" {
-		return f.deps.I18n.T("notes.title")
-	}
-	return f.active
 }
 
 // statusText 返回保存状态文案。

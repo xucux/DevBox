@@ -42,17 +42,25 @@ type H5Config struct {
 
 // Config 是 lanchat/config.json 的根结构。
 type Config struct {
-	Version      int      `json:"version"`
-	Enabled      bool     `json:"enabled"`
-	Nickname     string   `json:"nickname"`
-	Visibility   string   `json:"visibility"`
-	AvatarFile   string   `json:"avatarFile,omitempty"`
-	TCPPort      int      `json:"tcpPort"`
-	UDPPort      int      `json:"udpPort"`
-	AutoAcceptMB int      `json:"autoAcceptMB"`
-	DownloadDir  string   `json:"downloadDir"`
-	H5           H5Config `json:"h5"`
-	Notify       bool     `json:"notify"`
+	Version      int    `json:"version"`
+	Enabled      bool   `json:"enabled"`
+	Nickname     string `json:"nickname"`
+	Visibility   string `json:"visibility"`
+	AvatarFile   string `json:"avatarFile,omitempty"`
+	TCPPort      int    `json:"tcpPort"`
+	UDPPort      int    `json:"udpPort"`
+	AutoAcceptMB int    `json:"autoAcceptMB"`
+	// ImagesManual 为真时图片也要手动接收；默认为假（≤ AutoAcceptImageMB 的图片自动拉取）。
+	//
+	// 反向命名（Manual 而不是 Auto）：旧配置没有这个字段，零值必须落在「自动接收」——
+	// 用户要的就是「图片不用点下载」。想全手动时打这个开关。
+	ImagesManual bool `json:"imagesManual"`
+	// AutoAcceptImageMB 是图片自动接收的体积上限（MB）；缺省 2，范围 1–64。
+	// 缺省即 2 是本次需求，不能写成「缺省 0」——0 会被当成关闭。
+	AutoAcceptImageMB int      `json:"autoAcceptImageMB"`
+	DownloadDir       string   `json:"downloadDir"`
+	H5                H5Config `json:"h5"`
+	Notify            bool     `json:"notify"`
 	// SoundAlert 控制收到消息时是否播放提示音；默认关闭。
 	SoundAlert bool `json:"soundAlert"`
 	// Aliases 是本地备注名：NodeID → 自定义昵称，只影响本机显示。
@@ -80,16 +88,21 @@ func Dir(root string) string { return filepath.Join(root, dirName) }
 // 不受这里影响。
 func DefaultConfig() Config {
 	return Config{
-		Version:     ConfigVersion,
-		Enabled:     true,
-		Visibility:  VisibilityNormal,
-		TCPPort:     DefaultTCPPort,
-		UDPPort:     DefaultUDPPort,
-		DownloadDir: defaultDownloadDir(),
-		H5:          H5Config{Port: DefaultH5Port},
-		Notify:      true,
+		Version:           ConfigVersion,
+		Enabled:           true,
+		Visibility:        VisibilityNormal,
+		TCPPort:           DefaultTCPPort,
+		UDPPort:           DefaultUDPPort,
+		AutoAcceptImageMB: DefaultAutoAcceptImageMB,
+		DownloadDir:       defaultDownloadDir(),
+		H5:                H5Config{Port: DefaultH5Port},
+		Notify:            true,
 	}
 }
+
+// DefaultAutoAcceptImageMB 是图片自动接收的默认上限：2MB 的原图在聊天里
+// 已经足够清楚，又不会让「有人发大图」变成磁盘写入风险。
+const DefaultAutoAcceptImageMB = 2
 
 // WithDefaults 归一化可见性、端口与下载目录。
 func (c Config) WithDefaults() Config {
@@ -112,6 +125,13 @@ func (c Config) WithDefaults() Config {
 	}
 	if c.AutoAcceptMB > 4096 {
 		c.AutoAcceptMB = 4096
+	}
+	// 图片上限缺省 2MB；显式填了更大的值就夹到 64MB，避免配置里塞进离谱数。
+	if c.AutoAcceptImageMB <= 0 {
+		c.AutoAcceptImageMB = DefaultAutoAcceptImageMB
+	}
+	if c.AutoAcceptImageMB > 64 {
+		c.AutoAcceptImageMB = 64
 	}
 	if strings.TrimSpace(c.DownloadDir) == "" {
 		c.DownloadDir = defaultDownloadDir()
