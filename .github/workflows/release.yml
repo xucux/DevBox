@@ -362,13 +362,19 @@ jobs:
           if rel=$(gh release view "$TAG" --json databaseId,url 2>/dev/null); then
             echo "已存在 Release：$rel"
           else
-            args=(--target "$GITHUB_SHA" --title "DevBox $TAG" --generate-notes --json databaseId,url)
-            # 建的时候就把标记定对：beta 抢占 releases/latest 会把稳定用户升上测试版
-            if [ "$PRE" = "true" ]; then args+=(--prerelease); fi
-            rel=$(gh release create "$TAG" "${args[@]}")
+            # gh release create 没有 --json 选项（那是 view 的参数），拿不到 id；
+            # 改用 REST API 直接创建：响应体就是完整 release JSON（含 id），
+            # 既不用按 tag 回查（有索引延迟），也一次拿到 id。
+            rel=$(gh api --method POST "repos/${GITHUB_REPOSITORY}/releases" \
+              -f tag_name="$TAG" \
+              -f target_commitish="$GITHUB_SHA" \
+              -f name="DevBox $TAG" \
+              -F generate_release_notes=true \
+              -F prerelease="$PRE")
             echo "新建 Release：$rel"
           fi
-          rid=$(printf '%s' "$rel" | jq -r '.databaseId')
+          # view 的输出字段叫 databaseId，REST API 的叫 id，两个来源都兼容
+          rid=$(printf '%s' "$rel" | jq -r '.databaseId // .id')
           case "$rid" in
             ''|null) echo "拿不到 release id，gh 输出：$rel" >&2; exit 1 ;;
           esac
@@ -392,15 +398,16 @@ jobs:
           if rel=$(gh release view beta --json databaseId,url 2>/dev/null); then
             echo "已有固定 beta Release：$rel"
           else
-            rel=$(gh release create beta \
-              --prerelease \
-              --target "$GITHUB_SHA" \
-              --title "DevBox beta feed" \
-              --notes "测试通道：这里的 latest.json 只被 channel=beta 的客户端读取，不对外分发安装包。" \
-              --json databaseId,url)
+            # 同上：gh release create 没有 --json，走 REST API 拿响应体里的 id
+            rel=$(gh api --method POST "repos/${GITHUB_REPOSITORY}/releases" \
+              -f tag_name="beta" \
+              -f target_commitish="$GITHUB_SHA" \
+              -f name="DevBox beta feed" \
+              -f body="测试通道：这里的 latest.json 只被 channel=beta 的客户端读取，不对外分发安装包。" \
+              -F prerelease=true)
             echo "新建固定 beta Release：$rel"
           fi
-          bid=$(printf '%s' "$rel" | jq -r '.databaseId')
+          bid=$(printf '%s' "$rel" | jq -r '.databaseId // .id')
           case "$bid" in
             ''|null) echo "拿不到 beta release id，gh 输出：$rel" >&2; exit 1 ;;
           esac
