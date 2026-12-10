@@ -71,6 +71,9 @@ type Deps struct {
 	Views map[string]View
 	// Unread 返回某个导航项（目前只有 lanchat）的未读数；可为 nil。
 	Unread func(id string) int
+	// ToggleMiniPanel 显示/收起迷你便签面板；为 nil 时标题栏不画该按钮
+	// （测试或平台建不出面板窗口时）。由 app.Boot 注入，外壳只管点击。
+	ToggleMiniPanel func()
 }
 
 // View 是内容区页面。feature 实现它即可注册到外壳；用接口而不是裸函数，

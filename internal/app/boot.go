@@ -326,6 +326,10 @@ func Boot(o Options) error {
 		}
 	}
 
+	// togglePanel 显示/收起迷你便签面板：先声明再赋实现，因为外壳的标题栏按钮
+	// 要引用它（Deps.ToggleMiniPanel），而面板窗口在 sh 之后才创建。
+	var togglePanel func()
+
 	sh := shell.New(shell.Deps{
 		I18n:           i18n,
 		ThemeID:        kit.NormalizeThemeID(o.Config.UI.Theme),
@@ -339,6 +343,12 @@ func Boot(o Options) error {
 		Invalidate:     invalidator.Invalidate,
 		AutoStart:      autoStart,
 		AutoStartErr:   autoStartErrText,
+		ToggleMiniPanel: func() {
+			// 面板没建出来（平台不支持/创建失败）时保持空操作。
+			if togglePanel != nil {
+				togglePanel()
+			}
+		},
 		SetAutoStart: func(enabled bool) error {
 			if err := platform.SetAutoStart(enabled); err != nil {
 				if o.Logger != nil {
@@ -414,7 +424,7 @@ func Boot(o Options) error {
 	handoff.SetNavigate(sh.Activate)
 
 	// togglePanel 在窗口线程上跑：隐藏前记下位置（D-06），显示时恢复置顶。
-	togglePanel := func() {
+	togglePanel = func() {
 		if panelWin == nil {
 			return
 		}
@@ -478,8 +488,22 @@ func Boot(o Options) error {
 				)
 			})
 		})
-		trayUnread := addTray(application, i18n, win, o.Logger, togglePanel, lanchatFeature.UnreadCount, func() {
-			openChat("")
+		trayUnread := addTray(application, trayDeps{
+			I18n:        i18n,
+			Win:         win,
+			Log:         o.Logger,
+			TogglePanel: togglePanel,
+			Unread:      lanchatFeature.UnreadCount,
+			OpenChat:    func() { openChat("") },
+			// 托盘菜单的「检查更新」：主窗口带出来并直接打开更新弹窗开始拉取
+			// （auto=false 的语义就是「用户主动检查」，结果留在弹窗里）。
+			// OnSelect 跑在事件循环线程上，与 show/openChat 同一条通路，可直接改界面状态。
+			CheckUpdate: func() {
+				win.Show()
+				_ = win.RequestAttention()
+				sh.CheckUpdate(false)
+			},
+			OpenRepo: sh.OpenProjectRepo,
 		})
 		// 未读变化时驱动托盘红点与闪烁；托盘不可用时 SetCount 自身是空操作。
 		lanchatFeature.SetUnreadChanged(trayUnread.SetCount)

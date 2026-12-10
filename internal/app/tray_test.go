@@ -1,9 +1,12 @@
 package app
 
 import (
+	"strings"
 	"testing"
 
 	vivaapp "github.com/vivaui/viva/app"
+
+	"github.com/xucux/devbox/internal/kit"
 )
 
 // 托盘图标必须是主 logo 的彩色缩略版：模板（Template=true）会被系统整块染色，
@@ -80,4 +83,83 @@ func isGray(icon vivaapp.StatusIcon, x, y int) bool {
 	idx := (y*icon.Size + x) * 4
 	r, g, b := int(icon.RGBA[idx]), int(icon.RGBA[idx+1]), int(icon.RGBA[idx+2])
 	return max(r, max(g, b))-min(r, min(g, b)) <= 6
+}
+
+// 托盘菜单：新增的「检查更新」「开源地址」要出现、要能真的调到注入的动作，
+// 且「退出」永远是最后一项（分隔线之后）。原生菜单点不到，所以只测条目与动作。
+func TestTrayMenuItemsAndActions(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var toggled, checked, opened int
+	deps := trayDeps{
+		I18n:        i18n,
+		TogglePanel: func() { toggled++ },
+		CheckUpdate: func() { checked++ },
+		OpenRepo:    func() { opened++ },
+	}
+
+	var tooltip string
+	items := buildTrayMenu(deps, 0, func(value string) { tooltip = value })
+	if tooltip != "DevBox" {
+		t.Fatalf("无未读时托盘提示应为 DevBox，实际 %q", tooltip)
+	}
+
+	byID := map[string]vivaapp.MenuItem{}
+	for idx, item := range items {
+		if item.ID != "" {
+			byID[item.ID] = item
+		}
+		if item.Title == "" && !item.Separator {
+			t.Fatalf("第 %d 项既无标题也不是分隔线", idx)
+		}
+	}
+	for _, id := range []string{"tray.show", "tray.hide", "tray.mini", "tray.check-update", "tray.repo", "tray.quit"} {
+		if _, ok := byID[id]; !ok {
+			t.Fatalf("托盘菜单缺少 %q（现有条目：%v）", id, items)
+		}
+	}
+	last := items[len(items)-1]
+	if last.ID != "tray.quit" {
+		t.Fatalf("最后一项应当是退出，实际 %+v", last)
+	}
+
+	byID["tray.mini"].OnSelect()
+	byID["tray.check-update"].OnSelect()
+	byID["tray.repo"].OnSelect()
+	if toggled != 1 || checked != 1 || opened != 1 {
+		t.Fatalf("动作没调对：mini=%d check=%d repo=%d", toggled, checked, opened)
+	}
+
+	// 有未读时多一条「局域网聊天 · n 条未读」，提示也带上条数。
+	withUnread := buildTrayMenu(trayDeps{
+		I18n:     i18n,
+		Unread:   func() int { return 3 },
+		OpenChat: func() {},
+	}, 3, func(value string) { tooltip = value })
+	found := false
+	for _, item := range withUnread {
+		if item.ID == "tray.lanchat-unread" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("有未读时缺少聊天引导项：%v", withUnread)
+	}
+	if !strings.Contains(tooltip, "3") {
+		t.Fatalf("未读提示应当带条数，实际 %q", tooltip)
+	}
+
+	// 两条可选动作都没注入时不留空分隔线（测试/降级路径）。
+	plain := buildTrayMenu(trayDeps{I18n: i18n}, 0, nil)
+	separators := 0
+	for _, item := range plain {
+		if item.Separator {
+			separators++
+		}
+	}
+	if separators != 1 {
+		t.Fatalf("没有可选动作时应当只剩退出前的分隔线，实际 %d 条", separators)
+	}
 }

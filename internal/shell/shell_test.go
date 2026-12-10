@@ -716,3 +716,30 @@ func TestContentScrollsUnderCustomTitlebar(t *testing.T) {
 		t.Fatalf("内容区没有滚动，offset = %g", view.offset)
 	}
 }
+
+// TestTitlebarMiniPanelButton 顶栏的「迷你便签」按钮要把点击交给装配层注入的开关
+// （与托盘「迷你便签」、全局快捷键 Ctrl+Alt+N 同一条通路）。
+func TestTitlebarMiniPanelButton(t *testing.T) {
+	opens := 0
+	_, driver, _ := openWith(t, func(d *shell.Deps) {
+		d.ToggleMiniPanel = func() { opens++ }
+	})
+	click(t, driver, "迷你便签 (Ctrl+Alt+N)")
+	if opens != 1 {
+		t.Fatalf("点一次迷你便签按钮应当打开面板一次，实际 %d 次", opens)
+	}
+	// 再点一次是同一条通路（面板自己决定显示还是收起）。
+	click(t, driver, "迷你便签 (Ctrl+Alt+N)")
+	if opens != 2 {
+		t.Fatalf("第二次点击也应当回调，实际 %d 次", opens)
+	}
+}
+
+// TestTitlebarMiniPanelHiddenWhenNoPanel 装配层没注入开关时（面板建不出来），
+// 顶栏不画这颗按钮——点了没反应比没有按钮更糟。
+func TestTitlebarMiniPanelHiddenWhenNoPanel(t *testing.T) {
+	_, driver, _ := openWith(t, nil)
+	if hasHit(driver, "迷你便签 (Ctrl+Alt+N)") {
+		t.Fatal("没有注入 ToggleMiniPanel 时不应出现迷你便签按钮")
+	}
+}

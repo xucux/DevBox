@@ -118,6 +118,8 @@ func openShell(t *testing.T, themeID kit.ThemeID, dark bool) *headless.Session {
 		Caps:       caps.Caps{MultiWindow: true, TransparentWindow: true, ElevatedLaunch: true},
 		Version:    "0.1.4",
 		OS:         "windows",
+		// 真实装配里由 app.Boot 注入；截图里也要在，否则顶栏少一颗按钮，目检会漏。
+		ToggleMiniPanel: func() {},
 		VersionHistory: []core.VersionEntry{
 			{
 				Version: "0.1.4",
@@ -135,7 +137,12 @@ func openShell(t *testing.T, themeID kit.ThemeID, dark bool) *headless.Session {
 	})
 
 	page := ui.NewPage(ui.PageConfig{View: sh.View, Theme: sh.Theme()})
-	cfg := ui.Configure(page, app.Config{Title: "DevBox", Width: 1180, Height: 760})
+	// 与 app.Boot 的真实窗口一致：自绘标题栏。否则 TitlebarInsets 为 0，
+	// 顶栏右侧三颗图标会被框架的窗口按钮盖住，截图里看不见（不是真的没画）。
+	cfg := ui.Configure(page, app.Config{
+		Title: "DevBox", Width: 1180, Height: 760,
+		WindowMode: app.WindowCustomTitlebar, TitlebarHeight: shell.TitlebarHeight,
+	})
 
 	session, err := headless.Open(cfg, nil, headless.Options{Scale: 1})
 	if err != nil {

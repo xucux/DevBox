@@ -116,6 +116,15 @@ func (s *Shell) titlebar(c ui.C) {
 		})
 		// 有可用更新时，顶栏出现更新按钮（带绿点），点开更新弹窗。
 		s.updateTitlebarButton(c)
+		// 迷你便签：与托盘菜单「迷你便签」、全局快捷键 Ctrl+Alt+N 是同一条通路
+		// （Deps.ToggleMiniPanel 由 boot 注入，收/发都走它）。面板建不出来时不画。
+		if s.deps.ToggleMiniPanel != nil {
+			miniLabel := i18n.T("titlebar.miniPanel")
+			if ui.Button(c, miniLabel).Icon(kit.IconNavSticky).Color(theme.MutedForeground).
+				Ghost().IconOnly().Tooltip(miniLabel).Clicked() {
+				s.deps.ToggleMiniPanel()
+			}
+		}
 		chatLabel := i18n.T("titlebar.lanchatSettings")
 		if ui.Button(c, chatLabel).Icon(kit.IconNavLanChat).Color(theme.MutedForeground).
 			Ghost().IconOnly().Tooltip(chatLabel).Clicked() {

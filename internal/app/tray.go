@@ -175,17 +175,86 @@ func (t *trayUnread) stopBlink() {
 	t.on = false
 }
 
+// trayDeps 是托盘菜单绘制与动作需要的东西。动作字段为 nil 时该菜单项不出现：
+// 测试注入、平台能力不足（如建不出迷你面板）都能自然降级。
+// Show/Hide/Quit 由 addTray 从窗口与应用补上。
+type trayDeps struct {
+	I18n *kit.I18n
+	Win  *app.Window
+	Log  *core.Logger
+	// Show/Hide 显隐主窗口；Quit 退出应用。
+	Show, Hide, Quit func()
+	// TogglePanel 显示/收起迷你便签面板。
+	TogglePanel func()
+	// Unread 返回局域网未读条数；OpenChat 打开聊天页。
+	Unread   func() int
+	OpenChat func()
+	// CheckUpdate 走主窗口的更新检查（打开更新弹窗并立即拉取）。
+	CheckUpdate func()
+	// OpenRepo 用系统浏览器打开开源地址。
+	OpenRepo func()
+}
+
+// buildTrayMenu 生成托盘菜单的条目。抽成函数是为了能单测：
+// 原生托盘菜单（Win32 TrackPopupMenu / NSMenu / Linux DBus）在测试里点不到。
+// setTooltip 为 nil 时不更新悬停提示（无托盘的测试路径）。
+func buildTrayMenu(deps trayDeps, count int, setTooltip func(string)) []app.MenuItem {
+	i18n := deps.I18n
+	if setTooltip != nil {
+		tooltip := "DevBox"
+		if count > 0 {
+			tooltip = i18n.Tf("tray.unread", "n", strconv.Itoa(count))
+		}
+		setTooltip(tooltip)
+	}
+	items := []app.MenuItem{
+		{Title: i18n.T("tray.show"), ID: "tray.show", OnSelect: deps.Show},
+		{Title: i18n.T("tray.hide"), ID: "tray.hide", OnSelect: deps.Hide},
+	}
+	if count > 0 && deps.OpenChat != nil {
+		items = append(items, app.MenuItem{
+			Title:    i18n.Tf("tray.lanchatUnread", "n", strconv.Itoa(count)),
+			ID:       "tray.lanchat-unread",
+			OnSelect: deps.OpenChat,
+		})
+	}
+	if deps.TogglePanel != nil {
+		items = append(items, app.MenuItem{Title: i18n.T("tray.mini"), ID: "tray.mini", OnSelect: deps.TogglePanel})
+	}
+	// 「检查更新」「开源地址」不随状态变化：前者把主窗口带出来并打开更新弹窗，
+	// 后者交给系统浏览器。两条都带 ID，Linux 托盘的菜单跨构建也能命中同一项。
+	if deps.CheckUpdate != nil || deps.OpenRepo != nil {
+		items = append(items, app.MenuItem{Separator: true})
+	}
+	if deps.CheckUpdate != nil {
+		items = append(items, app.MenuItem{
+			Title: i18n.T("tray.checkUpdate"), ID: "tray.check-update", OnSelect: deps.CheckUpdate,
+		})
+	}
+	if deps.OpenRepo != nil {
+		items = append(items, app.MenuItem{
+			Title: i18n.T("tray.repo"), ID: "tray.repo", OnSelect: deps.OpenRepo,
+		})
+	}
+	items = append(items,
+		app.MenuItem{Separator: true},
+		app.MenuItem{Title: i18n.T("tray.quit"), ID: "tray.quit", OnSelect: deps.Quit},
+	)
+	return items
+}
+
 // addTray 挂上托盘图标与菜单，返回未读闪烁控制器（托盘不可用时为 nil）。
 // 托盘失败不阻断启动（Windows 上偶发失败）。
-func addTray(application *app.Application, i18n *kit.I18n, win *app.Window, log *core.Logger, togglePanel func(), unread func() int, openChat func()) *trayUnread {
-	if application == nil || win == nil {
+func addTray(application *app.Application, deps trayDeps) *trayUnread {
+	if application == nil || deps.Win == nil {
 		return nil
 	}
-
-	show := func() {
-		win.Show()
-		_ = win.RequestAttention()
+	deps.Show = func() {
+		deps.Win.Show()
+		_ = deps.Win.RequestAttention()
 	}
+	deps.Hide = deps.Win.Hide
+	deps.Quit = application.Quit
 
 	var statusItem *app.StatusItem
 	statusItem, err := application.AddStatusItem(app.StatusItemConfig{
@@ -193,41 +262,21 @@ func addTray(application *app.Application, i18n *kit.I18n, win *app.Window, log 
 		Icon:    trayIcon(),
 		Menu: func() []app.MenuItem {
 			count := 0
-			if unread != nil {
-				count = unread()
+			if deps.Unread != nil {
+				count = deps.Unread()
 			}
+			var setTooltip func(string)
 			if statusItem != nil {
-				tooltip := "DevBox"
-				if count > 0 {
-					tooltip = i18n.Tf("tray.unread", "n", strconv.Itoa(count))
-				}
-				statusItem.SetTooltip(tooltip)
+				setTooltip = statusItem.SetTooltip
 			}
-			items := []app.MenuItem{
-				{Title: i18n.T("tray.show"), OnSelect: show},
-				{Title: i18n.T("tray.hide"), OnSelect: win.Hide},
-			}
-			if count > 0 && openChat != nil {
-				items = append(items, app.MenuItem{
-					Title:    i18n.Tf("tray.lanchatUnread", "n", strconv.Itoa(count)),
-					OnSelect: openChat,
-				})
-			}
-			if togglePanel != nil {
-				items = append(items, app.MenuItem{Title: i18n.T("tray.mini"), OnSelect: togglePanel})
-			}
-			items = append(items,
-				app.MenuItem{Separator: true},
-				app.MenuItem{Title: i18n.T("tray.quit"), OnSelect: application.Quit},
-			)
-			return items
+			return buildTrayMenu(deps, count, setTooltip)
 		},
 	})
 	if err != nil {
-		if log != nil {
-			log.Warn("托盘图标创建失败，功能降级为主窗口常驻", "err", err)
+		if deps.Log != nil {
+			deps.Log.Warn("托盘图标创建失败，功能降级为主窗口常驻", "err", err)
 		}
 		return nil
 	}
-	return newTrayUnread(application, statusItem, i18n)
+	return newTrayUnread(application, statusItem, deps.I18n)
 }

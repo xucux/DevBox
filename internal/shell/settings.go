@@ -80,7 +80,11 @@ func (s *Shell) settings(c ui.C) {
 	}
 	i18n := s.deps.I18n
 
-	ui.Modal(c, &s.settingsOpen, i18n.T("settings.title"), ui.ModalSpec{Width: 720, Height: 462},
+	// 高度取 520 而不是「刚好装下最短的一页」：分类里内容最多的是「更新」，
+	// 462 时它的最后一项会贴到滚动区边缘、看起来像被裁掉。上限由窗口最小高度决定——
+	// 框架把弹窗表面夹在「窗口高 - 32」以内（ui/dialog_paint.go），560 的最小窗口给出 528，
+	// 520 仍留 20 的遮罩，再高就会被夹住、内容反而被压。
+	ui.Modal(c, &s.settingsOpen, i18n.T("settings.title"), ui.ModalSpec{Width: 720, Height: 520},
 		func() { s.settingsBody(c) },
 		func() {
 			if ui.Button(c, i18n.T("settings.done")).Clicked() {
@@ -92,19 +96,19 @@ func (s *Shell) settings(c ui.C) {
 
 // settingsBody 是弹窗的左右布局：左分类、右参数。
 //
-// 左侧宽度写死 168：窗口最小 900 宽时弹窗 760，左右仍有遮罩余量；
-// 分类文案只有 2~3 个字，不需要随窗口伸缩。
+// 左侧宽度写死 112：分类文案只有 2~3 个字（3 字 + 两侧 10 内边距约 59），
+// 112 已足够且把宽度都让给右侧参数区；分类项多到折行时靠右侧滚动兜底。
 func (s *Shell) settingsBody(c ui.C) {
 	theme := c.Theme()
 
 	ui.Row(c).Fill().Gap(0).Children(func() {
-		ui.Column(c).Width(168).FillHeight().Pad(8).Gap(2).Children(func() {
+		ui.Column(c).Width(112).FillHeight().Pad(6).Gap(2).Children(func() {
 			s.settingsNav(c, theme)
 		})
 		ui.Divider(c)
 		// 内容可能比弹窗高（将来的分类会有更多项），右侧自己滚动。
 		ui.Scroll(c).Grow(1).FillHeight().Children(func() {
-			ui.Column(c).Grow(1).Pad(20).Gap(12).Children(func() {
+			ui.Column(c).Grow(1).Pad(14).Gap(12).Children(func() {
 				switch s.settingsTab {
 				case tabGeneral:
 					s.generalPane(c)
@@ -455,6 +459,12 @@ func (s *Shell) openHistory(idx int) {
 	s.invalidate()
 }
 
+// OpenProjectRepo 用系统浏览器打开开源地址；托盘菜单的「开源地址」走这里，
+// 让 URL 只有 projectRepoURL 一处定义。
+func (s *Shell) OpenProjectRepo() {
+	s.openURL(projectRepoURL)
+}
+
 // openURL 用系统默认程序打开链接；失败时把原因留在「关于」页。
 func (s *Shell) openURL(target string) {
 	if strings.TrimSpace(target) == "" {
@@ -565,7 +575,7 @@ func (s *Shell) clipboardPane(c ui.C) {
 		s.applyClipboard()
 	}
 
-	// 系统级「不要记录」的保证没放进正文：弹窗高度固定（最小窗口 560 时不能更高），
+	// 系统级「不要记录」的保证没放进正文：弹窗高度固定（520，已贴近最小窗口 560 的上限），
 	// 再加一行会把最后一项挤出可视区。改为「记录剪贴板」标题上的 Tooltip，内容不丢。
 }
 
