@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.1.9",
+      "date": "2026-12-10",
+      "title": "迷你便签入口与托盘菜单增强",
+      "title_en": "Mini sticky entry and a richer tray menu",
+      "notes": "## 本次更新\n\n### 新增\n\n- 迷你便签面板新增标题栏入口：点顶栏按钮即可显示 / 收起迷你便签。\n- 托盘菜单新增「迷你便签」「检查更新」「开源地址」：不用打开主窗口也能快速唤起便签、检查更新或打开项目主页。\n\n### 调整\n\n- 设置弹窗高度从 462 调整到 520，左侧分类收窄到 112，右侧参数区获得更多空间，内容较多的「更新」分类不再贴边。\n- 托盘菜单拆成独立可测试的函数，各入口在托盘不可用时会自然降级。\n\n### 优化\n\n- 补齐迷你便签、检查更新、开源地址等中英文案。\n- 更新首页与设置页截图。",
+      "notes_en": "## What's new\n\n### Added\n\n- The mini sticky panel now has a title-bar entry: click the top-bar button to show or hide it.\n- The tray menu now includes Mini sticky, Check for updates, and Repository, so you can open the note, check for updates, or visit the project page without opening the main window.\n\n### Changed\n\n- The settings dialog grew from 462 to 520 px tall, and the category column narrowed to 112 px, giving the right-hand pane more room; the Updates section no longer sits against the scroll edge.\n- The tray menu is now built by a standalone, testable function, and each entry degrades gracefully when the tray is unavailable.\n\n### Improved\n\n- Added the Chinese/English copy for the mini sticky, update check, and repository entries.\n- Refreshed the home and settings screenshots."
+    },
+    {
       "version": "0.1.8",
       "date": "2026-12-10",
       "title": "工具箱联网三件套与笔记目录树",
