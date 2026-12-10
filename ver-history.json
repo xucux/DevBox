@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.1.8",
+      "date": "2026-12-10",
+      "title": "工具箱联网三件套与笔记目录树",
+      "title_en": "Network tools and a notes folder tree",
+      "notes": "## 本次更新\n\n### 工具箱\n\n- 新增 cURL 请求工具：常见方法、请求头、表单 / JSON 请求体、超时与响应查看，保留最近 100 条历史。\n- 新增远程端口检测：批量检测主机端口，显示连通结果与耗时。\n- 新增 IPv4 子网计算：输入 CIDR / 掩码，输出网络地址、广播地址与可用主机范围。\n- 工具箱增至 21 个；三个联网工具只在你点「发送 / 检测」时才出网。\n\n### 笔记\n\n- 左侧列表升级为目录树：目录可新建、重命名、移动、删除，笔记可移动、删除。\n- 删除的目录与笔记会移入备份目录，可随时找回。\n- 目录 / 笔记右键菜单支持重命名、移动到、删除；搜索态保持平铺过滤。\n- Markdown 代码块复制按钮改为 22×22 静音样式，复制成功后显示对勾。\n- 重命名或移动后，当前打开的笔记会自动跟随新路径。\n\n### 优化\n\n- 补齐目录、移动、删除等图标与中英文案。\n- 更新 README 的工具数量与截图。",
+      "notes_en": "## What's new\n\n### Toolbox\n\n- A new cURL request tool: common methods, headers, form / JSON bodies, timeouts, response viewer, and the last 100 requests.\n- A new remote port checker: probe multiple host ports and show reachability and latency.\n- A new IPv4 subnet calculator: enter a CIDR / mask and get the network, broadcast, and usable host range.\n- The toolbox now has 21 tools; the three network tools only go online when you click Send / Check.\n\n### Notes\n\n- The sidebar is now a folder tree: create, rename, move, and delete folders, and move or delete notes.\n- Deleted folders and notes go to the backup directory and can be restored.\n- Right-click menus on folders and notes offer Rename, Move to, and Delete; search still shows a flat filtered list.\n- Markdown code-copy buttons are now 22×22 and muted, turning into a check mark after copying.\n- The open note follows its new path after a rename or move.\n\n### Improved\n\n- Added the folder, move, and delete icons plus matching Chinese/English copy.\n- Updated the README tool count and screenshots."
+    },
+    {
       "version": "0.1.7",
       "date": "2026-12-10",
       "title": "笔记增强、工具箱与镜像更新源",
