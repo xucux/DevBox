@@ -40,6 +40,7 @@ type Feature struct {
 	yaml  yamlState
 	base  baseState
 	uuid  uuidState
+	snow  snowState
 	jwt   jwtState
 	rsa   rsaState
 	image imageState
@@ -63,6 +64,7 @@ func New(d Deps) *Feature {
 		notice: alert.New(),
 		enc:    encodingState{charset: charsets[0], fromBase: 16, toBase: 10},
 		base:   baseState{from: 10},
+		snow:   snowState{count: 1},
 		rsa:    rsaState{size: 2048},
 		qr:     qrState{size: 256},
 		cron:   cronState{expr: "*/15 * * * *", count: 5},
@@ -195,6 +197,8 @@ func (f *Feature) toolView(c ui.C) {
 			f.baseView(c)
 		case toolUUID:
 			f.uuidView(c)
+		case toolSnow:
+			f.snowflakeView(c)
 		case toolJWT:
 			f.jwtView(c)
 		case toolRSA:

@@ -15,6 +15,7 @@ import (
 
 	"github.com/xucux/devbox/internal/core/handoff"
 	"github.com/xucux/devbox/internal/kit"
+	"github.com/xucux/devbox/internal/platform/clip"
 )
 
 // 便签落盘的静默期：停手 500ms 再写，避免每敲一个字都刷盘。
@@ -163,6 +164,11 @@ func (f *Feature) card(c ui.C, n *Note, theme *gfx.Theme) {
 				f.deps.Store.Touch(n)
 				f.saveNow()
 			}
+			copyLabel := i18n.T("sticky.copy")
+			if ui.Button(c, copyLabel).Icon(kit.IconActionCopy).Ghost().Small().IconOnly().
+				Tooltip(copyLabel).Clicked() {
+				f.copyNote(n)
+			}
 			if ui.Button(c, i18n.T("sticky.delete")).Icon(kit.IconActionDelete).Ghost().Small().IconOnly().
 				Tooltip(i18n.T("sticky.delete")).Clicked() {
 				f.deps.Store.Remove(n.ID)
@@ -199,7 +205,7 @@ func (f *Feature) errorBar(c ui.C) {
 		Closable:    true,
 	}).FillWidth()
 	if f.notice.ActionClicked() {
-		_ = app.SetClipboardText(f.err)
+		_ = clip.SetClipboardText(f.err)
 	}
 	if f.notice.Closed() {
 		f.err = ""
@@ -242,6 +248,21 @@ func (f *Feature) add() {
 	f.deps.Store.Add()
 	f.saveNow()
 	f.toaster.Show(f.deps.I18n.T("sticky.created"), "", ui.ToastSuccess)
+}
+
+// copyNote 把便签正文复制到剪贴板：空便签给提示而不是静默复制一串空白。
+func (f *Feature) copyNote(n *Note) {
+	text := strings.TrimSpace(n.Text)
+	if text == "" {
+		f.toaster.Show(f.deps.I18n.T("sticky.copyEmpty"), "", ui.ToastWarning)
+		return
+	}
+	if err := clip.SetClipboardText(text); err != nil {
+		f.err = fmt.Sprintf("%s: %v", f.deps.I18n.T("sticky.copyFailed"), err)
+		return
+	}
+	f.err = ""
+	f.toaster.Show(f.deps.I18n.T("sticky.copied"), "", ui.ToastSuccess)
 }
 
 // toNote 把便签转成笔记：正文直接作为内容，标题取首行。

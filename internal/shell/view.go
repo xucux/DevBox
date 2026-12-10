@@ -107,6 +107,7 @@ func (s *Shell) settingsEntry(c ui.C, theme *gfx.Theme) {
 // 右侧 trailing 区内，所以标题栏要按 TitlebarInsets 让位。
 func (s *Shell) titlebar(c ui.C) {
 	i18n := s.deps.I18n
+	theme := c.Theme()
 	leading, trailing := c.TitlebarInsets()
 	ui.Row(c).FillWidth().Height(TitlebarHeight).Items(ui.Center).Background(kit.SidebarSurface(s.themeID, s.Dark())).
 		PadLeft(max(leading, 12)).PadRight(trailing).Children(func() {
@@ -116,7 +117,7 @@ func (s *Shell) titlebar(c ui.C) {
 		// 有可用更新时，顶栏出现更新按钮（带绿点），点开更新弹窗。
 		s.updateTitlebarButton(c)
 		chatLabel := i18n.T("titlebar.lanchatSettings")
-		if ui.Button(c, chatLabel).Icon(kit.IconNavLanChat).
+		if ui.Button(c, chatLabel).Icon(kit.IconNavLanChat).Color(theme.MutedForeground).
 			Ghost().IconOnly().Tooltip(chatLabel).Clicked() {
 			s.Navigate("lanchat")
 			if view, ok := s.deps.Views["lanchat"]; ok {
@@ -126,7 +127,7 @@ func (s *Shell) titlebar(c ui.C) {
 			}
 		}
 		appLabel := i18n.T("titlebar.appSettings")
-		if ui.Button(c, appLabel).Icon(kit.IconNavSettings).
+		if ui.Button(c, appLabel).Icon(kit.IconNavSettings).Color(theme.MutedForeground).
 			Ghost().IconOnly().Tooltip(appLabel).Clicked() {
 			s.OpenSettings()
 		}

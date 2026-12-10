@@ -1,6 +1,9 @@
 package notes
 
 import (
+	"archive/zip"
+	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -203,5 +206,109 @@ func TestNormalizeCRLF(t *testing.T) {
 	}
 	if strings.Contains(got, "\r") {
 		t.Fatalf("CRLF 未归一化: %q", got)
+	}
+}
+
+func TestImport(t *testing.T) {
+	s, _ := newStore(t)
+	src := t.TempDir()
+
+	if err := os.WriteFile(filepath.Join(src, "发布清单.md"), []byte("# 发布\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "发布清单.md"), []byte("# 发布\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "old.MARKDOWN"), []byte("# 旧格式\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "not-md.txt"), []byte("nope"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	big := filepath.Join(src, "huge.md")
+	if err := os.WriteFile(big, bytes.Repeat([]byte("#"), MaxNoteBytes+1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.Import([]string{
+		filepath.Join(src, "发布清单.md"),
+		filepath.Join(src, "发布清单.md"), // 同一个文件导两次 → 重名加序号
+		filepath.Join(src, "old.MARKDOWN"),
+		filepath.Join(src, "not-md.txt"),
+		big,
+	})
+	if err == nil {
+		t.Fatal("部分失败应返回合并错误")
+	}
+	if !strings.Contains(err.Error(), "not-md.txt") || !strings.Contains(err.Error(), "huge.md") {
+		t.Fatalf("错误应点名失败文件: %v", err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("应成功导入 3 篇，得到 %d", len(got))
+	}
+	rels := map[string]bool{}
+	for _, n := range got {
+		rels[n.Rel] = true
+	}
+	want := []string{"发布清单.md", "发布清单-2.md", "old.md"}
+	for _, rel := range want {
+		if !rels[rel] {
+			t.Fatalf("缺少 %s，实际 %v", rel, rels)
+		}
+	}
+	for _, rel := range want {
+		if _, _, err := s.Read(rel); err != nil {
+			t.Fatalf("导入的 %s 读不回来: %v", rel, err)
+		}
+	}
+}
+
+func TestExportZip(t *testing.T) {
+	s, _ := newStore(t)
+	if _, err := s.Create("work"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Write("work/plan.md", "# 计划\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Write("root.md", "# 根\n"); err != nil {
+		t.Fatal(err)
+	}
+
+	dest := filepath.Join(t.TempDir(), "notes.zip")
+	if err := s.ExportZip(dest); err != nil {
+		t.Fatal(err)
+	}
+	file, err := zip.OpenReader(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+
+	got := map[string]string{}
+	for _, f := range file.File {
+		if f.Name == "work/plan.md" || f.Name == "root.md" {
+			r, _ := f.Open()
+			body, _ := io.ReadAll(r)
+			r.Close()
+			got[f.Name] = string(body)
+		}
+	}
+	if got["root.md"] != "# 根\n" || got["work/plan.md"] != "# 计划\n" {
+		t.Fatalf("zip 内容不符: %v", got)
+	}
+}
+
+func TestSearchBody(t *testing.T) {
+	s, _ := newStore(t)
+	if err := s.Write("a.md", "# A\r\n内容正文\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	body := s.SearchBody("a.md")
+	if strings.Contains(body, "\r") || !strings.Contains(body, "内容正文") {
+		t.Fatalf("SearchBody 应返回归一化正文: %q", body)
+	}
+	if s.SearchBody("不存在.md") != "" {
+		t.Fatal("读不到应返回空串")
 	}
 }

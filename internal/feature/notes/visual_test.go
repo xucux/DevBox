@@ -168,7 +168,7 @@ func TestRenderNotesPreview(t *testing.T) {
 	}
 
 	feature := New(Deps{Store: store, I18n: i18n})
-	feature.preview = true
+	feature.viewMode = viewPreview
 
 	theme := kit.Build(kit.ThemeDeepSeek, true)
 	page := ui.NewPage(ui.PageConfig{
@@ -222,4 +222,126 @@ func TestRenderNotesPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("截图已写入 %s", path)
+}
+
+// TestRenderNotesSplitAndSidebar 目检分屏、全文搜索摘要与隐藏目录栏：
+//
+//	go test -tags visual -count=1 ./internal/feature/notes -run TestRenderNotesSplitAndSidebar -v
+func TestRenderNotesSplitAndSidebar(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	store, err := NewStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateWithTitle("部署手册", "# 部署\n\n轮询间隔要设成 500 毫秒。\n\n## 步骤\n\n- 启动\n- 验证\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateWithTitle("购物清单", "# 购物\n\n牛奶、鸡蛋\n"); err != nil {
+		t.Fatal(err)
+	}
+
+	feature := New(Deps{Store: store, I18n: i18n})
+	feature.viewMode = viewSplit
+
+	theme := kit.Build(kit.ThemeMint, false)
+	page := ui.NewPage(ui.PageConfig{
+		View:  func(c ui.C) { ui.Column(c).Width(940).FillHeight().Children(func() { feature.View(c) }) },
+		Theme: &theme,
+	})
+	cfg := ui.Configure(page, app.Config{Title: "notes", Width: 940, Height: 620})
+	session, err := headless.Open(cfg, nil, headless.Options{Scale: 1})
+	if err != nil {
+		t.Fatalf("无头会话打开失败: %v", err)
+	}
+	t.Cleanup(session.Close)
+	if err := session.Wait(300 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 分屏：编辑与预览并存，mode 分段控件三项都在；预览渲染当前笔记正文。
+	for _, label := range []string{"编辑", "分屏", "预览", "牛奶、鸡蛋"} {
+		if !session.HasText(label) {
+			t.Errorf("分屏模式下看不到 %q", label)
+		}
+	}
+
+	// 打开部署手册再搜正文：标题不含关键词 → 命中行应出现摘要，
+	// 且「购物清单」应从列表里过滤掉（行标签取首行标题「购物」）。
+	if err := session.ClickLabel("部署"); err != nil {
+		t.Fatalf("点不到部署手册行: %v", err)
+	}
+	if err := session.Wait(200 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	feature.query = "轮询间隔"
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if session.HasText("购物") {
+		t.Error("搜「轮询间隔」不应显示购物清单")
+	}
+	if !session.HasText("轮询间隔要设成 500 毫秒。") {
+		t.Error("命中行没有摘要")
+	}
+
+	snapshot := func(name string) {
+		dir := filepath.Join("..", "..", "..", "build")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		img, err := session.Image()
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, name)
+		file, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		if err := png.Encode(file, img); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("截图已写入 %s", path)
+	}
+	snapshot("notes-split.png")
+
+	// 隐藏目录栏：列表消失，header 还在（IconOnly 按钮的文案不进画面，
+	// 但标签可以点）；再用状态断言确认恢复。
+	if err := session.ClickLabel("隐藏目录栏"); err != nil {
+		t.Fatalf("点不到隐藏目录栏: %v", err)
+	}
+	if err := session.Wait(200 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if !feature.listHidden {
+		t.Fatal("点击后 listHidden 应为真")
+	}
+	if session.HasText("根目录") {
+		t.Error("目录栏隐藏后列表不应出现")
+	}
+	snapshot("notes-sidebar-hidden.png")
+
+	if err := session.ClickLabel("显示目录栏"); err != nil {
+		t.Fatalf("点不到显示目录栏: %v", err)
+	}
+	if err := session.Wait(200 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if feature.listHidden {
+		t.Fatal("再点一次目录栏应恢复")
+	}
+	if !session.HasText("根目录") {
+		t.Error("恢复后列表应回来")
+	}
 }

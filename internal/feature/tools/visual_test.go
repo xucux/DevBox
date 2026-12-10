@@ -108,6 +108,40 @@ func TestRenderADBTool(t *testing.T) {
 	renderTools(t, feature, "tools-adb-help.png", "上报组件体检说明", "开启 USB 调试", "安全边界")
 }
 
+// TestRenderSnowflake 截雪花 ID 工具：参数行、生成列表与反解结果。
+func TestRenderSnowflake(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := New(Deps{I18n: i18n})
+	feature.active = toolSnow
+	feature.snow.dc = 2
+	feature.snow.worker = 5
+	feature.snow.count = 5
+	feature.runSnowflake()
+	if len(feature.snow.items) != 5 {
+		t.Fatalf("生成了 %d 条，想要 5 条", len(feature.snow.items))
+	}
+	feature.snow.decodeInput = feature.snow.items[len(feature.snow.items)-1]
+	feature.decodeInputSnowflake()
+	// 文件名与 TestRenderEveryTool 的空白页区分开，否则会被后跑的用例覆盖。
+	renderTools(t, feature, "tools-snowflake-filled.png", "雪花 ID", "数据中心", "机器号 5")
+}
+
+// TestRenderUUIDNoHyphens 截 UUID 页的「不带横线」形式。
+func TestRenderUUIDNoHyphens(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := New(Deps{I18n: i18n})
+	feature.active = toolUUID
+	feature.uuid.noHyphens = true
+	feature.generateUUIDs(5)
+	renderTools(t, feature, "tools-uuid-no-hyphens.png", "UUID 生成", "不带横线")
+}
+
 // TestRenderEveryTool 逐页渲染一遍：任何一页的声明错误都会在这里 panic。
 func TestRenderEveryTool(t *testing.T) {
 	for _, tool := range toolCatalog {

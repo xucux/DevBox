@@ -324,6 +324,14 @@ var (
 		line(12, 12, 12, 20),
 		line(9, 16, 12, 20), line(15, 16, 12, 20),
 	)...)
+	// IconToolSnowflake 雪花 ID：六角雪花（三条交叉主轴 + 四个端枝）。
+	IconToolSnowflake = icon(join(
+		line(12, 2.5, 12, 21.5),
+		line(3.8, 7.25, 20.2, 16.75),
+		line(20.2, 7.25, 3.8, 16.75),
+		line(9.6, 5.2, 12, 7.6), line(12, 7.6, 14.4, 5.2),
+		line(9.6, 18.8, 12, 16.4), line(12, 16.4, 14.4, 18.8),
+	)...)
 	// IconToolKey JWT：钥匙。
 	IconToolKey = icon(join(
 		circle(8, 8, 3),
@@ -396,6 +404,33 @@ var (
 		line(10, 6.5, 10, 13.5),
 		line(7, 8.2, 13, 11.8),
 		line(13, 8.2, 7, 11.8),
+	)...)
+)
+
+// 操作（第二批）：笔记页导入/导出/目录栏。
+var (
+	// IconActionImport 导入：托盘 + 落入的箭头。
+	IconActionImport = icon(join(
+		poly(false, 3, 17, 3, 21, 21, 21, 21, 17),
+		line(12, 3, 12, 15),
+		poly(false, 7, 10, 12, 15, 17, 10),
+	)...)
+	// IconActionExport 导出：托盘 + 升起的箭头。
+	IconActionExport = icon(join(
+		poly(false, 3, 17, 3, 21, 21, 21, 21, 17),
+		line(12, 15, 12, 3),
+		poly(false, 7, 8, 12, 3, 17, 8),
+	)...)
+	// IconActionArchive 导出全部：archive 盒（顶盖 + 盒身）。
+	IconActionArchive = icon(join(
+		poly(true, 3, 4, 21, 4, 21, 8, 3, 8),
+		poly(false, 5, 8, 5, 20, 19, 20, 19, 8),
+		line(10, 12, 14, 12),
+	)...)
+	// IconActionSidebar 目录栏：panel-left（外框 + 竖分栏）。
+	IconActionSidebar = icon(join(
+		poly(true, 3, 4, 21, 4, 21, 20, 3, 20),
+		line(9, 4, 9, 20),
 	)...)
 )
 

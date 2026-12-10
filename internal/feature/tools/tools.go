@@ -23,6 +23,7 @@ const (
 	toolYAML     toolID = "yaml"
 	toolBase     toolID = "baseconv"
 	toolUUID     toolID = "uuid"
+	toolSnow     toolID = "snowflake"
 	toolJWT      toolID = "jwt"
 	toolRSA      toolID = "rsa"
 	toolImage    toolID = "image"
@@ -62,6 +63,7 @@ var toolCatalog = []toolInfo{
 	{toolRegex, "tools.tool.regex", "tools.tool.regex.desc", kit.IconToolRegex, groupEncode},
 
 	{toolUUID, "tools.tool.uuid", "tools.tool.uuid.desc", kit.IconToolUUID, groupSecurity},
+	{toolSnow, "tools.tool.snowflake", "tools.tool.snowflake.desc", kit.IconToolSnowflake, groupSecurity},
 	{toolJWT, "tools.tool.jwt", "tools.tool.jwt.desc", kit.IconToolKey, groupSecurity},
 	{toolRSA, "tools.tool.rsa", "tools.tool.rsa.desc", kit.IconToolLock, groupSecurity},
 	{toolQR, "tools.tool.qr", "tools.tool.qr.desc", kit.IconToolQR, groupSecurity},

@@ -77,6 +77,29 @@ func TestPanelNewAddsAndSaves(t *testing.T) {
 	}
 }
 
+func TestPanelCopyEmptyNoteShowsToast(t *testing.T) {
+	_, store, driver := newPanel(t)
+	// 空正文不碰剪贴板，只给提示：这条路径在无剪贴板的 CI 上也能验。
+	store.Items()[0].Text = ""
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	clickLabel(t, driver, "复制")
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, label := range driver.Snapshot().Labels {
+		if strings.Contains(label.Value, "便签是空的") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("空便签复制后没有给出提示")
+	}
+}
+
 func clickLabel(t *testing.T, driver *app.Driver, label string) {
 	t.Helper()
 	for _, hit := range driver.Snapshot().Hits {

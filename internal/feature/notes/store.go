@@ -5,6 +5,7 @@
 package notes
 
 import (
+	"archive/zip"
 	"errors"
 	"fmt"
 	"os"
@@ -260,6 +261,119 @@ func (s *Store) Delete(rel, backupRoot string) error {
 		return fmt.Errorf("移动笔记到备份失败: %w", err)
 	}
 	return nil
+}
+
+// SearchBody 返回用于全文搜索的正文：前 64KB、统一 \n、不裁剪。
+// 读不到（已删除/超大读取失败）就返回空串，调用方按「无正文」处理。
+func (s *Store) SearchBody(rel string) string {
+	path, err := s.path(rel)
+	if err != nil {
+		return ""
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	buf := make([]byte, 64<<10)
+	n, _ := file.Read(buf)
+	if n <= 0 {
+		return ""
+	}
+	return normalizeNewlines(string(buf[:n]))
+}
+
+// Import 把外部 Markdown 文件拷进笔记根目录（不还原外部目录结构）。
+//
+// 只接受 .md/.markdown；文件名按标题规则清洗、重名自动加 -2/-3，绝不覆盖。
+// 单文件超过 MaxNoteBytes 整体拒绝并点名；返回成功导入的笔记与合并的错误
+// （部分成功时 err 也非 nil，调用方照常展示）。
+func (s *Store) Import(paths []string) ([]Note, error) {
+	var (
+		out   []Note
+		fails []string
+	)
+	for _, src := range paths {
+		info, err := os.Stat(src)
+		if err != nil {
+			fails = append(fails, fmt.Sprintf("%s: %v", filepath.Base(src), err))
+			continue
+		}
+		if info.IsDir() {
+			continue
+		}
+		if info.Size() > MaxNoteBytes {
+			fails = append(fails, fmt.Sprintf("%s: 超过 %d 字节上限", filepath.Base(src), MaxNoteBytes))
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(src))
+		if ext != ".md" && ext != ".markdown" {
+			fails = append(fails, fmt.Sprintf("%s: 不是 Markdown 文件", filepath.Base(src)))
+			continue
+		}
+		raw, err := os.ReadFile(src)
+		if err != nil {
+			fails = append(fails, fmt.Sprintf("%s: %v", filepath.Base(src), err))
+			continue
+		}
+
+		base := sanitizeName(strings.TrimSuffix(filepath.Base(src), filepath.Ext(src)))
+		if base == "" {
+			base = "导入-" + time.Now().Format("20060102-150405")
+		}
+		rel := base + ".md"
+		for suffix := 2; s.exists(rel); suffix++ {
+			rel = fmt.Sprintf("%s-%d.md", base, suffix)
+		}
+		if err := s.Write(rel, normalizeNewlines(string(raw))); err != nil {
+			fails = append(fails, fmt.Sprintf("%s: %v", filepath.Base(src), err))
+			continue
+		}
+		out = append(out, Note{Rel: rel, Title: base, Group: groupOf(rel)})
+	}
+
+	if len(fails) > 0 {
+		return out, fmt.Errorf("%s", strings.Join(fails, "；"))
+	}
+	return out, nil
+}
+
+// ExportZip 把全部笔记打成 zip（条目路径用 / 分隔，保留分组目录）。
+func (s *Store) ExportZip(dest string) error {
+	notes, err := s.List()
+	if err != nil {
+		return err
+	}
+	out, err := os.Create(dest)
+	if err != nil {
+		return fmt.Errorf("创建 zip 失败: %w", err)
+	}
+	defer out.Close()
+
+	zip := zip.NewWriter(out)
+	for _, note := range notes {
+		path, err := s.path(note.Rel)
+		if err != nil {
+			continue
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		entry, err := zip.Create(note.Rel)
+		if err != nil {
+			zip.Close()
+			return fmt.Errorf("写入 %s 失败: %w", note.Rel, err)
+		}
+		if _, err := entry.Write(raw); err != nil {
+			zip.Close()
+			return fmt.Errorf("写入 %s 失败: %w", note.Rel, err)
+		}
+	}
+	if err := zip.Close(); err != nil {
+		return fmt.Errorf("收尾 zip 失败: %w", err)
+	}
+	return out.Sync()
 }
 
 // path 把相对路径解析成绝对路径，并挡住 ../ 越界。

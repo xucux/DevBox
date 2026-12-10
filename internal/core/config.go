@@ -472,6 +472,10 @@ func NormalizeAppNames(names []string) []string {
 type NotesConfig struct {
 	// LastOpened 是上次打开的笔记相对路径，启动时自动恢复。
 	LastOpened string `json:"lastOpened,omitempty"`
+	// HideList 为真时启动不显示左侧目录栏（header 图标按钮可恢复）。
+	HideList bool `json:"hideList,omitempty"`
+	// View 是上次的视图模式：edit | split | preview，缺省 edit。
+	View string `json:"view,omitempty"`
 }
 
 // UIConfig 是界面偏好。

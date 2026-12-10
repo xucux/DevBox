@@ -11,6 +11,7 @@ import (
 	"github.com/vivaui/viva/ui"
 
 	"github.com/xucux/devbox/internal/kit"
+	"github.com/xucux/devbox/internal/platform/clip"
 )
 
 // 迷你面板的保存静默期与主页面一致。
@@ -41,6 +42,9 @@ type Panel struct {
 	queued      bool
 	loaded      bool
 	err         string
+
+	// toaster 是面板内的操作反馈（已复制…）。
+	toaster ui.Toaster
 
 	app *app.Application
 }
@@ -121,6 +125,9 @@ func (p *Panel) View(c ui.C) {
 		})
 	})
 
+	// Toast 声明在页面最后：它自带层级，压在卡片之上。
+	ui.Toasts(c, &p.toaster)
+
 	// 拖动滑杆 → 持久化（只在这一帧数值变化时写一次）。
 	if ratio := clampAlpha(p.opacity.Value / 100); ratio != p.lastOpacity {
 		p.lastOpacity = ratio
@@ -134,14 +141,35 @@ func (p *Panel) View(c ui.C) {
 	}
 }
 
-// card 是面板里的紧凑便签卡：顶部一条颜色、下面是可编辑正文。
+// card 是面板里的紧凑便签卡：顶部颜色条 + 复制、下面是可编辑正文。
 func (p *Panel) card(c ui.C, n *Note, paper gfx.Color) {
 	hue := kit.StickyHue(kit.NormalizeStickyColor(n.Color))
 	ui.Column(c).FillWidth().Gap(4).Pad(8).Radius(8).Background(paper).Children(func() {
-		ui.Row(c).FillWidth().Height(3).Radius(2).Background(hue)
+		ui.Row(c).FillWidth().Gap(4).Items(ui.Center).Children(func() {
+			ui.Row(c).Height(3).Grow(1).Radius(2).Background(hue)
+			copyLabel := p.deps.I18n.T("sticky.copy")
+			if ui.Button(c, copyLabel).Icon(kit.IconActionCopy).Ghost().Small().IconOnly().
+				Tooltip(copyLabel).Clicked() {
+				p.copyNote(n)
+			}
+		})
 		ui.TextArea(c, &n.Text, "", p.deps.I18n.T("sticky.placeholder")).
 			FillWidth().Height(66).Background(paper)
 	})
+}
+
+// copyNote 把正文复制到剪贴板；空便签给提示而不是静默复制一串空白。
+func (p *Panel) copyNote(n *Note) {
+	text := strings.TrimSpace(n.Text)
+	if text == "" {
+		p.toaster.Show(p.deps.I18n.T("sticky.copyEmpty"), "", ui.ToastWarning)
+		return
+	}
+	if err := clip.SetClipboardText(text); err != nil {
+		p.toaster.Show(p.deps.I18n.T("sticky.copyFailed"), "", ui.ToastError)
+		return
+	}
+	p.toaster.Show(p.deps.I18n.T("sticky.copied"), "", ui.ToastSuccess)
 }
 
 // scheduleSave 延后保存，避免逐字刷盘。

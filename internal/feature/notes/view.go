@@ -1,6 +1,7 @@
 package notes
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
@@ -22,6 +24,13 @@ import (
 // 自动保存的静默期：停手 800ms 才落盘，避免每个按键都写文件。
 const saveDebounce = 800 * time.Millisecond
 
+// 视图模式：编辑 / 分屏 / 预览。
+const (
+	viewEdit    = 0
+	viewSplit   = 1
+	viewPreview = 2
+)
+
 // Deps 是笔记模块的依赖。
 type Deps struct {
 	Store      *Store
@@ -34,18 +43,24 @@ type Deps struct {
 type Feature struct {
 	deps Deps
 
-	notes  []Note
-	loaded bool
-	query  string
-	active string
+	notes      []Note
+	loaded     bool
+	query      string
+	active     string
+	listHidden bool
 
 	draft      string
 	saved      string
 	openedAt   time.Time
 	openedSize int64
 
-	preview    bool
-	conflict   bool
+	// viewMode 是三态视图：viewEdit / viewSplit / viewPreview。
+	viewMode int
+	conflict bool
+	// index 是全文搜索的正文缓存：rel → 小写正文（前 64KB）。
+	// 增量维护：reload 补缺失项、flush 直接用草稿更新当前项。
+	index map[string]string
+
 	saveQueued bool
 	status     string
 	err        string
@@ -69,7 +84,7 @@ type Feature struct {
 
 // New 构造笔记页。
 func New(d Deps) *Feature {
-	f := &Feature{deps: d}
+	f := &Feature{deps: d, index: map[string]string{}}
 	// 回调只在这里绑一次：每帧新建方法值会分配。
 	f.md.Pointer = f.mdPointer
 	return f
@@ -110,9 +125,10 @@ func (f *Feature) View(c ui.C) {
 	theme := c.Theme()
 
 	ui.Row(c).Fill().Children(func() {
-		f.list(c)
-
-		ui.Divider(c)
+		if !f.listHidden {
+			f.list(c)
+			ui.Divider(c)
+		}
 
 		ui.Column(c).Grow(1).FillHeight().Children(func() {
 			f.header(c)
@@ -135,8 +151,20 @@ func (f *Feature) View(c ui.C) {
 				ui.Text(c, f.err).FontSize(12).Muted().Pad(16)
 			} else if f.active == "" {
 				f.emptyState(c)
-			} else if f.preview {
+			} else if f.viewMode == viewPreview {
 				f.previewView(c)
+			} else if f.viewMode == viewSplit {
+				// 分屏：左右各半，中间一条分隔线。预览复用 previewView，
+				// 它内部的 Scroll 在 Column（纵轴）里正好撑满剩余高度。
+				ui.Row(c).Grow(1).FillHeight().Children(func() {
+					ui.Column(c).Grow(1).FillHeight().PadX(14).PadY(20).Children(func() {
+						ui.TextArea(c, &f.draft, "", i18n.T("notes.placeholder")).FillWidth().Grow(1)
+					})
+					ui.Divider(c)
+					ui.Column(c).Grow(1).FillHeight().Children(func() {
+						f.previewView(c)
+					})
+				})
 			} else {
 				ui.Column(c).Grow(1).FillWidth().PadX(28).PadY(20).Children(func() {
 					ui.TextArea(c, &f.draft, "", i18n.T("notes.placeholder")).FillWidth().Grow(1)
@@ -153,6 +181,9 @@ func (f *Feature) View(c ui.C) {
 	if !f.conflict && f.draft != f.saved && !f.saveQueued {
 		f.scheduleSave()
 	}
+
+	// 视图模式与目录栏显隐落配置（有变化才写盘）。
+	f.persistViewPrefs()
 }
 
 // list 声明左侧笔记列表。
@@ -169,6 +200,16 @@ func (f *Feature) list(c ui.C) {
 			ui.Text(c, i18n.T("notes.title")).FontSize(15).Bold()
 			ui.Text(c, strconv.Itoa(len(f.notes))).FontSize(11).Muted()
 			ui.Spacer(c)
+			importLabel := i18n.T("notes.import")
+			if ui.Button(c, importLabel).Icon(kit.IconActionImport).Ghost().Small().IconOnly().
+				Tooltip(importLabel).Clicked() {
+				f.startImport()
+			}
+			exportAllLabel := i18n.T("notes.exportAll")
+			if ui.Button(c, exportAllLabel).Icon(kit.IconActionArchive).Ghost().Small().IconOnly().
+				Tooltip(exportAllLabel).Clicked() {
+				f.exportAll()
+			}
 			if ui.Button(c, i18n.T("notes.new")).Icon(kit.IconActionFile).Small().Clicked() {
 				f.create()
 			}
@@ -186,6 +227,7 @@ func (f *Feature) list(c ui.C) {
 		}
 
 		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
+			q := strings.TrimSpace(strings.ToLower(f.query))
 			lastGroup := "\x00"
 			counts := f.groupCounts(visible)
 			for idx, note := range visible {
@@ -201,27 +243,40 @@ func (f *Feature) list(c ui.C) {
 					})
 				}
 
+				// 正文命中的行在标题下补一行灰色摘要；标题/路径已命中的不再重复展示。
+				titleMatch := strings.Contains(strings.ToLower(note.Title), q) ||
+					strings.Contains(strings.ToLower(note.Rel), q)
+				snippet := ""
+				if q != "" && !titleMatch {
+					snippet = f.contentSnippet(note.Rel, q)
+				}
+
 				cc := c.KeyInt(idx)
 				selected := note.Rel == f.active
-				row := ui.Row(cc).FillWidth().PadY(6).PadRight(8).Radius(6).Gap(8).Items(ui.Center).
-					Hit(ui.ID(cc), note.Title).
-					Hover(ui.Look{}.Background(theme.Hover))
-				if selected {
-					row = row.Background(theme.Secondary)
-				}
-				if row.Clicked() {
-					f.open(note.Rel)
-				}
-				row.Children(func() {
-					// 选中行左侧的主色竖条：列表宽、行多时，靠底色分辨选中态不够快。
-					// 未选中时画一条全透明竖条占位，避免选中/未选中之间文字横向跳动。
-					bar := gfx.Color{}
+				ui.Column(cc).FillWidth().Gap(2).Children(func() {
+					row := ui.Row(cc).FillWidth().PadY(6).PadRight(8).Radius(6).Gap(8).Items(ui.Center).
+						Hit(ui.ID(cc), note.Title).
+						Hover(ui.Look{}.Background(theme.Hover))
 					if selected {
-						bar = theme.Primary
+						row = row.Background(theme.Secondary)
 					}
-					ui.Row(cc).Width(3).Height(16).Radius(1.5).Background(bar)
-					ui.Text(cc, note.Title).FontSize(13).Grow(1).Ellipsis()
-					ui.Text(cc, noteTimeLabel(i18n, note.ModTime)).FontSize(10).Muted()
+					if row.Clicked() {
+						f.open(note.Rel)
+					}
+					row.Children(func() {
+						// 选中行左侧的主色竖条：列表宽、行多时，靠底色分辨选中态不够快。
+						// 未选中时画一条全透明竖条占位，避免选中/未选中之间文字横向跳动。
+						bar := gfx.Color{}
+						if selected {
+							bar = theme.Primary
+						}
+						ui.Row(cc).Width(3).Height(16).Radius(1.5).Background(bar)
+						ui.Text(cc, note.Title).FontSize(13).Grow(1).Ellipsis()
+						ui.Text(cc, noteTimeLabel(i18n, note.ModTime)).FontSize(10).Muted()
+					})
+					if snippet != "" {
+						ui.Text(cc, snippet).FontSize(11).Muted().Ellipsis().PadRight(8)
+					}
 				})
 			}
 		})
@@ -241,12 +296,21 @@ func (f *Feature) groupCounts(notes []Note) map[string]int {
 	return counts
 }
 
-// header 是内容区顶部：分组/文件名 + 保存状态 + 重命名与预览切换。
+// header 是内容区顶部：目录栏开关 / 分组文件名 / 保存状态 / 导出、重命名 / 三态视图切换。
 func (f *Feature) header(c ui.C) {
 	i18n := f.deps.I18n
 	theme := c.Theme()
 
 	ui.Row(c).FillWidth().PadX(20).PadY(10).Gap(8).Items(ui.Center).Children(func() {
+		listLabel := i18n.T("notes.hideList")
+		if f.listHidden {
+			listLabel = i18n.T("notes.showList")
+		}
+		if ui.Button(c, listLabel).Icon(kit.IconActionSidebar).Ghost().Small().IconOnly().
+			Tooltip(listLabel).Clicked() {
+			f.toggleList()
+		}
+
 		ui.Column(c).Grow(1).Gap(1).Children(func() {
 			group, name := splitRel(f.active)
 			if group != "" {
@@ -262,17 +326,25 @@ func (f *Feature) header(c ui.C) {
 		ui.Row(c).Size(6, 6).Radius(3).Background(f.statusColor(theme))
 		ui.Text(c, f.statusText()).FontSize(11).Muted()
 		if f.active != "" {
+			exportLabel := i18n.T("notes.export")
+			if ui.Button(c, exportLabel).Icon(kit.IconActionExport).Ghost().Small().IconOnly().
+				Tooltip(exportLabel).Clicked() {
+				f.exportCurrent()
+			}
 			if ui.Button(c, i18n.T("notes.rename")).Outline().Small().Clicked() {
 				f.openRenameDialog()
 			}
-		}
-		label := i18n.T("notes.preview")
-		if f.preview {
-			label = i18n.T("notes.edit")
-		}
-		if ui.Button(c, label).Outline().Small().Clicked() {
-			f.preview = !f.preview
-			f.clearSelection()
+			// 编辑 | 分屏 | 预览：分段控件一次点中目标态，不再来回切换二态按钮。
+			ui.Choice(c, &f.viewMode, []int{viewEdit, viewSplit, viewPreview}, func(m int) string {
+				switch m {
+				case viewSplit:
+					return i18n.T("notes.modeSplit")
+				case viewPreview:
+					return i18n.T("notes.modePreview")
+				default:
+					return i18n.T("notes.modeEdit")
+				}
+			})
 		}
 	})
 }
@@ -334,9 +406,20 @@ func noteTimeLabel(i18n *kit.I18n, t time.Time) string {
 	}
 }
 
-// bootstrap 首次进入：扫目录、恢复上次打开的笔记。
+// bootstrap 首次进入：恢复界面记忆、扫目录、打开上次的笔记。
 func (f *Feature) bootstrap() {
 	f.loaded = true
+	if f.deps.Cfg != nil {
+		f.listHidden = f.deps.Cfg.Notes.HideList
+		switch f.deps.Cfg.Notes.View {
+		case "split":
+			f.viewMode = viewSplit
+		case "preview":
+			f.viewMode = viewPreview
+		default:
+			f.viewMode = viewEdit
+		}
+	}
 	f.reload()
 
 	want := ""
@@ -354,7 +437,7 @@ func (f *Feature) bootstrap() {
 	}
 }
 
-// reload 重新扫描目录。
+// reload 重新扫描目录，并增量刷新全文索引。
 func (f *Feature) reload() {
 	list, err := f.deps.Store.List()
 	if err != nil {
@@ -363,6 +446,51 @@ func (f *Feature) reload() {
 	}
 	f.notes = list
 	f.err = ""
+	f.refreshIndex()
+}
+
+// refreshIndex 增量维护正文缓存：删失效项、补缺失项。
+//
+// 补缺失项要读文件，放 goroutine + Post 回窗口线程（窗口线程不阻塞）；
+// 无头测试没有 application，同步补齐保证行为可断言。
+func (f *Feature) refreshIndex() {
+	current := make(map[string]bool, len(f.notes))
+	for _, n := range f.notes {
+		current[n.Rel] = true
+	}
+	for rel := range f.index {
+		if !current[rel] {
+			delete(f.index, rel)
+		}
+	}
+
+	var missing []string
+	for _, n := range f.notes {
+		if _, ok := f.index[n.Rel]; !ok {
+			missing = append(missing, n.Rel)
+		}
+	}
+	if len(missing) == 0 {
+		return
+	}
+	if f.application == nil {
+		for _, rel := range missing {
+			f.index[rel] = strings.ToLower(f.deps.Store.SearchBody(rel))
+		}
+		return
+	}
+	go func() {
+		batch := make(map[string]string, len(missing))
+		for _, rel := range missing {
+			batch[rel] = strings.ToLower(f.deps.Store.SearchBody(rel))
+		}
+		f.application.Post(func() {
+			for rel, body := range batch {
+				f.index[rel] = body
+			}
+			f.validate()
+		})
+	}()
 }
 
 // create 新建笔记并打开。
@@ -536,6 +664,8 @@ func (f *Feature) flush() {
 	}
 	f.saved = f.draft
 	f.status = "saved"
+	// 索引里的正文直接用草稿更新，省一次磁盘重读。
+	f.index[f.active] = strings.ToLower(f.draft)
 	if info, err := os.Stat(mustPath(f)); err == nil {
 		f.openedAt = info.ModTime()
 		f.openedSize = info.Size()
@@ -556,7 +686,7 @@ func (f *Feature) validate() {
 	}
 }
 
-// filtered 按搜索词过滤列表（标题与路径都参与匹配）。
+// filtered 按搜索词过滤列表：标题、路径与正文（缓存索引）都参与匹配。
 func (f *Feature) filtered() []Note {
 	q := strings.TrimSpace(strings.ToLower(f.query))
 	if q == "" {
@@ -564,11 +694,171 @@ func (f *Feature) filtered() []Note {
 	}
 	out := make([]Note, 0, len(f.notes))
 	for _, n := range f.notes {
-		if strings.Contains(strings.ToLower(n.Title), q) || strings.Contains(strings.ToLower(n.Rel), q) {
+		if strings.Contains(strings.ToLower(n.Title), q) ||
+			strings.Contains(strings.ToLower(n.Rel), q) ||
+			strings.Contains(f.index[n.Rel], q) {
 			out = append(out, n)
 		}
 	}
 	return out
+}
+
+// contentSnippet 从正文缓存里截一段命中上下文：前后各约 40 字，
+// 换行折成空格，两端超长加省略号。命中不了返回空串。
+func (f *Feature) contentSnippet(rel, q string) string {
+	body, ok := f.index[rel]
+	if !ok {
+		return ""
+	}
+	byteIdx := strings.Index(body, q)
+	if byteIdx < 0 {
+		return ""
+	}
+
+	runes := []rune(body)
+	rIdx := utf8.RuneCountInString(body[:byteIdx])
+	const radius = 40
+	lo := rIdx - radius
+	if lo < 0 {
+		lo = 0
+	}
+	hi := rIdx + utf8.RuneCountInString(q) + radius
+	if hi > len(runes) {
+		hi = len(runes)
+	}
+	// 连续空白折成一个空格，摘要只占一行。
+	snippet := strings.Join(strings.Fields(string(runes[lo:hi])), " ")
+	if lo > 0 {
+		snippet = "…" + snippet
+	}
+	if hi < len(runes) {
+		snippet += "…"
+	}
+	return snippet
+}
+
+// viewName 把视图模式映射成配置里的取值。
+func viewName(m int) string {
+	switch m {
+	case viewSplit:
+		return "split"
+	case viewPreview:
+		return "preview"
+	default:
+		return "edit"
+	}
+}
+
+// persistViewPrefs 把目录栏显隐与视图模式写回配置（有变化才写盘）。
+func (f *Feature) persistViewPrefs() {
+	if f.deps.Cfg == nil {
+		return
+	}
+	view := viewName(f.viewMode)
+	if f.deps.Cfg.Notes.View == view && f.deps.Cfg.Notes.HideList == f.listHidden {
+		return
+	}
+	f.deps.Cfg.Notes.View = view
+	f.deps.Cfg.Notes.HideList = f.listHidden
+	if f.deps.SaveConfig != nil {
+		_ = f.deps.SaveConfig()
+	}
+}
+
+// toggleList 显隐左侧目录栏（含分隔线），状态写回配置。
+func (f *Feature) toggleList() {
+	f.listHidden = !f.listHidden
+	f.persistViewPrefs()
+	f.validate()
+}
+
+// startImport 打开自绘文件选择器多选 Markdown 文件；回调在窗口线程执行。
+func (f *Feature) startImport() {
+	i18n := f.deps.I18n
+	kit.OpenFilePicker(kit.FilePickerOptions{
+		Title:    i18n.T("notes.importTitle"),
+		Patterns: []string{"*.md", "*.markdown"},
+		Multiple: true,
+		MaxCount: 100,
+		OnPickMany: func(paths []string) {
+			f.applyImport(paths)
+		},
+	})
+}
+
+// applyImport 拷贝选中的文件进笔记根目录，刷新列表并打开第一篇。
+func (f *Feature) applyImport(paths []string) {
+	i18n := f.deps.I18n
+	if len(paths) == 0 {
+		return
+	}
+	imported, err := f.deps.Store.Import(paths)
+	f.reload()
+	if len(imported) > 0 {
+		f.open(imported[0].Rel)
+		f.toaster.Show(fmt.Sprintf(i18n.T("notes.importDone"), len(imported)), "", ui.ToastSuccess)
+	}
+	if err != nil {
+		f.toaster.Show(i18n.T("notes.importFailed")+": "+err.Error(), "", ui.ToastError)
+	}
+	f.validate()
+}
+
+// exportCurrent 把当前草稿（含未保存改动）导出为 .md。
+func (f *Feature) exportCurrent() {
+	i18n := f.deps.I18n
+	if f.active == "" {
+		return
+	}
+	name := filepath.Base(filepath.FromSlash(f.active))
+	path, err := app.SaveFile(app.SaveFileOptions{
+		Title:            i18n.T("notes.export"),
+		SuggestedName:    name,
+		DefaultExtension: "md",
+		Filters:          []app.FileFilter{{Name: "Markdown", Pattern: "*.md"}},
+	})
+	if err != nil {
+		if !errors.Is(err, app.ErrCanceled) {
+			f.toaster.Show(i18n.T("notes.exportFailed")+": "+kit.Humanize(err), "", ui.ToastError)
+		}
+		f.validate()
+		return
+	}
+	if err := os.WriteFile(path, []byte(f.draft), 0o644); err != nil {
+		f.toaster.Show(i18n.T("notes.exportFailed")+": "+kit.Humanize(err), "", ui.ToastError)
+		f.validate()
+		return
+	}
+	f.toaster.Show(i18n.T("notes.exportDone"), "", ui.ToastSuccess)
+	f.validate()
+}
+
+// exportAll 把全部笔记打成 zip（先落盘当前草稿，保证内容一致）。
+func (f *Feature) exportAll() {
+	i18n := f.deps.I18n
+	if f.draft != f.saved && !f.conflict {
+		f.flush()
+	}
+	path, err := app.SaveFile(app.SaveFileOptions{
+		Title:            i18n.T("notes.exportAll"),
+		SuggestedName:    "notes-" + time.Now().Format("20060102") + ".zip",
+		DefaultExtension: "zip",
+		Filters:          []app.FileFilter{{Name: "Zip", Pattern: "*.zip"}},
+	})
+	if err != nil {
+		if !errors.Is(err, app.ErrCanceled) {
+			f.toaster.Show(i18n.T("notes.exportFailed")+": "+kit.Humanize(err), "", ui.ToastError)
+		}
+		f.validate()
+		return
+	}
+	if err := f.deps.Store.ExportZip(path); err != nil {
+		f.toaster.Show(i18n.T("notes.exportFailed")+": "+kit.Humanize(err), "", ui.ToastError)
+		f.validate()
+		return
+	}
+	f.toaster.Show(i18n.T("notes.exportDone"), "", ui.ToastSuccess)
+	f.validate()
 }
 
 // statusText 返回保存状态文案。
