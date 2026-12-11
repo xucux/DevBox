@@ -77,8 +77,19 @@ func TestRenderBubbles(t *testing.T) {
 
 	for _, dark := range []bool{false, true} {
 		theme := kit.Build(kit.ThemeDeepSeek, dark)
+		// 浅色那张先截「翻滚中」：无头会话的时钟按帧推进，只有每帧把起点重新钉在
+		// 「开滚后 1260ms」才能保证截到的确实是侧面那一帧（squash≈0.3）。
+		// 这是纯截图手段，不改变产品里的动画逻辑（单测覆盖 diceRollFrame）。
+		rolling := !dark
+		if dark {
+			// 深色那张要求已定格：给一个远古起点，elapsed 早就超过 3 秒。
+			feature.diceRoll["b4"] = -time.Hour
+		}
 		page := ui.NewPage(ui.PageConfig{
 			View: func(c ui.C) {
+				if rolling {
+					feature.diceRoll["b4"] = c.Canvas().Now() - 1260*time.Millisecond
+				}
 				ui.Column(c).FillWidth().FillHeight().Pad(16).Background(c.Theme().Background).
 					Children(func() {
 						ui.List(c, &feature.msgList, len(feature.messages), func(row ui.ListRow) {
@@ -102,6 +113,18 @@ func TestRenderBubbles(t *testing.T) {
 			if err := session.Frame(); err != nil {
 				session.Close()
 				t.Fatal(err)
+			}
+		}
+		if rolling {
+			shot(t, session, "lanchat-dice-rolling.png")
+			// 关掉「钉住起点」，改为远古起点，截一张定格图确认显示真实点数。
+			rolling = false
+			feature.diceRoll["b4"] = -time.Hour
+			for i := 0; i < 2; i++ {
+				if err := session.Frame(); err != nil {
+					session.Close()
+					t.Fatal(err)
+				}
 			}
 		}
 		name := "lanchat-bubbles-light.png"

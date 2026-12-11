@@ -1120,6 +1120,7 @@
   "lanchat.emoji.button": "Emoji",
   "lanchat.dice.button": "Roll dice",
   "lanchat.dice.label": "{n} pips",
+  "lanchat.dice.rolling": "Rolling…",
   "lanchat.dice.hint": "Random roll",
   "lanchat.burn.plain": "Send photo",
   "lanchat.burn.option": "Burn after reading · {n}s",

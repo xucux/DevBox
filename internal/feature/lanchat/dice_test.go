@@ -1,6 +1,55 @@
 package lanchat
 
-import "testing"
+import (
+	"strconv"
+	"testing"
+	"time"
+)
+
+// 滚动中不揭晓、点数在 1–6、压缩在透视区间内；到点才定格到真实点数。
+func TestDiceRollFrame(t *testing.T) {
+	const final = 4
+	for _, elapsed := range []time.Duration{
+		0, diceRollFaceStep, 700 * time.Millisecond, 1500 * time.Millisecond,
+	} {
+		face, squash, settled := diceRollFrame("m-1", elapsed, final)
+		if settled {
+			t.Fatalf("%v 时就已揭晓", elapsed)
+		}
+		if face < diceMin || face > diceMax {
+			t.Fatalf("%v 时显示 %d 点，越界", elapsed, face)
+		}
+		if squash < 0.22 || squash > 1 {
+			t.Fatalf("%v 时压缩 = %f，超出透视区间", elapsed, squash)
+		}
+	}
+
+	// 最后半个翻转周期先收束到真实点数：停下来那一下看到的就是结果。
+	if face, _, settled := diceRollFrame("m-1", diceRollDuration-diceRollFlip/2, final); settled || face != final {
+		t.Fatalf("收束段 face=%d settled=%t", face, settled)
+	}
+
+	// 到点：揭晓、正面、不再压缩。
+	if face, squash, settled := diceRollFrame("m-1", diceRollDuration, final); !settled || face != final || squash != 1 {
+		t.Fatalf("到点 face=%d squash=%f settled=%t", face, squash, settled)
+	}
+
+	// 画布时钟回绕/负数不该 panic，按 0 处理。
+	if _, _, settled := diceRollFrame("m-1", -time.Second, final); settled {
+		t.Fatal("负数时长不该被视为已揭晓")
+	}
+}
+
+// 不同消息在同一帧序号的点数要分散，否则一屏里的骰子会跳成同一个数。
+func TestDiceFaceSpread(t *testing.T) {
+	seen := map[int]bool{}
+	for i := 0; i < 40; i++ {
+		seen[diceFaceAt("msg-"+strconv.Itoa(i), 3)] = true
+	}
+	if len(seen) < 4 {
+		t.Fatalf("40 条消息在第 3 帧只出现 %d 种点数", len(seen))
+	}
+}
 
 func TestDicePipsLayout(t *testing.T) {
 	wantCount := map[int]int{1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6}

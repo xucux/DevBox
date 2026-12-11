@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.1.10",
+      "date": "2026-12-11",
+      "title": "JSON 树形编辑、Hex 工具与阅后即焚消息",
+      "title_en": "JSON tree editing, Hex tools, and burn-after-reading messages",
+      "notes": "## 本次更新\n\n### 工具箱\n\n- JSON 工具改为左右分栏：左侧输入、右侧可编辑对象树，支持折叠 / 展开、就地改值与类型高亮，并显示结构统计。\n- JSON 树行新增右键菜单：复制键 / 值 / 路径，新增或删除节点；键名改为定宽输入框，自动命名避免冲突，结构改动会保留折叠状态。\n- 新增 Hex 生成工具：按位数生成随机十六进制串，可切换大小写与 0x 前缀，并支持十进制 ↔ 十六进制双向转换（任意精度）。\n- 工具箱增至 22 个工具。\n\n### 局域网聊天\n\n- 新增阅后即焚图片消息：可选 3 / 5 / 10 秒销毁时长，双端回执确认后销毁。\n- 新增骰子消息：拟物骰子样式，支持发送与展示。\n- 文件选择器新增「行内缩略图」开关，与左侧轨道缩略图互不影响。\n- 优化聊天气泡样式，调整深色模式下的背景色与阴影。\n\n### 优化\n\n- 补齐相关中英文案、单元测试与视觉渲染测试。",
+      "notes_en": "## What's new\n\n### Toolbox\n\n- The JSON tool is now split: input on the left, an editable object tree on the right, with collapse / expand, in-place value editing, type highlighting, and structure stats.\n- JSON tree rows gain a context menu: copy key / value / path, add or delete nodes; keys are fixed-width inputs with automatic unique names, and structural edits keep the collapsed state.\n- A new Hex generator: random hex strings by length, upper/lower case, optional 0x prefix, plus arbitrary-precision decimal ↔ hex conversion.\n- The toolbox now has 22 tools.\n\n### LAN chat\n\n- Burn-after-reading image messages: choose a 3 / 5 / 10 second lifetime, destroyed after both sides acknowledge.\n- A new dice message with a skeuomorphic die, ready to send and display.\n- The file picker gains an inline-thumbnails toggle, independent of the left thumbnail rail.\n- Refined chat bubbles, including background and shadow in dark mode.\n\n### Improved\n\n- Added the matching Chinese/English copy, unit tests, and visual rendering tests."
+    },
+    {
       "version": "0.1.9",
       "date": "2026-12-10",
       "title": "迷你便签入口与托盘菜单增强",

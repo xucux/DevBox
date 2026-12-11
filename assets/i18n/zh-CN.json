@@ -1120,6 +1120,7 @@
   "lanchat.emoji.button": "表情",
   "lanchat.dice.button": "掷骰子",
   "lanchat.dice.label": "{n} 点",
+  "lanchat.dice.rolling": "掷骰中…",
   "lanchat.dice.hint": "随机骰子",
   "lanchat.burn.plain": "发送图片",
   "lanchat.burn.option": "阅后即焚 · {n} 秒",

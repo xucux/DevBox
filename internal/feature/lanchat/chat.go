@@ -194,7 +194,7 @@ func (f *Feature) HandleGroupOp(op groupOpMsg) Group {
 	group = normalizeGroup(group)
 	group.Rev = time.Now().UnixMilli()
 	group.UpdatedAt = time.Now()
-	if err := f.chat.SaveGroup(group); err != nil {
+	if err := f.applyGroup(group, true); err != nil {
 		f.logWarn("保存群资料", err)
 		return Group{}
 	}
@@ -212,11 +212,69 @@ func (f *Feature) HandleGroupState(group Group) {
 	if f.chat == nil || group.ID == "" {
 		return
 	}
-	if err := f.chat.SaveGroup(group); err != nil {
+	if err := f.applyGroup(group, true); err != nil {
 		f.logWarn("应用群资料", err)
 		return
 	}
 	f.post(f.reloadChat)
+}
+
+// applyGroup 落库群资料；成员真的变多时补一条居中的系统消息。
+//
+// announce=false 用于「不该播报」的写入（退群、回滚），建群时因为本地没有旧资料，
+// 新增成员列表天然为空，所以也不会有刷屏的系统消息。
+func (f *Feature) applyGroup(group Group, announce bool) error {
+	if f.chat == nil {
+		return nil
+	}
+	var added []string
+	if announce && !group.Disbanded {
+		if old, ok, err := f.chat.Group(group.ID); err == nil && ok {
+			for _, member := range group.Members {
+				if !old.HasMember(member) {
+					added = append(added, member)
+				}
+			}
+		}
+	}
+	if err := f.chat.SaveGroup(group); err != nil {
+		return err
+	}
+	for _, member := range added {
+		f.announceJoin(group.ID, member)
+	}
+	return nil
+}
+
+// announceJoin 写一条「某某加入了群聊」的系统消息。
+//
+// 名字要读本地备注与昵称，只能在窗口线程算，所以整段落进 post；
+// 消息 ID 不带版本号：同一成员在同一个群里只播一次，重复的 groupState 自然去重。
+func (f *Feature) announceJoin(groupID, nodeID string) {
+	f.post(func() {
+		if f.chat == nil {
+			return
+		}
+		text := f.deps.I18n.Tf("lanchat.system.join", "name", f.memberLabel(nodeID))
+		if nodeID == f.ident.NodeID {
+			text = f.deps.I18n.T("lanchat.system.joinSelf")
+		}
+		msg := Message{
+			ID:     "sys-join-" + groupID + "-" + nodeID,
+			ConvID: GroupConvID(groupID),
+			From:   systemSender,
+			Kind:   MsgKindSystem,
+			Text:   text,
+			TS:     time.Now(),
+			State:  MsgStateReceive,
+		}
+		if _, err := f.chat.SaveMessage(msg, false); err != nil {
+			f.logWarn("写入群系统消息", err)
+			return
+		}
+		f.reloadChat()
+		f.invalidate()
+	})
 }
 
 func removeMember(members []string, target string) []string {

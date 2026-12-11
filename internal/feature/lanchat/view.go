@@ -181,6 +181,9 @@ type Feature struct {
 	emojiTab   string
 	emojiSub   string
 
+	// 骰子滚动动画：消息 ID → 动画起点（画布时钟）。只在窗口线程读写。
+	diceRoll map[string]time.Duration
+
 	transferMu      sync.Mutex
 	incoming        map[string]*incomingTransfer
 	outgoing        map[string]*outgoingTransfer
@@ -247,6 +250,7 @@ func New(d Deps) *Feature {
 		burnPending:     map[string]bool{},
 		burnTimers:      map[string]*time.Timer{},
 		emojiCache:      map[string]*gfx.Bitmap{},
+		diceRoll:        map[string]time.Duration{},
 		emojiTab:        emojiTabRecent,
 		emojiSub:        emojiTabRecent,
 	}

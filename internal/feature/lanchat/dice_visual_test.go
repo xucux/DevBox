@@ -35,7 +35,7 @@ func TestRenderDice(t *testing.T) {
 						for value := diceMin; value <= diceMax; value++ {
 							cc := c.KeyInt(value)
 							ui.Column(cc).Gap(6).Items(ui.Center).Children(func() {
-								diceView(cc, value, diceSize)
+								diceView(cc, value, diceSize, 1)
 								ui.Text(cc, diceValueText(value)).FontSize(10)
 							})
 						}

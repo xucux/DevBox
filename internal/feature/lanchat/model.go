@@ -19,6 +19,8 @@ const (
 	MsgKindImage = "image"
 	// MsgKindDice 是骰子消息：Text 存点数（1–6），界面自绘拟物骰子。
 	MsgKindDice = "dice"
+	// MsgKindSystem 是群系统提示（某某加入群聊）：居中展示，没有发送人、不进未读。
+	MsgKindSystem = "system"
 	// MsgKindRevoked 是撤销控制消息：Text 存被撤销消息的 ID，本身不落消息表。
 	MsgKindRevoked = "revoked"
 
@@ -29,6 +31,9 @@ const (
 
 // revokeWindow 是允许撤销的时间窗口：超过后气泡菜单不再出现「撤销」。
 const revokeWindow = 3 * time.Minute
+
+// systemSender 是系统消息的发送人占位：它不是某个节点，界面也不为它画头像。
+const systemSender = "system"
 
 // previewRevoked 是会话列表里已撤销消息的预览文案，与 "[文件]"/"[图片]" 风格一致。
 const previewRevoked = "[消息已撤回]"
