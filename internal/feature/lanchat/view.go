@@ -141,6 +141,18 @@ type Feature struct {
 	convFiles  []Message
 	fileList   ui.ListState
 
+	// 聊天记录检索弹窗：会话内关键字 + 时间范围过滤，底部提供范围清除。
+	// searchSeen 是上一帧的检索词，用来识别「这一帧文本变了，该重新查库」。
+	searchOpen     bool
+	searchConv     string
+	searchQuery    string
+	searchSeen     string
+	searchRange    int // 0 全部、1 今天、2 近 7 天、3 近 30 天
+	searchResults  []Message
+	searchList     ui.ListState
+	searchClearArm bool // 清除按钮两段确认：第一段只武装，第二段才真删
+	searchNotice   string
+
 	// 联系人页的子 tab：好友 / 群聊。
 	contactsTab   int
 	groupCreating bool
@@ -485,6 +497,7 @@ func (f *Feature) View(c ui.C) {
 	}
 	f.imagePreviewModal(c)
 	f.filesDialog(c)
+	f.searchDialog(c)
 	f.groupMembersDialog(c)
 	f.groupSettingsDialog(c)
 	f.announcementDialog(c)
@@ -848,6 +861,9 @@ func (f *Feature) chatPane(c ui.C) {
 					ui.Text(c, title).FontSize(14).Bold()
 					ui.Text(c, subtitle).FontSize(10).Muted()
 				})
+				if chatIconButton(c, kit.IconActionSearch, i18n.T("lanchat.search.entry")).Clicked() {
+					f.openChatSearch(f.activeConv)
+				}
 				if chatIconButton(c, kit.IconActionFolder, i18n.T("lanchat.files.entry")).Clicked() {
 					f.openChatFiles(f.activeConv)
 				}
@@ -1070,6 +1086,9 @@ func (f *Feature) groupHeader(c ui.C, group Group) {
 			f.groupAnnouncementBar(c, group, announcement)
 		} else {
 			ui.Text(c, "").Grow(1)
+		}
+		if chatIconButton(c, kit.IconActionSearch, i18n.T("lanchat.search.entry")).Clicked() {
+			f.openChatSearch(f.activeConv)
 		}
 		if chatIconButton(c, kit.IconActionFolder, i18n.T("lanchat.files.entry")).Clicked() {
 			f.openChatFiles(f.activeConv)

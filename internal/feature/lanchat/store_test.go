@@ -624,3 +624,98 @@ func hasConversation(t *testing.T, store *ChatStore, convID string) bool {
 	}
 	return false
 }
+
+func TestChatStoreSearchMessages(t *testing.T) {
+	store := openTestStore(t, "self")
+	convID := DirectConvID("self", "peer")
+	now := time.Now()
+	msgs := []Message{
+		{ID: "m1", ConvID: convID, From: "peer", Kind: MsgKindText, Text: "Hello World", TS: now.Add(-48 * time.Hour), State: MsgStateReceive},
+		{ID: "m2", ConvID: convID, From: "self", Kind: MsgKindText, Text: "你好，世界", TS: now.Add(-2 * time.Hour), State: MsgStateSent},
+		{ID: "m3", ConvID: convID, From: "peer", Kind: MsgKindFile, Text: "", File: &FileMeta{Name: "报表-Q4.xlsx"}, TS: now.Add(-1 * time.Hour), State: MsgStateReceive},
+		{ID: "m4", ConvID: convID, From: "peer", Kind: MsgKindText, Text: "不匹配的一条", TS: now, State: MsgStateReceive},
+	}
+	for _, msg := range msgs {
+		if inserted, err := store.SaveMessage(msg, false); err != nil || !inserted {
+			t.Fatalf("save %s = %v/%v", msg.ID, inserted, err)
+		}
+	}
+
+	// 关键字命中正文与文件名，大小写不敏感；按时间倒序。
+	got, err := store.SearchMessages(convID, "WORLD", time.Time{}, time.Time{}, 0)
+	if err != nil || len(got) != 1 || got[0].ID != "m1" {
+		t.Fatalf("search world = %+v, %v", got, err)
+	}
+	got, err = store.SearchMessages(convID, "报表", time.Time{}, time.Time{}, 0)
+	if err != nil || len(got) != 1 || got[0].ID != "m3" {
+		t.Fatalf("search filename = %+v, %v", got, err)
+	}
+	got, err = store.SearchMessages(convID, "世界", time.Time{}, time.Time{}, 0)
+	if err != nil || len(got) != 1 || got[0].ID != "m2" {
+		t.Fatalf("search cjk = %+v, %v", got, err)
+	}
+
+	// 空关键字只按时间过滤：近 3 小时 3 条，倒序。
+	got, err = store.SearchMessages(convID, "", now.Add(-3*time.Hour), time.Time{}, 0)
+	if err != nil || len(got) != 3 || got[0].ID != "m4" || got[2].ID != "m2" {
+		t.Fatalf("search time range = %+v, %v", got, err)
+	}
+
+	// limit 截断。
+	got, err = store.SearchMessages(convID, "", time.Time{}, time.Time{}, 2)
+	if err != nil || len(got) != 2 || got[0].ID != "m4" {
+		t.Fatalf("search limit = %+v, %v", got, err)
+	}
+
+	// 其他会话不受影响。
+	if got, _ = store.SearchMessages(DirectConvID("self", "other"), "", time.Time{}, time.Time{}, 0); len(got) != 0 {
+		t.Fatalf("other conv should be empty, got %+v", got)
+	}
+}
+
+func TestChatStoreDeleteMessages(t *testing.T) {
+	store := openTestStore(t, "self")
+	convID := DirectConvID("self", "peer")
+	now := time.Now()
+	old := now.Add(-48 * time.Hour)
+	msgs := []Message{
+		{ID: "m1", ConvID: convID, From: "peer", Kind: MsgKindText, Text: "old", TS: old, State: MsgStateReceive},
+		{ID: "m2", ConvID: convID, From: "self", Kind: MsgKindText, Text: "recent", TS: now, State: MsgStateSent},
+	}
+	for _, msg := range msgs {
+		if _, err := store.SaveMessage(msg, msg.From == "peer"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 范围删除：只删 24 小时前的那条（上界 now-24h，下界无界）。
+	deleted, err := store.DeleteMessages(convID, time.Time{}, now.Add(-24*time.Hour))
+	if err != nil || deleted != 1 {
+		t.Fatalf("delete range = %d, %v", deleted, err)
+	}
+	if _, ok, _ := store.MessageByID("m1"); ok {
+		t.Fatal("m1 should be deleted")
+	}
+	if _, ok, _ := store.MessageByID("m2"); !ok {
+		t.Fatal("m2 should survive")
+	}
+
+	// 全清：剩余消息删除，未读归零（m2 曾带未读）。
+	deleted, err = store.DeleteMessages(convID, time.Time{}, time.Time{})
+	if err != nil || deleted != 1 {
+		t.Fatalf("delete all = %d, %v", deleted, err)
+	}
+	if got, _ := store.Messages(convID, 10); len(got) != 0 {
+		t.Fatalf("conv should be empty, got %+v", got)
+	}
+	conversations, err := store.Conversations()
+	if err != nil || len(conversations) != 1 || conversations[0].Unread != 0 {
+		t.Fatalf("conv unread should be 0: %+v, %v", conversations, err)
+	}
+
+	// 空会话再删：0 条、无副作用。
+	deleted, err = store.DeleteMessages(convID, time.Time{}, time.Time{})
+	if err != nil || deleted != 0 {
+		t.Fatalf("delete empty = %d, %v", deleted, err)
+	}
+}

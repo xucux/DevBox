@@ -198,7 +198,150 @@ func (s *ChatStore) Files(convID string, limit int) ([]Message, error) {
 	return out, nil
 }
 
-// Conversations 返回会话列表，最近更新的在前。
+// SearchMessages 在一个会话里检索消息：关键字匹配正文与文件名（不区分大小写），
+// 时间范围 [from, to]（零值表示该侧无界），按时间倒序（新→旧）返回，最多 limit 条。
+// query 为空表示只按时间过滤。
+func (s *ChatStore) SearchMessages(convID, query string, from, to time.Time, limit int) ([]Message, error) {
+	if !s.Available() {
+		return nil, errNoChatStore
+	}
+	query = strings.ToLower(strings.TrimSpace(query))
+	var out []Message
+	err := s.db.View(func(tx *corestore.Tx) error {
+		bucket := tx.Bucket(bucketMessages)
+		prefix := convID + "|"
+		return bucket.Each(func(key string, val []byte) error {
+			if !strings.HasPrefix(key, prefix) {
+				return nil
+			}
+			var msg Message
+			if err := json.Unmarshal(val, &msg); err != nil {
+				return nil
+			}
+			if !msg.TS.IsZero() {
+				if !from.IsZero() && msg.TS.Before(from) {
+					return nil
+				}
+				if !to.IsZero() && msg.TS.After(to) {
+					return nil
+				}
+			}
+			if query != "" && !messageMatches(&msg, query) {
+				return nil
+			}
+			out = append(out, msg)
+			return nil
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	// Each 按 key 升序（key 含时间），倒序 = 新的在前。
+	for left, right := 0, len(out)-1; left < right; left, right = left+1, right-1 {
+		out[left], out[right] = out[right], out[left]
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// messageMatches 报告消息是否命中检索关键字：正文、文件名与引用文本都参与匹配。
+func messageMatches(msg *Message, lowerQuery string) bool {
+	fields := []string{msg.Text}
+	if msg.File != nil {
+		fields = append(fields, msg.File.Name)
+	}
+	if msg.ReplyToText != "" {
+		fields = append(fields, msg.ReplyToText)
+	}
+	for _, field := range fields {
+		if strings.Contains(strings.ToLower(field), lowerQuery) {
+			return true
+		}
+	}
+	return false
+}
+
+// DeleteMessages 删除一个会话里时间落在 [from, to] 的消息（含边界），
+// 同步清掉 msgids 索引，返回删除条数。from/to 零值表示该侧无界；
+// 清空整个会话时把未读计数归零。物理删除，不可恢复。
+func (s *ChatStore) DeleteMessages(convID string, from, to time.Time) (int, error) {
+	if !s.Available() {
+		return 0, errNoChatStore
+	}
+	var deleted int
+	err := s.db.Update(func(tx *corestore.Tx) error {
+		messages, err := tx.CreateBucket(bucketMessages)
+		if err != nil {
+			return err
+		}
+		ids, err := tx.CreateBucket(bucketMsgIDs)
+		if err != nil {
+			return err
+		}
+		convs, err := tx.CreateBucket(bucketConvs)
+		if err != nil {
+			return err
+		}
+		// bbolt 的游标遍历中删除自身桶的 key 不安全：先收集，遍历完再删。
+		var doomed []string
+		var revoked []string
+		prefix := convID + "|"
+		err = messages.Each(func(key string, val []byte) error {
+			if !strings.HasPrefix(key, prefix) {
+				return nil
+			}
+			var msg Message
+			if err := json.Unmarshal(val, &msg); err != nil {
+				return nil
+			}
+			if !msg.TS.IsZero() {
+				if !from.IsZero() && msg.TS.Before(from) {
+					return nil
+				}
+				if !to.IsZero() && msg.TS.After(to) {
+					return nil
+				}
+			}
+			doomed = append(doomed, key)
+			revoked = append(revoked, msg.ID)
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		for i, key := range doomed {
+			if err := messages.Delete(key); err != nil {
+				return err
+			}
+			if err := ids.Delete(revoked[i]); err != nil {
+				return err
+			}
+		}
+		deleted = len(doomed)
+		if deleted == 0 {
+			return nil
+		}
+		// 全范围清除（from/to 均无界）时该会话必然已空：会话 key 全部带本会话
+		// 前缀且都被收集删除了。此时未读计数失去意义，归零；部分清除保持原值。
+		if from.IsZero() && to.IsZero() {
+			if raw := convs.Get(convID); raw != nil {
+				var conv Conversation
+				if err := json.Unmarshal(raw, &conv); err == nil && conv.Unread != 0 {
+					conv.Unread = 0
+					updated, err := json.Marshal(conv)
+					if err != nil {
+						return err
+					}
+					return convs.Put(convID, updated)
+				}
+			}
+		}
+		return nil
+	})
+	return deleted, err
+}
 func (s *ChatStore) Conversations() ([]Conversation, error) {
 	if !s.Available() {
 		return nil, errNoChatStore

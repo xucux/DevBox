@@ -283,6 +283,11 @@ var (
 		},
 		poly(false, 16.2, 15.6, 19.1, 15.6, 19.1, 18.5),
 	)...)
+	// IconActionSearch 搜索：放大镜。
+	IconActionSearch = icon(join(
+		circle(10.5, 10.5, 6.5),
+		line(15.3, 15.3, 20, 20),
+	)...)
 	// IconActionUserPlus 邀请：加一个人。
 	IconActionUserPlus = icon(join(
 		circle(9, 8, 3.5),
