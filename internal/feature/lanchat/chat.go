@@ -42,9 +42,8 @@ func (f *Feature) HandleMessage(msg Message) {
 			_ = f.chat.MarkRead(msg.ConvID)
 		}
 		f.reloadChat()
-		if f.viewingConversation(msg.ConvID) {
-			f.msgList.ScrollToEnd()
-		}
+		// 不再强制滚到底：消息列表声明了 Follow(true)，本来就贴底时自动跟随；
+		// 用户正在翻历史时他的位置优先（fixdoc/2026-12-11-聊天新消息拽回底部.md）。
 	})
 }
 
@@ -346,9 +345,7 @@ func (f *Feature) HandleSyncResp(records []SyncRecord, upto uint64) {
 			_ = f.chat.MarkRead(f.activeConv)
 		}
 		f.reloadChat()
-		if f.activeConv != "" {
-			f.msgList.ScrollToEnd()
-		}
+		// 同步应用的历史消息交给 Follow(true) 决定是否跟随，不强制跳底。
 	})
 }
 

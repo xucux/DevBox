@@ -41,10 +41,9 @@ func (f *Feature) HandleGameChat(fromNode string, msg gameChatMsg) {
 		TS:   msg.TS,
 	})
 	f.gameMu.Unlock()
-	f.post(func() {
-		f.gameChatList.ScrollToEnd()
-		f.invalidate()
-	})
+	// 不再手动滚到底：消息列表声明了 Follow(true)，贴底时自动跟随，
+	// 正在往回翻游戏聊天时位置优先。
+	f.post(f.invalidate)
 }
 
 // sendGameChat 发送一条游戏聊天：先记进本机日志，再直发给另外两家。
@@ -80,7 +79,6 @@ func (f *Feature) sendGameChat(text string) {
 			}
 		}
 	}
-	f.gameChatList.ScrollToEnd()
 	f.invalidate()
 }
 

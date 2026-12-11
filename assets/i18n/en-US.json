@@ -1208,6 +1208,7 @@
   "lanchat.chat.input": "Message",
   "lanchat.chat.placeholder": "Type a message; Enter to send, Ctrl+Enter for a new line",
   "lanchat.chat.send": "Send",
+  "lanchat.chat.jumpLatest": "Jump to latest",
   "lanchat.emoji.button": "Emoji",
   "lanchat.dice.button": "Roll dice",
   "lanchat.dice.label": "{n} pips",

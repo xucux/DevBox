@@ -1208,6 +1208,7 @@
   "lanchat.chat.input": "消息",
   "lanchat.chat.placeholder": "输入内容，Enter 发送，Ctrl+Enter 换行",
   "lanchat.chat.send": "发送",
+  "lanchat.chat.jumpLatest": "回到底部",
   "lanchat.emoji.button": "表情",
   "lanchat.dice.button": "掷骰子",
   "lanchat.dice.label": "{n} 点",

@@ -103,6 +103,62 @@ func TestDDZHostFlow(t *testing.T) {
 	}
 }
 
+// TestDDZPlayLog 验证座位级出牌记录：出牌记牌、不要记标记，
+// 两家不要进入新一轮后 LastPlay 清空但座位记录保留，重新发牌全部清零。
+func TestDDZPlayLog(t *testing.T) {
+	game := &ddzGame{
+		ID: "g", Host: "a",
+		Players: [3]string{"a", "b", "c"},
+		Nicks:   [3]string{"A", "B", "C"},
+		Phase:   ddzPhaseBidding,
+		Turn:    0, Landlord: -1, Winner: -1, LastActor: -1,
+	}
+	game.Hands = [3][]int{{0, 4, 8}, {1, 5, 9}, {2, 6, 10}}
+	game.Bottom = []int{12, 13, 14}
+
+	if err := game.apply("a", "bid", true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := game.apply("a", "play", false, []int{0}); err != nil {
+		t.Fatal(err)
+	}
+	if len(game.Plays[0]) != 1 || game.Passed[0] {
+		t.Fatalf("after play: plays=%v passed=%v", game.Plays, game.Passed)
+	}
+	if err := game.apply("b", "pass", false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !game.Passed[1] || len(game.Plays[1]) != 0 {
+		t.Fatalf("after pass: plays=%v passed=%v", game.Plays, game.Passed)
+	}
+	if err := game.apply("c", "pass", false, nil); err != nil {
+		t.Fatal(err)
+	}
+	// 新一轮：LastPlay 清了，但座位级记录还在，牌桌能回看「这一轮谁出了什么」。
+	// 回合回到最后一手出牌的人（上家 a，座位 0）。
+	if len(game.LastPlay) != 0 || game.Turn != 0 {
+		t.Fatalf("new round: last=%v turn=%d", game.LastPlay, game.Turn)
+	}
+	if len(game.Plays[0]) != 1 || !game.Passed[1] {
+		t.Fatalf("seat log kept: plays=%v passed=%v", game.Plays, game.Passed)
+	}
+
+	view := game.viewFor(1)
+	if len(view.Plays) != 3 || len(view.Plays[0]) != 1 {
+		t.Fatalf("view plays: %+v", view.Plays)
+	}
+	if len(view.Passed) != 3 || !view.Passed[1] {
+		t.Fatalf("view passed: %+v", view.Passed)
+	}
+
+	game.deal()
+	for i := range game.Plays {
+		if len(game.Plays[i]) != 0 || game.Passed[i] {
+			t.Fatalf("deal should clear seat log: seat %d plays=%v passed=%v", i, game.Plays[i], game.Passed[i])
+		}
+	}
+}
+
 func TestDDZWin(t *testing.T) {
 	game := &ddzGame{
 		ID: "g", Host: "a",

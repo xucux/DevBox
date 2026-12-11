@@ -340,3 +340,12 @@ func BubbleShadow(theme gfx.Theme) gfx.ShadowLevel {
 
 // IsDark 判断一套主题是不是深色（按背景亮度，不依赖调用方记住模式）。
 func IsDark(theme gfx.Theme) bool { return relativeLuminance(theme.Background) < 0.5 }
+
+// StoneColors 返回棋类对弈双方的棋子填色与描边。
+//
+// 填色是固定深浅两色，不随主题走：跟随主题的「白子」在浅色模式下会与背景撞色
+// （浅灰 Muted 几乎不可见）。描边取 MutedForeground，保证浅背景上的浅子、
+// 深背景上的深子都有轮廓可辨。
+func StoneColors(theme gfx.Theme) (dark, light, border gfx.Color) {
+	return gfx.RGB24(0x2E333D), gfx.RGB24(0xF3F4F6), theme.MutedForeground
+}

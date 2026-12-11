@@ -178,6 +178,10 @@ type ddzGame struct {
 	Passes    int
 	Winner    int
 	Message   string
+	// Plays / Passed 是各家「最近一次动作」的座位级记录：出牌记牌、不要记标记。
+	// LastPlay 在两家不要后会被清掉，座位级记录仍保留，牌桌才能回看这一轮谁出了什么。
+	Plays  [3][]int
+	Passed [3]bool
 }
 
 // ddzStateView 是发给单个玩家的牌局快照（只含自己的手牌）。
@@ -196,6 +200,9 @@ type ddzStateView struct {
 	LastPlay  []int    `json:"lastPlay,omitempty"`
 	LastActor int      `json:"lastActor"`
 	Message   string   `json:"message,omitempty"`
+	// Plays / Passed 与 ddzGame 同名快照；旧版本主节点不下发，客户端按 nil 兜底。
+	Plays  [][]int `json:"plays,omitempty"`
+	Passed []bool  `json:"passed,omitempty"`
 }
 
 // hostGame 是房主侧任意一种游戏的权威状态包装。
@@ -301,6 +308,8 @@ func (g *ddzGame) deal() {
 	g.LastCombo = combo{}
 	g.LastActor = -1
 	g.Passes = 0
+	g.Plays = [3][]int{}
+	g.Passed = [3]bool{}
 	g.Message = "叫地主"
 }
 
@@ -351,6 +360,8 @@ func (g *ddzGame) apply(actor, kind string, value bool, cards []int) error {
 				return errors.New("首出不能不要")
 			}
 			g.Passes++
+			g.Passed[index] = true
+			g.Plays[index] = nil
 			if g.Passes >= 2 {
 				g.LastPlay = nil
 				g.LastCombo = combo{}
@@ -384,6 +395,8 @@ func (g *ddzGame) apply(actor, kind string, value bool, cards []int) error {
 		g.LastCombo = played
 		g.LastActor = index
 		g.Passes = 0
+		g.Plays[index] = sorted
+		g.Passed[index] = false
 		if len(g.Hands[index]) == 0 {
 			g.Phase = ddzPhaseFinished
 			g.Winner = index
@@ -428,6 +441,13 @@ func (g *ddzGame) viewFor(index int) ddzStateView {
 	if len(g.LastPlay) > 0 {
 		view.LastPlay = append([]int(nil), g.LastPlay...)
 	}
+	view.Plays = make([][]int, 3)
+	for i := range g.Plays {
+		if len(g.Plays[i]) > 0 {
+			view.Plays[i] = append([]int(nil), g.Plays[i]...)
+		}
+	}
+	view.Passed = []bool{g.Passed[0], g.Passed[1], g.Passed[2]}
 	return view
 }
 

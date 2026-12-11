@@ -95,31 +95,32 @@ func (f *Feature) gomokuTable(c ui.C, view gomokuStateView, isHost bool) {
 	}
 }
 
-// gomokuCell 画一个棋盘格：空位可点，黑白子用实心/空心圆表示。
+// gomokuCell 画一个棋盘格：空位是可点的网格点，棋子用固定深浅两色的圆形，
+// 不跟随主题——白子跟随主题时会在浅色模式下与背景撞色、几乎不可见。
+// 最后一手用 Primary 描边标出。
 func (f *Feature) gomokuCell(parent ui.C, view gomokuStateView, cell, my int, theme *gfx.Theme) {
 	key := parent.KeyInt(cell % gomokuSize)
-	label := "·"
 	stone := view.Board[cell]
-	switch stone {
-	case 1:
-		label = "●"
-	case 2:
-		label = "○"
-	}
+	label := "·"
 	clickable := view.Phase == gomokuPhasePlaying && view.Turn == my && stone == 0
 	box := ui.Column(key).Width(20).Height(20).Items(ui.Center).Justify(ui.Center).Radius(2)
 	if cell == view.LastCell {
-		box = box.Background(theme.Accent)
+		box = box.Border(1.2, theme.Primary)
 	}
 	if clickable {
 		box = box.Hit(ui.ID(key), label).Hover(ui.Look{}.Background(theme.Hover))
 	}
-	color := theme.Foreground
-	if stone == 2 {
-		color = theme.Muted
-	}
 	box.Children(func() {
-		ui.Text(key, label).FontSize(12).Color(color)
+		if stone == 0 {
+			ui.Text(key, label).FontSize(12).Color(theme.MutedForeground)
+			return
+		}
+		darkFill, lightFill, border := kit.StoneColors(*theme)
+		fill := darkFill
+		if stone == 2 {
+			fill = lightFill
+		}
+		ui.Column(key).Size(14, 14).Radius(7).Background(fill).Border(1, border)
 	})
 	if clickable && box.Clicked() {
 		f.gamePlace(cell)
