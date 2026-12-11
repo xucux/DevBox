@@ -1411,47 +1411,54 @@ func (f *Feature) groupSettingsDialog(c ui.C) {
 		return
 	}
 	owner := group.IsOwner(f.ident.NodeID)
+	// 上半部分（名称/头像/类型/公告/保存）塞进滚动区：窗口最小 560 高，
+	// 弹窗不能更高，内容多时滚动；解散/退出这类危险操作固定在底部，永远可见。
+	// footer 传 nil：标题栏 ×、Esc、点遮罩已能关闭。
 	ui.Modal(c, &f.settingsOpen, i18n.Tf("lanchat.group.settingsTitle", "name", group.Name),
 		ui.ModalSpec{Width: 540, Height: 560},
 		func() {
 			ui.Column(c).Fill().Gap(8).Children(func() {
-				ui.Text(c, i18n.T("lanchat.group.name")).FontSize(10).Muted()
-				if owner {
-					ui.TextField(c, &f.groupDraftName, "", i18n.T("lanchat.group.namePlaceholder")).FillWidth()
-				} else {
-					ui.Text(c, group.Name).FontSize(12)
-				}
-
-				f.groupAvatarSection(c, group, owner)
-				f.groupVisibilitySection(c, group, owner)
-
-				ui.Text(c, i18n.T("lanchat.group.announcement")).FontSize(10).Muted()
-				if owner {
-					ui.TextArea(c, &f.groupDraftAnn, "", i18n.T("lanchat.group.announcementPlaceholder")).
-						FillWidth().Height(84)
-				} else if strings.TrimSpace(group.Announcement) == "" {
-					ui.Text(c, i18n.T("lanchat.group.announcementEmpty")).FontSize(11).Muted()
-				} else {
-					ui.Wrap(c, group.Announcement).FontSize(11).OverflowWrap(ui.OverflowWrapAnywhere)
-				}
-
-				ui.Row(c).Items(ui.Center).Gap(8).Children(func() {
-					ui.Text(c, i18n.T("lanchat.group.ownerLabel")).FontSize(10).Muted()
-					ui.Text(c, f.memberLabel(group.Owner)).FontSize(11)
-					ui.Badge(c, i18n.T("lanchat.group.owner")).Secondary()
-					ui.Text(c, i18n.Tf("lanchat.group.members", "n", strconv.Itoa(len(group.Members)))).FontSize(10).Muted().Grow(1)
-				})
-				if f.groupErr != "" {
-					ui.Text(c, f.groupErr).FontSize(10).Color(c.Theme().Danger)
-				}
-				if owner {
-					ui.Row(c).Items(ui.Center).Gap(8).Children(func() {
-						if ui.Button(c, i18n.T("lanchat.group.saveSettings")).Outline().Clicked() {
-							f.saveGroupSettings()
+				ui.Scroll(c).Grow(1).FillWidth().Scrollbars().Children(func() {
+					ui.Column(c).FillWidth().Gap(8).Children(func() {
+						ui.Text(c, i18n.T("lanchat.group.name")).FontSize(10).Muted()
+						if owner {
+							ui.TextField(c, &f.groupDraftName, "", i18n.T("lanchat.group.namePlaceholder")).FillWidth()
+						} else {
+							ui.Text(c, group.Name).FontSize(12)
 						}
-						ui.Text(c, i18n.T("lanchat.group.ownerHint")).FontSize(9).Muted()
+
+						f.groupAvatarSection(c, group, owner)
+						f.groupVisibilitySection(c, group, owner)
+
+						ui.Text(c, i18n.T("lanchat.group.announcement")).FontSize(10).Muted()
+						if owner {
+							ui.TextArea(c, &f.groupDraftAnn, "", i18n.T("lanchat.group.announcementPlaceholder")).
+								FillWidth().Height(84)
+						} else if strings.TrimSpace(group.Announcement) == "" {
+							ui.Text(c, i18n.T("lanchat.group.announcementEmpty")).FontSize(11).Muted()
+						} else {
+							ui.Wrap(c, group.Announcement).FontSize(11).OverflowWrap(ui.OverflowWrapAnywhere)
+						}
+
+						ui.Row(c).Items(ui.Center).Gap(8).Children(func() {
+							ui.Text(c, i18n.T("lanchat.group.ownerLabel")).FontSize(10).Muted()
+							ui.Text(c, f.memberLabel(group.Owner)).FontSize(11)
+							ui.Badge(c, i18n.T("lanchat.group.owner")).Secondary()
+							ui.Text(c, i18n.Tf("lanchat.group.members", "n", strconv.Itoa(len(group.Members)))).FontSize(10).Muted().Grow(1)
+						})
+						if f.groupErr != "" {
+							ui.Text(c, f.groupErr).FontSize(10).Color(c.Theme().Danger)
+						}
+						if owner {
+							ui.Row(c).Items(ui.Center).Gap(8).Children(func() {
+								if ui.Button(c, i18n.T("lanchat.group.saveSettings")).Outline().Clicked() {
+									f.saveGroupSettings()
+								}
+								ui.Text(c, i18n.T("lanchat.group.ownerHint")).FontSize(9).Muted()
+							})
+						}
 					})
-				}
+				})
 				ui.Divider(c)
 				if owner {
 					f.disbandSection(c)
@@ -1459,15 +1466,13 @@ func (f *Feature) groupSettingsDialog(c ui.C) {
 					f.leaveSection(c)
 				}
 			})
-		},
-		func() {
-			if chatIconButton(c, kit.IconActionClose, i18n.T("common.cancel")).Clicked() {
-				f.settingsOpen = false
-				f.leaveConfirm = false
-				f.disbandConfirm = false
-				f.invalidate()
-			}
-		})
+		}, nil)
+	// 弹窗因任何方式关闭（×、Esc、遮罩）都复位两段确认：残留的话下次打开
+	// 会停在「确认解散」态，一点就真解散。
+	if !f.settingsOpen {
+		f.leaveConfirm = false
+		f.disbandConfirm = false
+	}
 }
 
 // groupAvatarSection 是群头像选择：群主点预设即时生效。
@@ -1719,14 +1724,16 @@ func (f *Feature) bubble(c ui.C, msg Message, own bool, menuAnchor *ui.Box) {
 		f.bubbleMeta(c, msg, own, menuAnchor)
 
 		// 已撤销：位置和头像保留，只留一行灰色提示，不再暴露正文与附件。
+		// 提示文字用 Wrap 段落且不再声明 MaxWidth——内层再套一遍 MaxWidthPercent
+		// 会被按外层宽度的百分比截住，布局收敛后正好等于元信息行的宽度，
+		// 纯 Text 超宽直接打省略号（普通消息没事，因为正文是 Wrap 段落）。
 		if msg.Revoked {
 			text := f.deps.I18n.T("lanchat.message.revokedOther")
 			if own {
 				text = f.deps.I18n.T("lanchat.message.revokedSelf")
 			}
-			ui.Column(c).MaxWidthPercent(bubbleMaxWidthPercent).MaxWidth(bubbleMaxWidth).
-				PadX(12).PadY(9).Radius(12).Background(theme.Muted).Children(func() {
-				ui.Text(c, text).FontSize(11).Muted()
+			ui.Column(c).PadX(12).PadY(9).Radius(12).Background(theme.Muted).Children(func() {
+				ui.Wrap(c, text).FontSize(11).Muted()
 			})
 			return
 		}

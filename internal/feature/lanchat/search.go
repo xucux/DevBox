@@ -81,6 +81,8 @@ func (f *Feature) searchDialog(c ui.C) {
 	}
 	i18n := f.deps.I18n
 
+	// 不给 footer：标题栏 ×、Esc、点遮罩都能关闭，再放一颗关闭按钮是重复的。
+	// body/footer 均可为 nil，footer 传 nil 即整块不渲染。
 	ui.Modal(c, &f.searchOpen, i18n.T("lanchat.search.title"), ui.ModalSpec{Width: 660, Height: 520},
 		func() {
 			ui.Column(c).Fill().Gap(8).Children(func() {
@@ -131,12 +133,7 @@ func (f *Feature) searchDialog(c ui.C) {
 				ui.Divider(c)
 				f.searchClearSection(c)
 			})
-		},
-		func() {
-			if chatIconButton(c, kit.IconActionClose, i18n.T("lanchat.files.close")).Clicked() {
-				f.searchOpen = false
-			}
-		})
+		}, nil)
 
 	if !f.searchOpen {
 		f.searchConv = ""
