@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.1.11",
+      "date": "2026-12-11",
+      "title": "MCP 测试台与群聊 @ 提及",
+      "title_en": "MCP test bench and group @ mentions",
+      "notes": "## 本次更新\n\n### 新增：MCP 测试台\n\n- 新增「MCP 测试台」页面：纯 Go 标准库实现的 MCP 客户端，不依赖 Node / Python 或任何 MCP SDK。\n- 支持自动检测、Streamable HTTP（2026 现代与 2025 握手两代）和旧版 HTTP+SSE 三种传输，连接成功后记住判定结果。\n- 工具列表支持分页拉取与搜索，按 inputSchema 自动生成参数表单，也可切到原始 JSON 编辑并双向同步；支持运行与取消。\n- 结果按 text / image / resource / structuredContent 分块渲染，图片可存文件或复制，JSON 可折叠查看；显示耗时与响应大小。\n- 底部日志控制台记录请求、响应、通知与错误，可清空、复制、导出，敏感请求头自动打码。\n- 支持 resources / prompts / ping、复制为 mcpServers 配置片段，并持久化最近 8 个服务器。\n\n### 新增：群聊 @ 提及\n\n- 群聊输入 `@` 会弹出成员候选（含「所有人」），支持昵称 / 备注 / NodeID 过滤，点击或 Enter 插入。\n- 气泡内 `@昵称` 高亮，「@我」额外加底色；消息带结构化的提及字段，旧客户端仍可读文本。\n- 被 @ 或 @所有人 时，会话列表显示 @ 角标、托盘提示带「有人@你」，窗口在前台也会触发一次提示音。\n\n### 优化\n\n- 补齐相关中英文案、配置存储、单元测试与视觉渲染测试。",
+      "notes_en": "## What's new\n\n### Added: MCP test bench\n\n- A new MCP test bench: a pure Go standard-library MCP client with no Node / Python or MCP SDK dependency.\n- Auto-detect, Streamable HTTP (both the 2026 modern and 2025 handshake generations), and legacy HTTP+SSE transports; the detected mode is remembered per server.\n- Tool list with pagination and search, schema-driven parameter forms that sync with a raw JSON editor, run and cancel.\n- Results render text / image / resource / structuredContent blocks; images can be saved or copied and JSON can be inspected as a tree, with latency and response size.\n- A bottom log console records requests, responses, notifications, and errors, with clear, copy, export, and sensitive-header masking.\n- Resources / prompts / ping, copy-as-mcpServers config snippet, and the last eight servers persisted.\n\n### Added: group @ mentions\n\n- Typing `@` in a group chat opens a member picker (including Everyone), filtered by name / alias / NodeID, inserted by click or Enter.\n- `@name` is highlighted in bubbles, with an extra background for mentions of you; messages carry structured mention fields while old clients still read the text.\n- Mentions and @Everyone show an @ badge in the conversation list and a tray hint, and play a short sound even when the window is focused.\n\n### Improved\n\n- Added the matching Chinese/English copy, config storage, unit tests, and visual rendering tests."
+    },
+    {
       "version": "0.1.10",
       "date": "2026-12-11",
       "title": "JSON 树形编辑、Hex 工具与阅后即焚消息",
