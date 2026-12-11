@@ -254,13 +254,16 @@ func (f *Feature) stickerGrid(c ui.C, list []stickerInfo) {
 
 // insertText 把纯文本追加到输入框末尾。
 func (f *Feature) insertText(text string) {
-	f.input += text
+	if text == "" {
+		return
+	}
+	f.setInputText(f.inputText() + text)
 	f.invalidate()
 }
 
 // pickEmoji 把 emoji 标记追加到输入框，并记入「最近使用」。
 func (f *Feature) pickEmoji(name string) {
-	f.input += emojiToken(name)
+	f.insertText(emojiToken(name))
 	f.cfg.RecentEmoji = pushRecent(f.cfg.RecentEmoji, name, recentEmojiLimit)
 	f.saveRecent()
 	f.invalidate()
@@ -271,7 +274,7 @@ func (f *Feature) sendSticker(id string) {
 	f.cfg.RecentSticker = pushRecent(f.cfg.RecentSticker, id, recentStickerLimit)
 	f.saveRecent()
 	f.emojiOpen = false
-	f.input = stickerToken(id)
+	f.setInputText(stickerToken(id))
 	f.sendChat()
 }
 

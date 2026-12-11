@@ -219,6 +219,8 @@ func (f *Feature) h5SendText(session *h5Session, convID, text string) error {
 			TS:       now,
 			State:    MsgStateSent,
 		}
+		// 手机端手打的「@昵称」同样带结构化字段：桌面端按它精确提醒/计数。
+		msg.Mentions, msg.MentionAll = f.mentionsFor(convID, text)
 		if _, err := f.chat.SaveMessage(msg, false); err != nil {
 			return err
 		}

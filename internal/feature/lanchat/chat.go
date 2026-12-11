@@ -25,9 +25,13 @@ func (f *Feature) HandleMessage(msg Message) {
 	if peer, ok := f.peerByID(msg.From); ok && peer.Anonymous && peer.IP != "" {
 		msg.FromNick = peer.IP
 	}
-	if _, err := f.chat.SaveMessage(msg, true); err != nil {
+	inserted, err := f.chat.SaveMessage(msg, true)
+	if err != nil {
 		f.logWarn("保存消息", err)
 		return
+	}
+	if inserted {
+		f.noteLegacyMention(msg)
 	}
 	f.notifyIncoming(msg)
 	if msg.File != nil {
@@ -42,6 +46,30 @@ func (f *Feature) HandleMessage(msg Message) {
 			f.msgList.ScrollToEnd()
 		}
 	})
+}
+
+// noteLegacyMention 给旧版本客户端发来的消息补记「@我」。
+//
+// 新版本消息带结构化 Mentions/MentionAll，存储层落库时已经数过了；
+// 旧版本只有正文，只能在这里按昵称匹配一次，然后回填未读里的 @ 计数。
+func (f *Feature) noteLegacyMention(msg Message) {
+	if f.chat == nil || GroupIDFromConv(msg.ConvID) == "" {
+		return
+	}
+	// 结构化字段已经表态：它说没 @ 我，就不要再用文本猜（否则备注名会误判）。
+	if msg.MentionAll || len(msg.Mentions) > 0 {
+		return
+	}
+	if hit, _ := textMentionsAny(msg.Text, f.myMentionNames(), mentionAllNames); hit {
+		if err := f.chat.MarkMention(msg.ConvID); err != nil {
+			f.logWarn("记录 @ 提及", err)
+		}
+	}
+}
+
+// msgMentionsMe 报告一条收到的消息是否点了本机。
+func (f *Feature) msgMentionsMe(msg Message) bool {
+	return messageMentionsMe(msg, f.ident.NodeID, f.myMentionNames(), mentionAllNames)
 }
 
 // HandleSubmit 主节点收到待落同步日志的消息。
@@ -357,6 +385,8 @@ func (f *Feature) reloadChat() {
 		conversations = kept
 	}
 	f.conversations = conversations
+	// 成员/备注可能变了：@ 渲染用的昵称表跟着失效。
+	f.mentionCache = nil
 	totalUnread := 0
 	for _, conv := range conversations {
 		totalUnread += conv.Unread
@@ -435,6 +465,7 @@ func (f *Feature) syncDirectTitles() {
 func (f *Feature) selectConversation(convID string) {
 	f.activeConv = convID
 	f.replyTo = nil
+	f.resetMention()
 	// 待发送附件不能跨会话：否则会把上一个会话的图发错人。
 	f.clearPending()
 	if f.chat != nil {
@@ -495,22 +526,33 @@ func (f *Feature) startConversation(peerID string) {
 	f.invalidate()
 }
 
-// enterSendText 识别输入框里刚按下的 Enter。
+// enterSendAt 识别输入框里刚按下的 Enter，返回换行被插入的字节下标。
 //
 // Viva 的 TextArea 没有 Submitted：Enter 会被平台编辑成换行写进绑定值。
-// 对比上一帧文本，若只多出一个换行（删掉它正好等于上一帧），就当作 Enter，
-// 返回去掉该换行的文本。粘贴多行文本不会命中（换行数变化不止一个）。
-func enterSendText(before, now string) (string, bool) {
+// 对比上一帧文本，若只多出一个换行（删掉它正好等于上一帧），就当作 Enter；
+// 下标同时是「按 Enter 那一刻的光标位置」，@ 候选要用它定位替换区间。
+// 粘贴多行文本不会命中（换行数变化不止一个）。
+func enterSendAt(before, now string) (int, bool) {
 	if now == before || strings.Count(now, "\n") != strings.Count(before, "\n")+1 {
-		return "", false
+		return 0, false
 	}
 	for i := 0; i < len(now); i++ {
 		if now[i] != '\n' {
 			continue
 		}
 		if now[:i]+now[i+1:] == before {
-			return before, true
+			return i, true
 		}
+	}
+	return 0, false
+}
+
+// enterSendText 是 enterSendAt 的文本版：返回去掉新增换行后的正文。
+//
+// 保留这个签名给单测与本包既有调用点，逻辑只有一份。
+func enterSendText(before, now string) (string, bool) {
+	if _, ok := enterSendAt(before, now); ok {
+		return before, true
 	}
 	return "", false
 }
@@ -520,7 +562,7 @@ func (f *Feature) sendChat() {
 	if f.chat == nil || f.activeConv == "" {
 		return
 	}
-	text := strings.TrimSpace(f.input)
+	text := strings.TrimSpace(f.inputText())
 	if text == "" && len(f.pending) == 0 {
 		return
 	}
@@ -574,8 +616,9 @@ func (f *Feature) sendMessageKind(kind, text string, clearInput bool) bool {
 		}
 		f.replyTo = nil
 		if clearInput {
-			f.input = ""
+			f.setInputText("")
 		}
+		f.resetMention()
 		f.reloadChat()
 		f.msgList.ScrollToEnd()
 		f.invalidate()
@@ -601,6 +644,8 @@ func (f *Feature) sendMessageKind(kind, text string, clearInput bool) bool {
 		TS:          time.Now(),
 		State:       MsgStateSent,
 	}
+	// 结构化 @ 信息：正文仍带 "@昵称"，这两项只是给接收方精确判定用（私聊恒为空）。
+	msg.Mentions, msg.MentionAll = f.mentionsFor(f.activeConv, text)
 
 	if groupID := GroupIDFromConv(f.activeConv); groupID != "" {
 		group, ok, err := f.chat.Group(groupID)
@@ -634,8 +679,9 @@ func (f *Feature) sendMessageKind(kind, text string, clearInput bool) bool {
 
 	f.replyTo = nil
 	if clearInput {
-		f.input = ""
+		f.setInputText("")
 	}
+	f.resetMention()
 	f.reloadChat()
 	f.msgList.ScrollToEnd()
 	f.invalidate()

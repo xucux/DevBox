@@ -1,6 +1,9 @@
 package lanchat
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+)
 
 // 消息文本里的表情标记语法：
 //
@@ -20,14 +23,17 @@ const (
 	segText segKind = iota
 	segEmoji
 	segSticker
+	// segMention 是 @ 提及：Name 是昵称（或「所有人」），All 表示 @所有人。
+	segMention
 )
 
 // segment 是消息文本切出来的一段。
 type segment struct {
 	Kind segKind
 	Text string // segText：原文
-	Name string // segEmoji：表情名称
+	Name string // segEmoji：表情名称；segMention：被 @ 的昵称
 	ID   string // segSticker：表情包 ID
+	All  bool   // segMention：是否为「@所有人」
 }
 
 // emojiToken 返回一个 emoji 的标记文本。
@@ -39,9 +45,21 @@ func stickerToken(id string) string { return "[" + stickerTokenPrefix + id + "]"
 // parseSegments 把消息文本切成文本 / emoji / 表情包片段。
 //
 // 没有 '[' 时走快路径直接返回单段；未命中清单的方括号内容留在文本里。
+// 这是不带 @ 名单的版本（表情面板、测试用）；消息气泡另有 parseSegmentsWithMentions。
 func parseSegments(text string) []segment {
+	return parseSegmentsWithMentions(text, nil)
+}
+
+// parseSegmentsWithMentions 在切表情的同时切 @ 提及。
+//
+// mentions 是当前会话的成员昵称表；为空表（私聊、成员未加载）时 @ 原样留在文本里。
+// 只有「行首或空白之后的 @ + 命中名单的昵称」才算提及，其余保持纯文本——
+// 与本文件「未命中清单就原样留着」的约定一致。
+func parseSegmentsWithMentions(text string, mentions *mentionMatcher) []segment {
 	if !strings.ContainsRune(text, '[') {
-		return []segment{{Kind: segText, Text: text}}
+		if mentions.empty() || !strings.ContainsRune(text, '@') {
+			return []segment{{Kind: segText, Text: text}}
+		}
 	}
 	runes := []rune(text)
 	var out []segment
@@ -54,6 +72,14 @@ func parseSegments(text string) []segment {
 	}
 
 	for i := 0; i < len(runes); {
+		if runes[i] == '@' && (i == 0 || unicode.IsSpace(runes[i-1])) {
+			if target, ok := mentions.at(runes, i+1); ok {
+				flush()
+				out = append(out, segment{Kind: segMention, Name: target.Name, All: target.All})
+				i += 1 + len(target.Runes)
+				continue
+			}
+		}
 		if runes[i] != '[' {
 			buf.WriteRune(runes[i])
 			i++

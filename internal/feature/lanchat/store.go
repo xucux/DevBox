@@ -121,6 +121,11 @@ func (s *ChatStore) saveMessageTx(tx *corestore.Tx, msg Message, incrementUnread
 	}
 	if incrementUnread {
 		conv.Unread++
+		// 「@我」计数与未读同一个事务：分开写会出现「红点变了、@ 角标没变」的半截状态。
+		// 这里只认结构化字段；旧客户端发来的消息没有字段，由页面层按昵称匹配后补记（MarkMention）。
+		if s.mentionedMe(msg) {
+			conv.Mentions++
+		}
 	}
 	rawConv, err := json.Marshal(conv)
 	if err != nil {
@@ -278,6 +283,44 @@ func (s *ChatStore) SetConversationTitle(convID, title string) error {
 	})
 }
 
+// mentionedMe 报告这条消息是否点了本机。
+//
+// 只认结构化字段（MentionAll / Mentions 含 self）：文本匹配需要昵称与备注，
+// 那是页面层的事，存储层不猜。
+func (s *ChatStore) mentionedMe(msg Message) bool {
+	if msg.MentionAll {
+		return true
+	}
+	return containsString(msg.Mentions, s.self)
+}
+
+// MarkMention 给会话补记一条「@我」，不动未读数。
+//
+// 只用于旧版本客户端发来的消息：它们没有结构化 mention 字段，页面层按昵称匹配出结果后回填。
+// 新消息走 SaveMessage 的事务计数，不要再调它，否则同一条会被数两次。
+func (s *ChatStore) MarkMention(convID string) error {
+	if !s.Available() {
+		return errNoChatStore
+	}
+	return s.db.Update(func(tx *corestore.Tx) error {
+		convs := tx.Bucket(bucketConvs)
+		raw := convs.Get(convID)
+		if raw == nil {
+			return nil
+		}
+		var conv Conversation
+		if err := json.Unmarshal(raw, &conv); err != nil {
+			return nil
+		}
+		conv.Mentions++
+		updated, err := json.Marshal(conv)
+		if err != nil {
+			return err
+		}
+		return convs.Put(convID, updated)
+	})
+}
+
 // MarkRead 清除某个会话的未读数。
 func (s *ChatStore) MarkRead(convID string) error {
 	_, err := s.MarkReadChanged(convID)
@@ -303,10 +346,11 @@ func (s *ChatStore) MarkReadChanged(convID string) (bool, error) {
 		if err := json.Unmarshal(raw, &conv); err != nil {
 			return nil
 		}
-		if conv.Unread == 0 {
+		if conv.Unread == 0 && conv.Mentions == 0 {
 			return nil
 		}
 		conv.Unread = 0
+		conv.Mentions = 0
 		updated, err := json.Marshal(conv)
 		if err != nil {
 			return err

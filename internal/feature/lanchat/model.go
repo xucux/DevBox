@@ -107,17 +107,24 @@ type Message struct {
 	ReplyToText string    `json:"replyToText,omitempty"`
 	TS          time.Time `json:"ts"`
 	State       string    `json:"state"`
+	// Mentions / MentionAll 是这条消息 @ 了谁：结构化字段保证「备注名不一致」时也能准确提醒，
+	// Text 里的 "@昵称" 仍然保留，供旧版本客户端显示。旧消息没有这两个字段，按空处理。
+	Mentions   []string `json:"mentions,omitempty"`
+	MentionAll bool     `json:"mentionAll,omitempty"`
 	// Revoked 表示发送方已撤销这条消息：界面只显示提示语，不再展示正文与附件。
 	Revoked bool `json:"revoked,omitempty"`
 }
 
 // Conversation 是会话列表的一项。
 type Conversation struct {
-	ID        string    `json:"id"`
-	Kind      string    `json:"kind"`
-	Title     string    `json:"title"`
-	Members   []string  `json:"members,omitempty"`
-	Unread    int       `json:"unread"`
+	ID      string   `json:"id"`
+	Kind    string   `json:"kind"`
+	Title   string   `json:"title"`
+	Members []string `json:"members,omitempty"`
+	Unread  int      `json:"unread"`
+	// Mentions 是未读里「@我」的条数：会话列表用它把红点换成 @ 角标。
+	// 旧库没有这个字段，反序列化为 0。
+	Mentions  int       `json:"mentions,omitempty"`
 	LastText  string    `json:"lastText,omitempty"`
 	LastAt    time.Time `json:"lastAt,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt"`

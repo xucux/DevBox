@@ -111,7 +111,23 @@ type Feature struct {
 	messages      []Message
 	activeConv    string
 	msgList       ui.ListState
-	input         string
+	// input 用 ui.Field 而不是 string：只有拿到 Field 的 Editor 才能读到光标位置，
+	// @ 候选要按光标前的内容判断、并且精确替换掉「@查询串」这一段。
+	// 注意 Editor.Caret 是 rune 下标、字符串切片是字节下标，换算见 mention.go 的 byteIndex。
+	input ui.Field
+	// @ 提及的候选浮层：mentionRows 是本次绘制算出的候选，mentionStart/End 是
+	// 「@查询串」要替换的字节区间（弹层锚点是绘制内的局部值，不进 model）。
+	mentionOpen  bool
+	mentionRows  []mentionCandidate
+	mentionStart int
+	mentionEnd   int
+	// mentionDismissed 记住「用户点了浮层外面」时的正文：同样正文不再自动弹，
+	// 否则每帧都会被重新打开，浮层就关不掉。正文一变就失效。
+	mentionDismissed string
+	// mentionCache 按会话缓存成员昵称表：每帧重算「几百个成员 × 二十行气泡」太浪费。
+	mentionCache map[string]*mentionMatcher
+	// mentionPicked 记录面板选过的人（昵称 → NodeID）：同名成员只有它分辨得出来。
+	mentionPicked map[string]string
 	// pending 是粘贴进来、等用户点「发送」的附件；切换会话时清空。
 	pending []pendingAttachment
 
@@ -318,6 +334,10 @@ func (f *Feature) notifyIncoming(msg Message) {
 	body := previewText(msg)
 	if body == "" {
 		body = f.deps.I18n.T("lanchat.notifyBody")
+	}
+	// 群聊里被点名时把提示语顶到最前面：锁屏/托盘上只看得到第一行。
+	if GroupIDFromConv(msg.ConvID) != "" && f.msgMentionsMe(msg) {
+		body = f.deps.I18n.T("lanchat.notifyMentioned") + " · " + body
 	}
 	notifier(f.deps.I18n.T("lanchat.notifyTitle")+" · "+sender, body, msg.ConvID)
 }
@@ -781,7 +801,11 @@ func (f *Feature) conversationList(c ui.C) {
 				ui.Column(cc).Grow(1).Gap(2).Children(func() {
 					ui.Row(cc).FillWidth().Children(func() {
 						ui.Text(cc, title).FontSize(12).Bold().Grow(1).Ellipsis()
-						if conv.Unread > 0 {
+						// 有 @我 未读时角标换成 @：数字只说明「有新消息」，
+						// 这个会话是真的在叫我，值得一个不同的记号。
+						if conv.Mentions > 0 {
+							ui.Badge(cc, "@").Destructive()
+						} else if conv.Unread > 0 {
 							ui.Badge(cc, unreadLabel(conv.Unread)).Destructive()
 						}
 					})
@@ -848,14 +872,21 @@ func (f *Feature) chatPane(c ui.C) {
 		ui.Column(c).FillWidth().PadX(kit.PagePad).PadY(10).Gap(8).Background(c.Theme().Muted).Children(func() {
 			f.replyBar(c)
 			f.pendingBar(c)
-			before := f.input
-			ui.TextArea(c, &f.input, i18n.T("lanchat.chat.input"), i18n.T("lanchat.chat.placeholder")).
+			before := f.inputText()
+			area := ui.TextArea(c, &f.input, i18n.T("lanchat.chat.input"), i18n.T("lanchat.chat.placeholder")).
 				FillWidth().Height(72).OnPaste(f.handlePaste)
-			// Enter 在 TextArea 里被平台写成换行：识别到只多一个换行就发送。
-			if text, ok := enterSendText(before, f.input); ok {
-				f.input = text
-				f.sendChat()
+			now := f.inputText()
+			// Enter 在 TextArea 里被平台写成换行：识别到只多一个换行就当作 Enter。
+			// 候选框开着时它是「选人」，关着才是「发送」——顺序反了就会「选个人把消息发出去」。
+			if point, ok := enterSendAt(before, now); ok {
+				if f.mentionOpen {
+					f.pickMentionAt(before, point)
+				} else {
+					f.setInputText(before)
+					f.sendChat()
+				}
 			}
+			f.mentionPanel(c, area)
 			ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
 				ui.Text(c, f.peerStatusText()).FontSize(10).Muted().Grow(1).Ellipsis()
 				emojiButton := chatIconButton(c, kit.IconActionSmile, i18n.T("lanchat.emoji.button"))
@@ -1829,7 +1860,7 @@ func (f *Feature) richContent(c ui.C, msg Message) {
 		f.diceContent(c, msg)
 		return
 	}
-	segments := parseSegments(msg.Text)
+	segments := parseSegmentsWithMentions(msg.Text, f.mentionMatcherFor(msg.ConvID))
 	if len(segments) == 0 {
 		return
 	}
@@ -1844,6 +1875,16 @@ func (f *Feature) richContent(c ui.C, msg Message) {
 			switch seg.Kind {
 			case segText:
 				richText(cc, seg.Text)
+			case segMention:
+				// 提及用着重色 + 半粗；点到自己的那一段（含 @所有人）再加底色，
+				// 长列表里一眼能看到「这条是冲我来的」。提及标记本身不会被拆行。
+				label := "@" + seg.Name
+				if seg.All || f.isMyMentionName(seg.Name) {
+					ui.Text(cc, label).FontSize(13).Color(theme.Primary).Bold().
+						Background(theme.Secondary).Radius(4).PadX(2)
+				} else {
+					ui.Text(cc, label).FontSize(13).Color(theme.Primary).Bold()
+				}
 			case segEmoji:
 				if bitmap := f.emojiBitmap(seg.Name, emojiDisplaySize); bitmap != nil {
 					ui.Image(cc, *bitmap).Size(emojiDisplaySize, emojiDisplaySize)
@@ -2203,7 +2244,9 @@ func (f *Feature) groupConversationRow(c ui.C, conv Conversation) {
 		ui.Column(cc).Grow(1).Gap(2).Children(func() {
 			ui.Row(cc).FillWidth().Items(ui.Center).Children(func() {
 				ui.Text(cc, name).FontSize(12).Bold().Grow(1).Ellipsis()
-				if conv.Unread > 0 {
+				if conv.Mentions > 0 {
+					ui.Badge(cc, "@").Destructive()
+				} else if conv.Unread > 0 {
 					ui.Badge(cc, unreadLabel(conv.Unread)).Destructive()
 				}
 			})

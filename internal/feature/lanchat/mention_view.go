@@ -1,0 +1,260 @@
+package lanchat
+
+import (
+	"sort"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/vivaui/viva/ui"
+
+	"github.com/xucux/devbox/internal/kit"
+)
+
+// 输入框：值绑在 ui.Field 上而不是 string。
+//
+// 只有 Field 能给出 Editor，@ 候选要读光标（Caret）并按字节替换「@查询串」；
+// 绑 string 的话光标位置在页面私有结构里，业务代码拿不到。
+// 下面三个小方法是全包唯一的读写入口，别再直接碰 f.input。
+
+// inputText 返回输入框当前文本。
+func (f *Feature) inputText() string {
+	return f.input.Text()
+}
+
+// setInputText 整体替换输入框文本。
+func (f *Feature) setInputText(text string) {
+	f.input.SetText(text)
+}
+
+// ---------- @ 候选 ----------
+
+// mentionAvailable 报告某个会话能不能 @ 人：只有群聊、且成员表已加载。
+func (f *Feature) mentionAvailable(convID string) bool {
+	if f.chat == nil || convID == "" {
+		return false
+	}
+	group, ok := f.groupForConv(convID)
+	return ok && len(group.Members) > 0
+}
+
+// mentionMembersFor 返回某会话的候选：第一行固定是「所有人」，其余是在线优先的成员（不含自己）。
+func (f *Feature) mentionMembersFor(convID string) []mentionCandidate {
+	if !f.mentionAvailable(convID) {
+		return nil
+	}
+	group, _ := f.groupForConv(convID)
+	self := f.ident.NodeID
+	out := make([]mentionCandidate, 0, len(group.Members)+1)
+	out = append(out, mentionCandidate{
+		Name:   f.deps.I18n.T("lanchat.mention.all"),
+		All:    true,
+		Online: true,
+	})
+	var members []mentionCandidate
+	for _, member := range group.Members {
+		if member == self {
+			continue
+		}
+		name := strings.TrimSpace(f.memberLabel(member))
+		if name == "" {
+			continue
+		}
+		members = append(members, mentionCandidate{
+			NodeID: member,
+			Name:   name,
+			Online: f.memberOnline(member),
+		})
+	}
+	// 在线在前、同状态按名称升序：候选列表每次绘制都会重排，必须稳定。
+	sort.SliceStable(members, func(i, j int) bool {
+		if members[i].Online != members[j].Online {
+			return members[i].Online
+		}
+		return members[i].Name < members[j].Name
+	})
+	return append(out, members...)
+}
+
+// mentionMatcherFor 返回某个会话的成员名匹配表（切段渲染用）。
+func (f *Feature) mentionMatcherFor(convID string) *mentionMatcher {
+	if f.mentionCache == nil {
+		f.mentionCache = map[string]*mentionMatcher{}
+	}
+	if m, ok := f.mentionCache[convID]; ok {
+		return m
+	}
+	var names []string
+	if group, ok := f.groupForConv(convID); ok {
+		for _, member := range group.Members {
+			names = append(names, f.memberLabel(member))
+		}
+	}
+	m := newMentionMatcher(names, mentionAllNames)
+	f.mentionCache[convID] = m
+	return m
+}
+
+// myMentionNames 返回「别人 @ 我时可能写下的名字」。
+//
+// 沿用本机昵称：匿名模式下没有昵称，只能靠结构化 Mentions 字段，文本匹配会落空（可接受降级）。
+func (f *Feature) myMentionNames() []string {
+	if nick := strings.TrimSpace(f.displayNick()); nick != "" {
+		return []string{nick}
+	}
+	return nil
+}
+
+// isMyMentionName 报告某个被 @ 的昵称是不是本机。
+func (f *Feature) isMyMentionName(name string) bool {
+	for _, mine := range f.myMentionNames() {
+		if mine == name {
+			return true
+		}
+	}
+	return false
+}
+
+// mentionsFor 反查正文里 @ 到的成员（发送时用）：返回节点 ID 与「@所有人」。
+//
+// convID 显式传入而不是用 activeConv：H5（手机端代发）的会话未必是当前打开的会话。
+func (f *Feature) mentionsFor(convID, text string) (ids []string, all bool) {
+	if strings.TrimSpace(text) == "" || GroupIDFromConv(convID) == "" {
+		return nil, false
+	}
+	targets := mentionTargets(f.mentionMembersFor(convID), mentionAllNames)
+	// 面板选过的人按名字覆盖：同名成员只有面板记录能分辨出是哪一个。
+	for name, nodeID := range f.mentionPicked {
+		for i := range targets {
+			if targets[i].Name == name {
+				targets[i].NodeID = nodeID
+			}
+		}
+	}
+	return collectMentions(text, f.ident.NodeID, targets)
+}
+
+// mentionPanel 计算并画候选浮层。
+//
+// anchor 是 TextArea 的 Box，只在本次绘制内有效；候选为空或不在 @ 语境时直接关掉。
+func (f *Feature) mentionPanel(c ui.C, anchor ui.Box) {
+	ed := f.input.GetEditor()
+	if ed == nil || !f.mentionAvailable(f.activeConv) {
+		f.mentionOpen = false
+		return
+	}
+	text := ed.String()
+	if text != f.mentionDismissed {
+		f.mentionDismissed = ""
+	}
+	if text == f.mentionDismissed {
+		f.mentionOpen = false
+		return
+	}
+	query, start, end, ok := mentionQuery(text, byteIndex(text, ed.Caret()))
+	if !ok {
+		f.mentionOpen = false
+		return
+	}
+	rows := rankMentionCandidates(f.mentionMembersFor(f.activeConv), query)
+	if len(rows) == 0 {
+		f.mentionOpen = false
+		return
+	}
+	f.mentionRows = rows
+	f.mentionStart, f.mentionEnd = start, end
+	if !anchor.Valid() {
+		f.mentionOpen = false
+		return
+	}
+	wasOpen := f.mentionOpen
+	f.mentionOpen = true
+	ui.Popover(c, anchor, &f.mentionOpen, ui.PopoverSpec{Width: 240, Align: ui.Start}, func() {
+		f.mentionList(c)
+	})
+	if wasOpen && !f.mentionOpen {
+		// 弹层被点外面关掉了：同一份正文不要在这一帧又弹回来。
+		f.mentionDismissed = text
+	}
+}
+
+// mentionList 是候选行：头像/广播图标 + 昵称 + 在线状态。
+func (f *Feature) mentionList(c ui.C) {
+	i18n := f.deps.I18n
+	theme := c.Theme()
+	for i, target := range f.mentionRows {
+		cc := c.KeyInt(7600 + i)
+		label := "@" + target.Name
+		row := ui.Row(cc).FillWidth().PadX(8).PadY(6).Radius(6).Gap(8).Items(ui.Center).
+			Hit(ui.ID(cc), label).Hover(ui.Look{}.Background(theme.Hover))
+		clicked := row.Clicked()
+		row.Children(func() {
+			if target.All {
+				ui.Icon(cc, kit.IconNavLanChat).Size(16, 16).Color(theme.Primary)
+			} else {
+				f.avatarBadge(cc, target.NodeID, target.Name, 20)
+			}
+			ui.Text(cc, target.Name).FontSize(12).Grow(1).Ellipsis()
+			switch {
+			case target.All:
+				ui.Text(cc, i18n.T("lanchat.mention.allHint")).FontSize(9).Muted()
+			case !target.Online:
+				ui.Text(cc, i18n.T("lanchat.group.offline")).FontSize(9).Muted()
+			}
+		})
+		if clicked {
+			f.applyMention(target)
+		}
+	}
+}
+
+// pickMentionAt 处理「候选框开着时按 Enter」：选中第一个候选。
+//
+// text 是去掉新增换行后的正文，point 是当时光标的字节位置。
+func (f *Feature) pickMentionAt(text string, point int) {
+	_, start, end, ok := mentionQuery(text, point)
+	if !ok || len(f.mentionRows) == 0 {
+		// 上一帧的开关还没来得及更新：按普通 Enter 处理，别把这条消息吞掉。
+		f.mentionOpen = false
+		f.setInputText(text)
+		f.sendChat()
+		return
+	}
+	f.mentionStart, f.mentionEnd = start, end
+	f.applyMention(f.mentionRows[0])
+}
+
+// applyMention 把「@查询串」替换成「@昵称 」，光标落在空格之后。
+func (f *Feature) applyMention(target mentionCandidate) {
+	ed := f.input.GetEditor()
+	if ed == nil {
+		f.mentionOpen = false
+		return
+	}
+	text := ed.String()
+	start, end := f.mentionStart, f.mentionEnd
+	if start < 0 || start > end || end > len(text) {
+		f.mentionOpen = false
+		return
+	}
+	insert := "@" + target.Name + " "
+	merged := text[:start] + insert + text[end:]
+	f.setInputText(merged)
+	if ed = f.input.GetEditor(); ed != nil {
+		// MoveTo 要的是 rune 下标，字节位置在这里换算一次。
+		ed.MoveTo(utf8.RuneCountInString(merged[:start+len(insert)]), false)
+	}
+	if target.NodeID != "" {
+		if f.mentionPicked == nil {
+			f.mentionPicked = map[string]string{}
+		}
+		f.mentionPicked[target.Name] = target.NodeID
+	}
+	f.mentionOpen = false
+	f.invalidate()
+}
+
+// resetMention 清掉候选浮层状态（切会话、发送后调用）。
+func (f *Feature) resetMention() {
+	f.mentionOpen = false
+	f.mentionRows = nil
+}

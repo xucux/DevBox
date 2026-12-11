@@ -113,6 +113,12 @@ DevBox/
     `-tags vivahead` 的构建），直接 `t.Fatal` 会让 `go test ./...` 在 Linux/macOS 上恒红。
     默认测试里要看像素的用例（`internal/app/panel_chrome_test.go`）走 `openHeadless` + `frameImage`，
     这两个 helper 会对该错误 `t.Skip`——`fixdoc/2026-12-09-像素测试在无渲染器平台失败.md`。
+18. **`text.Editor` 的 `Caret()` / `Selection()` / `MoveTo()` / `SetSelection()` 全是 rune 下标，
+    而字符串切片、`const s = "很长的中文 "` 这类偏移是字节下标**。两者混用会在中文后面切在 UTF-8 中间：
+    表现为「光标莫名其妙跳到半个字之后」「替换 @ 昵称时插到字中间」。消息中间插入 @ 提及、
+    链接识别这类「按光标位置改文本」的功能，一律「读到 rune 下标 → 先换算成字节再切片 →
+    写回前把字节位置换算回 rune」（`lanchat.mention.go` 的 `byteIndex` 与 `applyMention`）。
+    另外 `Field.SetText` 会把光标放到末尾，需要保留位置时必须在它之后显式 `MoveTo`。
 
 ---
 
