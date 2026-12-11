@@ -91,6 +91,7 @@ func Boot(o Options) error {
 		PreviewUnsupported: i18n.T("filepicker.previewUnsupported"),
 		PreviewTruncated:   i18n.T("filepicker.previewTruncated"),
 		Thumbnails:         i18n.T("filepicker.thumbnails"),
+		ThumbnailsInline:   i18n.T("filepicker.thumbnailsInline"),
 	})
 	// 图片选择器是独立组件：只覆盖标题/空态/拒绝提示，其余沿用文件选择器文案。
 	kit.SetImagePickerLabels(

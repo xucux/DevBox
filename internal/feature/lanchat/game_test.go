@@ -146,10 +146,11 @@ func TestDDZAcrossNodes(t *testing.T) {
 		features[i], _, _ = newFileTestFeature(t, "ddz-machine-"+strconv.Itoa(i), cfg)
 		ids[i] = features[i].ident.NodeID
 	}
-	// 三个引擎在本机走真实 TCP 互相连接，间隔里有重连退避；机器被别的测试占满时
-	// （`go test ./...` 多包并行）10 秒会不够——实测单跑 1.6 秒、满载时超时，
-	// 所以这里放宽到 20 秒，失败路径才多花 10 秒，正常路径没有代价。
-	if ok := waitFor(t, 20*time.Second, func() bool {
+	// 三个引擎在本机走真实 TCP 互相连接，间隔里有重连退避（1→2→4→8→16→30s，翻倍到 30s 封顶）。
+	// 满载时前几轮 dial 可能全部错过对端的监听窗口，要等一整轮阶梯（约 61s）才会再试；
+	// 20s/40s 都实测过会卡在边界上，这里给到一个完整阶梯周期之上的 100s。
+	// 失败路径才多花这些时间，正常路径 1.5~15 秒就返回。
+	if ok := waitFor(t, 100*time.Second, func() bool {
 		for i := 0; i < 3; i++ {
 			if connectedPeers(features[i].currentEngine().Snapshot()) != 2 {
 				return false

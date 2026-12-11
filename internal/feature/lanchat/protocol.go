@@ -40,6 +40,8 @@ const (
 	// 实时对战房间：房主广播房间状态、成员提交加入/准备/返回等请求。
 	frameGameRoom
 	frameGameRoomOp
+	// frameBurnRead 是阅后即焚的「已查看」回执：接收方点开后告诉发送方。
+	frameBurnRead
 )
 
 // 节点角色。
@@ -168,6 +170,14 @@ type fileReceiptMsg struct {
 	ID     string `json:"id"`
 	OK     bool   `json:"ok"`
 	Reason string `json:"reason,omitempty"`
+}
+
+// burnReadMsg 是阅后即焚图片的「已查看」回执；Actor 用于群聊区分是谁看的。
+//
+// 旧版本节点收到这个未知帧会落到 switch 的默认分支静默丢弃，不会断连。
+type burnReadMsg struct {
+	ID    string `json:"id"`
+	Actor string `json:"actor,omitempty"`
 }
 
 // 斗地主帧。

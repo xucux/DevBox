@@ -949,9 +949,14 @@ func previewText(msg Message) string {
 		return "[文件]"
 	case MsgKindImage:
 		if msg.File != nil {
+			if msg.File.Burn {
+				return "[阅后即焚图片]"
+			}
 			return "[图片] " + msg.File.Name
 		}
 		return "[图片]"
+	case MsgKindDice:
+		return "[骰子] " + msg.Text + " 点"
 	default:
 		return ""
 	}

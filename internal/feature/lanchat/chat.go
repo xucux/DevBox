@@ -484,6 +484,13 @@ func (f *Feature) sendChat() {
 
 // sendChatText 发送一条文本消息，成功返回 true。
 func (f *Feature) sendChatText(text string) bool {
+	return f.sendMessageKind(MsgKindText, text, true)
+}
+
+// sendMessageKind 发送一条只有正文的消息（文本或骰子），成功返回 true。
+//
+// clearInput 区分「输入框发送」与「工具栏一键发送」：骰子不该把用户正打到一半的文字清掉。
+func (f *Feature) sendMessageKind(kind, text string, clearInput bool) bool {
 	self := f.ident.NodeID
 	replyID, replyNick, replyText := f.replyMeta()
 
@@ -494,7 +501,7 @@ func (f *Feature) sendChatText(text string) bool {
 			ConvID:      f.activeConv,
 			From:        self,
 			FromNick:    f.displayNick(),
-			Kind:        MsgKindText,
+			Kind:        kind,
 			Text:        text,
 			ReplyToID:   replyID,
 			ReplyToNick: replyNick,
@@ -508,7 +515,9 @@ func (f *Feature) sendChatText(text string) bool {
 			return false
 		}
 		f.replyTo = nil
-		f.input = ""
+		if clearInput {
+			f.input = ""
+		}
 		f.reloadChat()
 		f.msgList.ScrollToEnd()
 		f.invalidate()
@@ -526,7 +535,7 @@ func (f *Feature) sendChatText(text string) bool {
 		ConvID:      f.activeConv,
 		From:        self,
 		FromNick:    f.displayNick(),
-		Kind:        MsgKindText,
+		Kind:        kind,
 		Text:        text,
 		ReplyToID:   replyID,
 		ReplyToNick: replyNick,
@@ -566,7 +575,9 @@ func (f *Feature) sendChatText(text string) bool {
 	}
 
 	f.replyTo = nil
-	f.input = ""
+	if clearInput {
+		f.input = ""
+	}
 	f.reloadChat()
 	f.msgList.ScrollToEnd()
 	f.invalidate()

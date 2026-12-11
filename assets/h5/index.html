@@ -81,12 +81,16 @@
                 <span>{{ clock(msg.ts) }}</span>
               </div>
               <div v-if="msg.revoked" class="text file-muted">消息已撤回</div>
+              <div v-else-if="msg.kind === 'dice'" class="text">🎲 骰子 {{ msg.text }} 点</div>
               <template v-else-if="msg.file">
-                <div v-if="msg.kind === 'image'" class="image-card" @click="openViewer(msg)">
+                <div v-if="msg.file.burn" class="image-placeholder">
+                  {{ msg.file.burnt ? '阅后即焚图片已焚毁' : '阅后即焚图片 · 请在电脑端查看' }}
+                </div>
+                <div v-else-if="msg.kind === 'image'" class="image-card" @click="openViewer(msg)">
                   <img v-if="msg.file.thumb" :src="'data:image/jpeg;base64,' + msg.file.thumb" alt="">
                   <div v-else class="image-placeholder">图片</div>
                 </div>
-                <div class="file-card">
+                <div v-else class="file-card">
                   <div class="file-icon">📄</div>
                   <div class="file-info">
                     <strong>{{ msg.file.name }}</strong>

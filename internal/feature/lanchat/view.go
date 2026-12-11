@@ -167,6 +167,14 @@ type Feature struct {
 	previewBMP      *gfx.Bitmap
 	localImageCache map[string]localImageEntry
 
+	// 阅后即焚：burnPending 记录「用户已点开、等下载完成」，burnTimers 是每条消息的销毁计时。
+	// 两个 map 都由 burnMu 保护（计时器回调在后台线程）。
+	burnMu        sync.Mutex
+	burnPending   map[string]bool
+	burnTimers    map[string]*time.Timer
+	burnTicking   bool
+	imageMenuOpen bool
+
 	// 表情与表情包：位图缓存（窗口线程读写）、面板开关与当前分类。
 	emojiCache map[string]*gfx.Bitmap
 	emojiOpen  bool
@@ -236,6 +244,8 @@ func New(d Deps) *Feature {
 
 		imagePreview:    imagepreview.New(),
 		localImageCache: map[string]localImageEntry{},
+		burnPending:     map[string]bool{},
+		burnTimers:      map[string]*time.Timer{},
 		emojiCache:      map[string]*gfx.Bitmap{},
 		emojiTab:        emojiTabRecent,
 		emojiSub:        emojiTabRecent,
@@ -402,6 +412,7 @@ func (f *Feature) OnHide() { f.visible = false }
 func (f *Feature) Close() {
 	f.stopH5()
 	f.stopEngine()
+	f.stopBurnTimers()
 	f.closeTransfers()
 }
 
@@ -847,11 +858,23 @@ func (f *Feature) chatPane(c ui.C) {
 					f.emojiOpen = !f.emojiOpen
 				}
 				f.emojiPanel(c, emojiButton)
-				if chatIconButton(c, kit.IconActionFile, i18n.T("lanchat.file.sendFile")).Clicked() {
-					f.pickAndSendFile(c, false)
+				if chatIconButton(c, kit.IconActionDice, i18n.T("lanchat.dice.button")).Clicked() {
+					f.sendDice()
 				}
-				if chatIconButton(c, kit.IconActionImage, i18n.T("lanchat.file.sendImage")).Clicked() {
-					f.pickAndSendFile(c, true)
+				if chatIconButton(c, kit.IconActionFile, i18n.T("lanchat.file.sendFile")).Clicked() {
+					f.pickAndSendFile(c, false, 0)
+				}
+				imageBtn := chatIconButton(c, kit.IconActionImage, i18n.T("lanchat.file.sendImage"))
+				if f.imageMenuOpen {
+					imageBtn = imageBtn.Outline()
+				}
+				if imageBtn.Clicked() {
+					f.imageMenuOpen = !f.imageMenuOpen
+				}
+				if f.imageMenuOpen {
+					ui.Popover(c, imageBtn, &f.imageMenuOpen, ui.PopoverSpec{Width: 176, Align: ui.End}, func() {
+						f.imageSendMenu(c)
+					})
 				}
 				sendLabel := i18n.T("lanchat.chat.send")
 				if ui.Button(c, sendLabel).Icon(kit.IconActionSend).IconOnly().Tooltip(sendLabel).Clicked() {
@@ -863,6 +886,40 @@ func (f *Feature) chatPane(c ui.C) {
 			f.sendChat()
 		}
 	})
+}
+
+// imageSendMenu 是图片按钮的菜单：普通图片，或阅后即焚 3/5/10 秒。
+//
+// 不做常驻开关：开关忘关时下一张图会静默变成阅后即焚，这个代价太大。
+func (f *Feature) imageSendMenu(c ui.C) {
+	i18n := f.deps.I18n
+	theme := c.Theme()
+	type option struct {
+		id    string
+		label string
+		burn  int
+	}
+	options := []option{
+		{"plain", i18n.T("lanchat.burn.plain"), 0},
+		{"burn3", i18n.Tf("lanchat.burn.option", "n", strconv.Itoa(BurnSec3)), BurnSec3},
+		{"burn5", i18n.Tf("lanchat.burn.option", "n", strconv.Itoa(BurnSec5)), BurnSec5},
+		{"burn10", i18n.Tf("lanchat.burn.option", "n", strconv.Itoa(BurnSec10)), BurnSec10},
+	}
+	// 文件传输助手不过网络，阅后即焚没有意义。
+	if strings.HasPrefix(f.activeConv, "m:") {
+		options = options[:1]
+	}
+	for _, item := range options {
+		cc := c.Key("lanchat.imageMenu." + item.id)
+		row := ui.Row(cc).FillWidth().Pad(6).Radius(4).
+			Hit(ui.ID(cc), item.label).Hover(ui.Look{}.Background(theme.Hover))
+		clicked := row.Clicked()
+		row.Children(func() { ui.Text(cc, item.label).FontSize(11) })
+		if clicked {
+			f.imageMenuOpen = false
+			f.pickAndSendFile(c, true, item.burn)
+		}
+	}
 }
 
 func (f *Feature) chatHeader() (title, subtitle string) {
@@ -1460,7 +1517,12 @@ func (f *Feature) messageRow(row ui.ListRow, menuAnchor *ui.Box) {
 	msg := f.messages[row.Index]
 	own := msg.From == f.ident.NodeID
 	name := f.senderName(msg)
-	row.Element.PadX(kit.PagePad).PadY(6).FillWidth()
+	// 同一个人连续发言时收紧间距，换人才留一口气：长对话看起来是一组而不是散点。
+	gap := float32(12)
+	if row.Index > 0 && f.messages[row.Index-1].From == msg.From {
+		gap = 2
+	}
+	row.Element.PadX(kit.PagePad).PadY(gap / 2).FillWidth()
 	row.Element.Children(func() {
 		ui.Row(row.C).FillWidth().Items(ui.Start).Gap(8).Children(func() {
 			if own {
@@ -1478,7 +1540,7 @@ func (f *Feature) messageRow(row ui.ListRow, menuAnchor *ui.Box) {
 
 // messageAvatar 画消息行外侧头像。
 func (f *Feature) messageAvatar(c ui.C, nodeID, name string) {
-	f.avatarBadge(c, nodeID, name, 32)
+	f.avatarBadge(c, nodeID, name, 30)
 }
 
 // avatarBadge 画圆形头像：有自定义头像用图，否则用显示名首字占位。
@@ -1553,53 +1615,68 @@ func chatIconButton(c ui.C, icon gfx.Icon, label string) ui.Box {
 
 func (f *Feature) bubble(c ui.C, msg Message, own bool, menuAnchor *ui.Box) {
 	theme := c.Theme()
-	// 已撤销：位置和头像保留，只留一行灰色提示，不再暴露正文与附件。
-	if msg.Revoked {
-		text := f.deps.I18n.T("lanchat.message.revokedOther")
-		if own {
-			text = f.deps.I18n.T("lanchat.message.revokedSelf")
-		}
-		ui.Column(c).MaxWidthPercent(bubbleMaxWidthPercent).MaxWidth(bubbleMaxWidth).Pad(8).Radius(8).
-			Background(theme.Muted).Children(func() {
-			ui.Text(c, text).FontSize(11).Muted()
-		})
-		return
-	}
-	background := kit.BubbleSurface(*theme, own)
-	name := f.senderName(msg)
-	ui.Column(c).MaxWidthPercent(bubbleMaxWidthPercent).MaxWidth(bubbleMaxWidth).Pad(8).Radius(8).Gap(3).Background(background).Children(func() {
-		ui.Row(c).FillWidth().Items(ui.Center).Gap(6).Children(func() {
-			ui.Text(c, name).FontSize(10).Muted()
-			ui.Text(c, msg.TS.Local().Format("15:04")).FontSize(10).Muted()
-			ui.Spacer(c)
+	// 外层列不设底色：昵称/时间与三点按钮都在气泡外，正文拿满气泡宽度。
+	ui.Column(c).MaxWidthPercent(bubbleMaxWidthPercent).MaxWidth(bubbleMaxWidth).Gap(3).Children(func() {
+		f.bubbleMeta(c, msg, own, menuAnchor)
 
-			moreLabel := f.deps.I18n.T("lanchat.message.more")
-			more := chatIconButton(c, kit.IconActionMore, moreLabel)
-			// 菜单打开期间每帧把锚点交给本次绘制的局部变量。
-			if menuAnchor != nil && f.menuMsgID == msg.ID {
-				*menuAnchor = more
+		// 已撤销：位置和头像保留，只留一行灰色提示，不再暴露正文与附件。
+		if msg.Revoked {
+			text := f.deps.I18n.T("lanchat.message.revokedOther")
+			if own {
+				text = f.deps.I18n.T("lanchat.message.revokedSelf")
 			}
-			if more.Clicked() {
-				if f.menuOpen && f.menuMsgID == msg.ID {
-					f.menuOpen = false
-				} else {
-					f.menuOpen = true
-					f.menuMsgID = msg.ID
-					f.menuMsg = msg
-					if menuAnchor != nil {
-						*menuAnchor = more
-					}
-				}
-			}
-		})
-		if msg.ReplyToID != "" {
-			f.replyQuote(c, msg)
-		}
-		if msg.File != nil {
-			f.fileContent(c, msg, own)
+			ui.Column(c).MaxWidthPercent(bubbleMaxWidthPercent).MaxWidth(bubbleMaxWidth).
+				PadX(12).PadY(9).Radius(12).Background(theme.Muted).Children(func() {
+				ui.Text(c, text).FontSize(11).Muted()
+			})
 			return
 		}
-		f.richContent(c, msg)
+
+		background := kit.BubbleSurface(*theme, own)
+		ui.Column(c).PadX(12).PadY(9).Radius(12).Gap(4).Background(background).
+			Shadow(kit.BubbleShadow(*theme)).Children(func() {
+			if msg.ReplyToID != "" {
+				f.replyQuote(c, msg)
+			}
+			if msg.File != nil {
+				f.fileContent(c, msg, own)
+				return
+			}
+			f.richContent(c, msg)
+		})
+	})
+}
+
+// bubbleMeta 画气泡外的元信息行：对方显示昵称，双方都显示时间，右端是三点菜单。
+//
+// 放在气泡外是这次改版的核心：正文可用宽度从「气泡宽 - 元信息」变成整条气泡宽。
+func (f *Feature) bubbleMeta(c ui.C, msg Message, own bool, menuAnchor *ui.Box) {
+	i18n := f.deps.I18n
+	name := f.senderName(msg)
+	ui.Row(c).Items(ui.Center).Gap(6).PadX(4).Children(func() {
+		if !own {
+			ui.Text(c, name).FontSize(10).Muted()
+		}
+		ui.Text(c, msg.TS.Local().Format("15:04")).FontSize(9).Muted()
+
+		moreLabel := i18n.T("lanchat.message.more")
+		more := chatIconButton(c, kit.IconActionMore, moreLabel)
+		// 菜单打开期间每帧把锚点交给本次绘制的局部变量。
+		if menuAnchor != nil && f.menuMsgID == msg.ID {
+			*menuAnchor = more
+		}
+		if more.Clicked() {
+			if f.menuOpen && f.menuMsgID == msg.ID {
+				f.menuOpen = false
+			} else {
+				f.menuOpen = true
+				f.menuMsgID = msg.ID
+				f.menuMsg = msg
+				if menuAnchor != nil {
+					*menuAnchor = more
+				}
+			}
+		}
 	})
 }
 
@@ -1722,6 +1799,11 @@ func (f *Feature) pendingChip(c ui.C, index int, att pendingAttachment, theme *g
 
 // richContent 把消息正文按表情标记切段后混排：文本可换行，emoji 行内显示，表情包成卡片。
 func (f *Feature) richContent(c ui.C, msg Message) {
+	// 骰子不是文字：正文只存点数，界面画拟物骰子。
+	if msg.Kind == MsgKindDice {
+		f.diceContent(c, msg)
+		return
+	}
 	segments := parseSegments(msg.Text)
 	if len(segments) == 0 {
 		return

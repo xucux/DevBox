@@ -56,6 +56,8 @@ type FileHandler interface {
 	HandleFileCancel(fromNode, msgID, reason string)
 	// HandleFileReceipt 发送方收到接收方的接收结果（落盘成功或失败）。
 	HandleFileReceipt(fromNode, msgID string, ok bool, reason string)
+	// HandleBurnRead 发送方收到「对方已查看阅后即焚图片」的回执。
+	HandleBurnRead(fromNode, msgID, actor string)
 }
 
 // GameHandler 是实时对战的可选回调。
@@ -525,6 +527,11 @@ func (e *Engine) SendFileCancel(nodeID, msgID, reason string) bool {
 // SendFileReceipt 把「接收成功/失败」回执发给发送方。
 func (e *Engine) SendFileReceipt(nodeID, msgID string, ok bool, reason string) bool {
 	return e.sendTo(nodeID, frameFileReceipt, fileReceiptMsg{ID: msgID, OK: ok, Reason: reason})
+}
+
+// SendBurnRead 告诉发送方「这条阅后即焚消息已被查看」。
+func (e *Engine) SendBurnRead(nodeID, msgID, actor string) bool {
+	return e.sendTo(nodeID, frameBurnRead, burnReadMsg{ID: msgID, Actor: actor})
 }
 
 func (e *Engine) fileHandler() FileHandler {

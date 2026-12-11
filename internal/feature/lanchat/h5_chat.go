@@ -27,6 +27,9 @@ type h5File struct {
 	Local    bool   `json:"local"`
 	State    string `json:"state,omitempty"`
 	Received int64  `json:"received,omitempty"`
+	// Burn 的图片不在网页端提供内容：网页无法保证「看完即毁」，只给占位文案。
+	Burn  bool `json:"burn,omitempty"`
+	Burnt bool `json:"burnt,omitempty"`
 }
 
 type h5Message struct {
@@ -147,9 +150,15 @@ func (f *Feature) h5Messages(session *h5Session, convID string, limit int) ([]h5
 				Size:     msg.File.Size,
 				MIME:     msg.File.MIME,
 				Thumb:    msg.File.Thumb,
-				Local:    msg.File.LocalPath != "",
+				Local:    msg.File.LocalPath != "" && !msg.File.Burn,
 				State:    msg.File.State,
 				Received: msg.File.Received,
+				Burn:     msg.File.Burn,
+				Burnt:    msg.File.Burnt,
+			}
+			// 阅后即焚永远不在网页端露出内容：缩略图也不发。
+			if msg.File.Burn {
+				item.File.Thumb = nil
 			}
 		}
 		out = append(out, item)
@@ -323,6 +332,10 @@ func (f *Feature) h5FilePath(msgID string) (string, string, error) {
 	msg, ok, err := f.chat.MessageByID(msgID)
 	if err != nil || !ok || msg.File == nil {
 		return "", "", errors.New("文件不存在")
+	}
+	// 网页端拿不到阅后即焚图片：浏览器会缓存、可截图，销毁承诺无法落实。
+	if msg.File.Burn {
+		return "", "", errors.New("阅后即焚图片请在电脑端查看")
 	}
 	path := msg.File.LocalPath
 	if path == "" {

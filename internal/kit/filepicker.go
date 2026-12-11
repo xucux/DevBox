@@ -84,6 +84,8 @@ type FilePickerLabels struct {
 	PreviewTruncated   string
 	// Thumbnails 是图片选择器的缩略图轨道开关（只对图片选择器出现）。
 	Thumbnails string
+	// ThumbnailsInline 是图片选择器「文件名左侧小图」的开关，与轨道互不影响。
+	ThumbnailsInline string
 }
 
 type pickerEntry struct {
@@ -123,6 +125,9 @@ type filePickerState struct {
 	thumbSet  map[string]*gfx.Bitmap
 	thumbSeq  int
 	thumbBusy bool
+	// rowThumbs 是图片选择器「文件名左侧小图」的开关：默认开，进程内记忆。
+	// 与轨道共用同一批解码结果，只是画的位置不同。
+	rowThumbs bool
 }
 
 func defaultPickerLabels() FilePickerLabels {
@@ -134,17 +139,22 @@ func defaultPickerLabels() FilePickerLabels {
 		Preview: "预览", ClosePreview: "关闭预览", Selected: "已选 %d 个",
 		MaxReached: "最多只能选择 %d 个文件/图片", PreviewFailed: "无法预览该文件",
 		PreviewUnsupported: "该类型不支持预览", PreviewTruncated: "文件较大，仅显示前 %d KB",
-		Thumbnails: "缩略图",
+		Thumbnails:       "缩略图",
+		ThumbnailsInline: "行内缩略图",
 	}
 }
 
 // 文件与图片是两个独立的组件实例：各自的开关、目录、选择集与列表状态互不影响。
 var (
-	filePicker  = &filePickerState{selected: -1, picked: map[string]bool{}, labels: defaultPickerLabels()}
+	filePicker = &filePickerState{
+		selected: -1, picked: map[string]bool{}, labels: defaultPickerLabels(),
+		rowThumbs: true,
+	}
 	imagePicker = &filePickerState{
-		selected:  -1,
-		picked:    map[string]bool{},
-		imageOnly: true,
+		selected:   -1,
+		picked:     map[string]bool{},
+		imageOnly:  true,
+		rowThumbs:  true,
 		labels: func() FilePickerLabels {
 			labels := defaultPickerLabels()
 			labels.Title = "选择图片"
@@ -278,16 +288,26 @@ func filePickerModal(c ui.C, p *filePickerState) {
 						p.navigate("")
 					}
 					ui.Spacer(c)
-					// 缩略图轨道只对图片选择器有意义：文件选择器里没有它。
+					// 两个缩略图开关只对图片选择器有意义，且互不影响：
+					// 「轨道」是左侧整目录一列，「行内」是每行文件名左边的小图。
 					if imageOnly {
-						label := labels.Thumbnails
-						thumbBtn := ui.Button(c, label).Icon(IconToolImage).
-							Ghost().IconOnly().Tooltip(label)
+						railLabel := labels.Thumbnails
+						railBtn := ui.Button(c, railLabel).Icon(IconToolImage).
+							Ghost().IconOnly().Tooltip(railLabel)
 						if p.thumbsOn() {
-							thumbBtn = thumbBtn.Secondary()
+							railBtn = railBtn.Secondary()
 						}
-						if thumbBtn.Clicked() {
+						if railBtn.Clicked() {
 							p.toggleThumbs(entries)
+						}
+						inlineLabel := labels.ThumbnailsInline
+						inlineBtn := ui.Button(c, inlineLabel).Icon(IconActionImage).
+							Ghost().IconOnly().Tooltip(inlineLabel)
+						if p.rowThumbsOn() {
+							inlineBtn = inlineBtn.Secondary()
+						}
+						if inlineBtn.Clicked() {
+							p.toggleRowThumbs(entries)
 						}
 					}
 				})
@@ -345,12 +365,21 @@ func filePickerModal(c ui.C, p *filePickerState) {
 										p.selectEntry(row.Index)
 									}
 								}
-								rowBox.Children(func() {
-									name := entry.Name
-									if entry.Dir {
-										name = "📁 " + name
-									}
-									ui.Text(cc, name).FontSize(12).Grow(1).Ellipsis()
+							rowBox.Children(func() {
+								// 多选才给勾选框：单选模式下它只会误导「还能多选」。
+								// 勾选框不单独挂 Hit，点它等于点整行（行为与焦点链都不变）。
+								if multiple && !entry.Dir {
+									pickerCheckbox(cc, picked[entry.Path], c.Theme())
+								}
+								// 图片选择器：文件名左侧的小图，未解码完成时先用图标占位。
+								if imageOnly && p.rowThumbsOn() && !entry.Dir && IsImagePath(entry.Name) {
+									pickerRowThumb(cc, p.thumbFor(entry.Path), c.Theme())
+								}
+								name := entry.Name
+								if entry.Dir {
+									name = "📁 " + name
+								}
+								ui.Text(cc, name).FontSize(12).Grow(1).Ellipsis()
 									if !entry.Dir {
 										if ui.Button(cc, labels.Preview).Icon(IconActionPreview).
 											Ghost().IconOnly().Tooltip(labels.Preview).Clicked() {
@@ -595,10 +624,10 @@ func (p *filePickerState) loadWith(dir string, patterns []string) {
 	}
 	p.loading = false
 	p.selected = -1
-	// 换目录就作废上一批缩略图：轨道里画的必须是当前目录的图。
+	// 换目录就作废上一批缩略图：轨道与行内小图画都必须是当前目录的图。
 	p.thumbSeq++
 	seq := p.thumbSeq
-	wantThumbs := p.thumbs
+	wantThumbs := p.thumbs || (p.imageOnly && p.rowThumbs)
 	p.mu.Unlock()
 	p.resetThumbs()
 	if wantThumbs {

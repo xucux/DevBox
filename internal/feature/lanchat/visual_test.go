@@ -53,6 +53,15 @@ func TestRenderLanchatPages(t *testing.T) {
 		{ID: "m3", ConvID: convID, From: "peer-node", FromNick: "小林", To: "self-node",
 			Kind: MsgKindFile, Text: "", TS: now.Add(-time.Minute), State: MsgStateReceive,
 			File: &FileMeta{Name: "crash.log", Size: 2 << 20, MIME: "text/plain", State: FileStateOffered}},
+		// 骰子与阅后即焚三态：本轮迭代新增的气泡内容。
+		{ID: "m6", ConvID: convID, From: "self-node", FromNick: "本机", To: "peer-node",
+			Kind: MsgKindDice, Text: "4", TS: now.Add(-10 * time.Second), State: MsgStateSent},
+		{ID: "m7", ConvID: convID, From: "peer-node", FromNick: "小林", To: "self-node",
+			Kind: MsgKindImage, TS: now.Add(-40 * time.Second), State: MsgStateReceive,
+			File: &FileMeta{Name: "family.jpg", Size: 880 << 10, MIME: "image/jpeg", State: FileStateOffered, Burn: true, BurnSecs: 5}},
+		{ID: "m9", ConvID: convID, From: "peer-node", FromNick: "小林", To: "self-node",
+			Kind: MsgKindImage, TS: now.Add(-30 * time.Second), State: MsgStateReceive,
+			File: &FileMeta{Name: "secret.png", Size: 640 << 10, MIME: "image/png", State: FileStateDone, Burn: true, BurnSecs: 3, Burnt: true}},
 	}
 	for i, msg := range seed {
 		if _, err := feature.chat.SaveMessage(msg, i != 1); err != nil {
@@ -132,7 +141,7 @@ func TestRenderLanchatPages(t *testing.T) {
 	if err := session.Frame(); err != nil {
 		t.Fatal(err)
 	}
-	if !session.HasText("共 1 个文件") {
+	if !session.HasText("共 3 个文件") {
 		t.Error("聊天文件弹窗没有渲染文件")
 	}
 	shot(t, session, "lanchat-files.png")
@@ -182,7 +191,7 @@ func TestRenderLanchatPages(t *testing.T) {
 	feature.convFiles = nil
 
 	// 撤销 + 待发送附件：双方各撤回一条（显示提示语），输入区挂一个粘贴进来的文件。
-	revokeAt := now.Add(-2 * time.Minute)
+	revokeAt := now.Add(-20 * time.Second)
 	for _, msg := range []Message{
 		{ID: "m4", ConvID: convID, From: "peer-node", FromNick: "小林", To: "self-node",
 			Kind: MsgKindText, Text: "手滑发错了", TS: revokeAt, State: MsgStateReceive, Revoked: true},
@@ -196,8 +205,14 @@ func TestRenderLanchatPages(t *testing.T) {
 	feature.pending = []pendingAttachment{{item: preparedFile{Name: "截图.png", Size: 428 << 10}}}
 	feature.reloadChat()
 	feature.msgList.ScrollToEnd()
-	if err := session.Frame(); err != nil {
+	// 弹窗有关闭动画：先等它退场，再多画一帧，否则截图里还挂着聊天文件弹窗。
+	if err := session.Wait(400 * time.Millisecond); err != nil {
 		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := session.Frame(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if !session.HasText("对方撤回了一条消息") || !session.HasText("你撤回了一条消息") {
 		t.Error("撤销提示没有渲染")

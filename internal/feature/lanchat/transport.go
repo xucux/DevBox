@@ -286,6 +286,13 @@ func (e *Engine) readLoop(pc *peerConn) {
 					handler.HandleFileReceipt(pc.nodeID, msg.ID, msg.OK, msg.Reason)
 				}
 			}
+		case frameBurnRead:
+			var msg burnReadMsg
+			if json.Unmarshal(payload, &msg) == nil {
+				if handler := e.fileHandler(); handler != nil {
+					handler.HandleBurnRead(pc.nodeID, msg.ID, msg.Actor)
+				}
+			}
 		case frameGameRoom:
 			var msg gameRoomMsg
 			if json.Unmarshal(payload, &msg) == nil {

@@ -209,6 +209,25 @@ var (
 		poly(true, 6, 3, 14, 3, 18, 7, 18, 21, 6, 21),
 		poly(false, 14, 3, 14, 7, 18, 7),
 	)...)
+	// IconActionDice 骰子：圆角方框 + 四个点（点的线段极短，靠圆头线帽成圆）。
+	IconActionDice = icon(join(
+		[]gfx.PathCommand{
+			gfx.MoveTo(8, 4),
+			gfx.LineTo(16, 4),
+			gfx.CubicTo(18.2, 4, 20, 5.8, 20, 8),
+			gfx.LineTo(20, 16),
+			gfx.CubicTo(20, 18.2, 18.2, 20, 16, 20),
+			gfx.LineTo(8, 20),
+			gfx.CubicTo(5.8, 20, 4, 18.2, 4, 16),
+			gfx.LineTo(4, 8),
+			gfx.CubicTo(4, 5.8, 5.8, 4, 8, 4),
+			gfx.ClosePath(),
+		},
+		line(8.6, 8.6, 8.7, 8.6),
+		line(15.3, 8.6, 15.4, 8.6),
+		line(8.6, 15.3, 8.7, 15.3),
+		line(15.3, 15.3, 15.4, 15.3),
+	)...)
 	// IconActionImage 图片：画框 + 山与太阳。
 	IconActionImage = icon(join(
 		poly(true, 3, 5, 21, 5, 21, 19, 3, 19),

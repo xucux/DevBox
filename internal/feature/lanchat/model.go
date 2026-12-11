@@ -17,6 +17,8 @@ const (
 	MsgKindText  = "text"
 	MsgKindFile  = "file"
 	MsgKindImage = "image"
+	// MsgKindDice 是骰子消息：Text 存点数（1–6），界面自绘拟物骰子。
+	MsgKindDice = "dice"
 	// MsgKindRevoked 是撤销控制消息：Text 存被撤销消息的 ID，本身不落消息表。
 	MsgKindRevoked = "revoked"
 
@@ -59,7 +61,26 @@ type FileMeta struct {
 	// 群聊按节点去重计数；发送到网络前必须清空。
 	ReceiptPeers       []string `json:"receiptPeers,omitempty"`
 	ReceiptFailedPeers []string `json:"receiptFailedPeers,omitempty"`
+
+	// 阅后即焚：Burn 为真时图片在接收方点开后按 BurnSecs 秒销毁。
+	// 这类消息的 Thumb 绝不随消息发出（否则接收方未点开就先看到了图）。
+	Burn     bool  `json:"burn,omitempty"`
+	BurnSecs int   `json:"burnSecs,omitempty"`
+	OpenedAt int64 `json:"openedAt,omitempty"`
+	Burnt    bool  `json:"burnt,omitempty"`
+	// BurnReadPeers 是已回执「已查看」的节点，只在发送方本地有意义。
+	BurnReadPeers []string `json:"burnReadPeers,omitempty"`
+	// Temp 表示 LocalPath 是本机压缩副本（tmp/send-*.jpg）：销毁时可以删。
+	// 用户选的原文件永远是 Temp=false，任何情况下都不许删。
+	Temp bool `json:"temp,omitempty"`
 }
+
+// 阅后即焚允许的销毁时长；其它值一律按 5 秒收口。
+const (
+	BurnSec3  = 3
+	BurnSec5  = 5
+	BurnSec10 = 10
+)
 
 // Message 是一条聊天消息。
 //

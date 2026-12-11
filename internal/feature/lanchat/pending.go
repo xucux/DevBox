@@ -79,7 +79,7 @@ func (f *Feature) sendPendingAttachments(withReply bool) {
 	batch := f.pending
 	f.pending = nil
 	for i, att := range batch {
-		f.sendPreparedFileWithReply(att.item, att.image, withReply && i == 0)
+		f.sendPreparedFileWithReply(att.item, att.image, 0, withReply && i == 0)
 	}
 	f.invalidate()
 }

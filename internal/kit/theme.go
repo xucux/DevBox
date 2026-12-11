@@ -314,6 +314,7 @@ func SidebarSurface(id ThemeID, dark bool) gfx.Color {
 
 // BubbleSurface 返回聊天气泡底色：对方用下沉表面轻混前景，自己用强调色再压深一档。
 // 深色下自己气泡的混入比例低一些，避免底色变浅后前景文字掉到 4.5:1 以下。
+// 对方气泡的混入量比早期版本略高：纯 Muted 在深色页面里几乎和背景同色，看不出气泡形状。
 func BubbleSurface(theme gfx.Theme, own bool) gfx.Color {
 	if own {
 		tint := float32(0.22)
@@ -322,7 +323,19 @@ func BubbleSurface(theme gfx.Theme, own bool) gfx.Color {
 		}
 		return mix(theme.Secondary, theme.Primary, tint)
 	}
-	return mix(theme.Muted, theme.Foreground, 0.04)
+	tint := float32(0.07)
+	if IsDark(theme) {
+		tint = 0.10
+	}
+	return mix(theme.Muted, theme.Foreground, tint)
+}
+
+// BubbleShadow 返回气泡投影的层级：深色背景上阴影本来就看不见，用最小档避免发灰。
+func BubbleShadow(theme gfx.Theme) gfx.ShadowLevel {
+	if IsDark(theme) {
+		return gfx.ShadowXS
+	}
+	return gfx.ShadowSM
 }
 
 // IsDark 判断一套主题是不是深色（按背景亮度，不依赖调用方记住模式）。

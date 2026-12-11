@@ -149,8 +149,10 @@ func (f *Feature) downloadPath(msg Message) string {
 	return filepath.Join(dir, msg.ID+"-"+name)
 }
 
-// pickAndSendFile 打开自绘文件选择器；压缩/哈希在后台完成，避免卡住窗口线程。
-func (f *Feature) pickAndSendFile(c ui.C, imagesOnly bool) {
+// pickAndSendFile 打开自绘文件选择器；burnSecs>0 时按阅后即焚图片发送。
+//
+// 压缩/哈希在后台完成，避免卡住窗口线程。
+func (f *Feature) pickAndSendFile(c ui.C, imagesOnly bool, burnSecs int) {
 	_ = c
 	onPickMany := func(paths []string) {
 		go func() {
@@ -166,7 +168,7 @@ func (f *Feature) pickAndSendFile(c ui.C, imagesOnly bool) {
 				}
 				prepared = append(prepared, item)
 			}
-			f.post(func() { f.sendPreparedFiles(prepared, imagesOnly) })
+			f.post(func() { f.sendPreparedFiles(prepared, imagesOnly, burnSecs) })
 		}()
 	}
 	// 图片与文件走两个独立的选择器：图片选择器只列图片、也不接受扩展名参数。
@@ -190,17 +192,17 @@ func (f *Feature) pickAndSendFile(c ui.C, imagesOnly bool) {
 
 // sendPreparedFiles 依次发送同一批选中的文件；上限由选择器保证。
 // 引用回复只挂在第一条上。
-func (f *Feature) sendPreparedFiles(prepared []preparedFile, image bool) {
+func (f *Feature) sendPreparedFiles(prepared []preparedFile, image bool, burnSecs int) {
 	for i, item := range prepared {
-		f.sendPreparedFileWithReply(item, image, i == 0)
+		f.sendPreparedFileWithReply(item, image, burnSecs, i == 0)
 	}
 }
 
 func (f *Feature) sendPreparedFile(prepared preparedFile, image bool) {
-	f.sendPreparedFileWithReply(prepared, image, false)
+	f.sendPreparedFileWithReply(prepared, image, 0, false)
 }
 
-func (f *Feature) sendPreparedFileWithReply(prepared preparedFile, image bool, withReply bool) {
+func (f *Feature) sendPreparedFileWithReply(prepared preparedFile, image bool, burn int, withReply bool) {
 	if f.chat == nil || f.activeConv == "" {
 		return
 	}
@@ -228,6 +230,9 @@ func (f *Feature) sendPreparedFileWithReply(prepared preparedFile, image bool, w
 			State:     FileStateDone,
 			Received:  prepared.Size,
 			LocalPath: prepared.Path,
+			Temp:      prepared.Temp,
+			Burn:      burn > 0,
+			BurnSecs:  burnSecs(burn),
 		},
 	}
 	if withReply {
@@ -301,6 +306,9 @@ func (f *Feature) sendPreparedFileWithReply(prepared preparedFile, image bool, w
 }
 
 // fileWireMessage 生成发到网络上的副本：去掉本机路径与已完成状态。
+//
+// 阅后即焚还额外清空 Thumb：缩略图随消息走会让接收方未点开就看到图，
+// 这一行漏了整条「阅后即焚」就等于没做。
 func fileWireMessage(msg Message) Message {
 	if msg.File == nil {
 		return msg
@@ -311,6 +319,12 @@ func fileWireMessage(msg Message) Message {
 	file.Received = 0
 	file.ReceiptPeers = nil
 	file.ReceiptFailedPeers = nil
+	file.BurnReadPeers = nil
+	file.Temp = false
+	file.OpenedAt = 0
+	if file.Burn {
+		file.Thumb = nil
+	}
 	msg.File = &file
 	return msg
 }
@@ -320,6 +334,10 @@ func fileWireMessage(msg Message) Message {
 // 普通文件只看「自动接收小于（MB）」；图片另有一条默认 2MB 的阈值——
 // 聊天里最常发的是截图，还要点一次「接收」才能看到图，体验上是断的。
 func (f *Feature) autoAcceptFile(msg Message) {
+	// 阅后即焚不自动接收：内容必须在用户点开之前保持「未落地」。
+	if msg.File != nil && msg.File.Burn {
+		return
+	}
 	threshold := f.autoAcceptLimit(msg)
 	if threshold <= 0 || msg.File == nil || msg.File.Size <= 0 || msg.File.Size > threshold {
 		return
@@ -695,6 +713,12 @@ func (f *Feature) HandleFileDone(fromNode, msgID string) {
 	f.post(func() {
 		f.clearFileProgress(msgID)
 		f.reloadChat()
+		// 阅后即焚：用户点开时正在等这张图，落盘即开预览并开始倒计时；
+		// 也不弹「已保存到 …」的路径提示——那会暴露落盘位置。
+		if msg.File != nil && msg.File.Burn {
+			f.afterBurnDownload(msgID)
+			return
+		}
 		f.noticeText = f.deps.I18n.Tf("lanchat.file.doneNotice", "path", target)
 		f.invalidate()
 	})
@@ -854,16 +878,29 @@ func (f *Feature) fileContent(c ui.C, msg Message, own bool) {
 	file := msg.File
 
 	if msg.Kind == MsgKindImage {
-		if bitmap := f.displayImageBitmap(msg); bitmap != nil {
-			width, height := fitSize(bitmap.Width, bitmap.Height, imageBubbleMaxWidth, imageBubbleMaxHeight)
-			cc := c.Key("lanchat.image." + msg.ID)
-			box := ui.Column(cc).MaxWidth(imageBubbleMaxWidth).Hit(ui.ID(cc), file.Name)
-			if box.Clicked() {
-				f.openImagePreview(msg)
+		switch {
+		case file.Burnt:
+			f.burnBurnt(c, msg)
+		case file.Burn && file.OpenedAt == 0 && !own:
+			// 接收方未点开：只给遮罩，连缩略图都不存在（wire 上已被清空）。
+			// 自己发的消息不遮：本机本来就有原图，遮住等于自己都看不了。
+			f.burnCover(c, msg)
+		default:
+			if bitmap := f.displayImageBitmap(msg); bitmap != nil {
+				width, height := fitSize(bitmap.Width, bitmap.Height, imageBubbleMaxWidth, imageBubbleMaxHeight)
+				cc := c.Key("lanchat.image." + msg.ID)
+				box := ui.Column(cc).MaxWidth(imageBubbleMaxWidth).Hit(ui.ID(cc), file.Name)
+				if box.Clicked() {
+					// 只有接收方「查看」才触发倒计时；自己点开自己的图不该重置销毁时刻。
+					if file.Burn && !own {
+						f.markBurnOpened(msg)
+					}
+					f.openImagePreview(msg)
+				}
+				box.Children(func() {
+					ui.Image(cc, *bitmap).Size(width, height)
+				})
 			}
-			box.Children(func() {
-				ui.Image(cc, *bitmap).Size(width, height)
-			})
 		}
 	}
 	ui.Text(c, file.Name).FontSize(12).Bold()
@@ -874,8 +911,49 @@ func (f *Feature) fileContent(c ui.C, msg Message, own bool) {
 	ui.Text(c, meta).FontSize(10).Muted()
 
 	if own {
+		if file.Burn {
+			if status := f.burnStatus(msg, true); status != "" {
+				ui.Text(c, status).FontSize(10).Muted()
+			}
+			return
+		}
 		status, _ := f.ownFileStatus(msg)
 		ui.Text(c, status).FontSize(10).Muted()
+		return
+	}
+
+	if file.Burn {
+		if status := f.burnStatus(msg, false); status != "" {
+			ui.Text(c, status).FontSize(10).Muted()
+		}
+		// 已焚毁：只剩占位，不再提供接收/取消/重试的入口。
+		if file.Burnt {
+			return
+		}
+		switch file.State {
+		case FileStateReceiving:
+			received := f.fileProgressValue(msg.ID)
+			if received == 0 {
+				received = file.Received
+			}
+			percent := 0
+			if file.Size > 0 {
+				percent = int(received * 100 / file.Size)
+			}
+			ui.Row(c).Items(ui.Center).Gap(8).Children(func() {
+				ui.Text(c, i18n.Tf("lanchat.file.receiving", "percent", strconv.Itoa(percent))).FontSize(10).Muted()
+				if chatIconButton(c, kit.IconActionClose, i18n.T("lanchat.file.cancel")).Clicked() {
+					f.cancelIncoming(msg)
+				}
+			})
+		case FileStateFailed, FileStateCanceled, FileStateRejected:
+			ui.Row(c).Items(ui.Center).Gap(8).Children(func() {
+				ui.Text(c, i18n.T("lanchat.file.failed")).FontSize(10).Muted()
+				if chatIconButton(c, kit.IconActionRefresh, i18n.T("lanchat.file.retry")).Clicked() {
+					f.retryIncoming(msg)
+				}
+			})
+		}
 		return
 	}
 

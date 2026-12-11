@@ -1,0 +1,114 @@
+//go:build visual
+
+// 气泡样式目检：圆角、阴影、气泡外元信息、连续消息间距、骰子与阅后即焚三态。
+//
+//	go test -tags visual -count=1 ./internal/feature/lanchat -run TestRenderBubbles -v
+package lanchat
+
+import (
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/headless"
+	"github.com/vivaui/viva/ui"
+
+	"github.com/xucux/devbox/internal/kit"
+)
+
+func TestRenderBubbles(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	convID := DirectConvID("self-node", "peer-node")
+	// 自己发的阅后即焚图：本机有原图，气泡应直接显示图片而不是遮罩。
+	sentPath := filepath.Join(t.TempDir(), "sent.png")
+	sent := image.NewRGBA(image.Rect(0, 0, 120, 90))
+	for y := 0; y < 90; y++ {
+		for x := 0; x < 120; x++ {
+			sent.Set(x, y, color.RGBA{R: uint8(120 + x), G: uint8(80 + y), B: 160, A: 255})
+		}
+	}
+	file, err := os.Create(sentPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(file, sent); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	_ = file.Close()
+
+	feature := New(Deps{I18n: i18n})
+	feature.loaded = true
+	feature.ident = Identity{NodeID: "self-node"}
+	feature.cfg = DefaultConfig()
+	feature.cfg.Nickname = "本机"
+	feature.activeConv = convID
+	feature.messages = []Message{
+		{ID: "b1", ConvID: convID, From: "peer-node", FromNick: "小林",
+			Kind: MsgKindText, Text: "这个报错我看了下，是端口被占用了，改成 38471 就行。", TS: now.Add(-3 * time.Minute), State: MsgStateReceive},
+		// 连续两条同一个人：间距应比换人时明显更紧。
+		{ID: "b2", ConvID: convID, From: "peer-node", FromNick: "小林",
+			Kind: MsgKindText, Text: "改完记得重启一下聊天开关。", TS: now.Add(-2*time.Minute - 50*time.Second), State: MsgStateReceive},
+		{ID: "b3", ConvID: convID, From: "self-node", FromNick: "本机",
+			Kind: MsgKindText, Text: "好的，我试一下", TS: now.Add(-2 * time.Minute), State: MsgStateSent,
+			ReplyToID: "b1", ReplyToNick: "小林", ReplyToText: "这个报错我看了下，是端口被占用了，改成 38471 就行。"},
+		{ID: "b4", ConvID: convID, From: "peer-node", FromNick: "小林",
+			Kind: MsgKindDice, Text: "5", TS: now.Add(-90 * time.Second), State: MsgStateReceive},
+		{ID: "b5", ConvID: convID, From: "peer-node", FromNick: "小林",
+			Kind: MsgKindImage, TS: now.Add(-60 * time.Second), State: MsgStateReceive,
+			File: &FileMeta{Name: "family.jpg", Size: 880 << 10, MIME: "image/jpeg", State: FileStateOffered, Burn: true, BurnSecs: 5}},
+		{ID: "b6", ConvID: convID, From: "self-node", FromNick: "本机",
+			Kind: MsgKindImage, TS: now.Add(-40 * time.Second), State: MsgStateSent,
+			File: &FileMeta{Name: "secret.png", Size: 640 << 10, MIME: "image/png", State: FileStateDone, Burn: true, BurnSecs: 3, Burnt: true}},
+		{ID: "b7", ConvID: convID, From: "self-node", FromNick: "本机",
+			Kind: MsgKindImage, TS: now.Add(-20 * time.Second), State: MsgStateSent,
+			File: &FileMeta{Name: "sent.png", Size: 4 << 10, MIME: "image/png", State: FileStateDone,
+				LocalPath: sentPath, Burn: true, BurnSecs: 5}},
+	}
+
+	for _, dark := range []bool{false, true} {
+		theme := kit.Build(kit.ThemeDeepSeek, dark)
+		page := ui.NewPage(ui.PageConfig{
+			View: func(c ui.C) {
+				ui.Column(c).FillWidth().FillHeight().Pad(16).Background(c.Theme().Background).
+					Children(func() {
+						ui.List(c, &feature.msgList, len(feature.messages), func(row ui.ListRow) {
+							feature.messageRow(row, nil)
+						}).Grow(1).FillWidth()
+					})
+			},
+			Theme: &theme,
+		})
+		width := 720
+		cfg := ui.Configure(page, app.Config{Title: "bubbles", Width: width, Height: 1040})
+		session, err := headless.Open(cfg, nil, headless.Options{Scale: 2})
+		if err != nil {
+			t.Fatalf("无头会话打开失败: %v", err)
+		}
+		if err := session.Wait(200 * time.Millisecond); err != nil {
+			session.Close()
+			t.Fatal(err)
+		}
+		for i := 0; i < 2; i++ {
+			if err := session.Frame(); err != nil {
+				session.Close()
+				t.Fatal(err)
+			}
+		}
+		name := "lanchat-bubbles-light.png"
+		if dark {
+			name = "lanchat-bubbles-dark.png"
+		}
+		shot(t, session, name)
+		session.Close()
+	}
+}
