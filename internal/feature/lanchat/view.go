@@ -115,6 +115,10 @@ type Feature struct {
 	// @ 候选要按光标前的内容判断、并且精确替换掉「@查询串」这一段。
 	// 注意 Editor.Caret 是 rune 下标、字符串切片是字节下标，换算见 mention.go 的 byteIndex。
 	input ui.Field
+	// inputSeen 是上一帧绘制结束时输入框的文本，专门用来识别 TextArea 里的 Enter。
+	// Field.Text() 读的是编辑器本身：平台在帧一开始就把按键（含换行）写进去了，
+	// 声明 TextArea 前后各读一次拿到的是同一份文本，比不出「这次多了个换行」。
+	inputSeen string
 	// @ 提及的候选浮层：mentionRows 是本次绘制算出的候选，mentionStart/End 是
 	// 「@查询串」要替换的字节区间（弹层锚点是绘制内的局部值，不进 model）。
 	mentionOpen  bool
@@ -872,12 +876,14 @@ func (f *Feature) chatPane(c ui.C) {
 		ui.Column(c).FillWidth().PadX(kit.PagePad).PadY(10).Gap(8).Background(c.Theme().Muted).Children(func() {
 			f.replyBar(c)
 			f.pendingBar(c)
-			before := f.inputText()
+			// Enter 在 TextArea 里被平台写成换行：识别到只多一个换行就当作 Enter。
+			// before 取上一帧结束时的快照 f.inputSeen——Field 绑定下声明前后读到的是
+			// 同一份编辑器文本，只有跨帧比对才能看出「这一帧多出来的换行」。
+			// 候选框开着时它是「选人」，关着才是「发送」——顺序反了就会「选个人把消息发出去」。
+			before := f.inputSeen
 			area := ui.TextArea(c, &f.input, i18n.T("lanchat.chat.input"), i18n.T("lanchat.chat.placeholder")).
 				FillWidth().Height(72).OnPaste(f.handlePaste)
 			now := f.inputText()
-			// Enter 在 TextArea 里被平台写成换行：识别到只多一个换行就当作 Enter。
-			// 候选框开着时它是「选人」，关着才是「发送」——顺序反了就会「选个人把消息发出去」。
 			if point, ok := enterSendAt(before, now); ok {
 				if f.mentionOpen {
 					f.pickMentionAt(before, point)
@@ -920,9 +926,15 @@ func (f *Feature) chatPane(c ui.C) {
 					f.sendChat()
 				}
 			})
+			// 本帧所有会改输入框的操作（发送清空、表情/贴纸插入、选 @ 候选）都已经跑完，
+			// 这时再记快照，下一帧的 Enter 比对才不会把「刚插入的表情」当成没发出去的换行。
+			f.inputSeen = f.inputText()
 		})
 		if ui.Shortcut(c, ui.Primary, "enter") {
-			f.sendChat()
+			// Ctrl+Enter 是真换行：框架把 Primary+Enter 先给快捷键、平台就不插换行了，
+			// 这里自己补一个。快照跟着更新，下一帧别把它当成 Enter 发送。
+			f.insertInputNewline()
+			f.inputSeen = f.inputText()
 		}
 	})
 }

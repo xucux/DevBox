@@ -1206,7 +1206,7 @@
   "lanchat.chat.pick": "选择左侧会话开始聊天",
   "lanchat.chat.noMessages": "还没有消息，发一句试试。",
   "lanchat.chat.input": "消息",
-  "lanchat.chat.placeholder": "输入内容，Enter 发送（Ctrl+Enter 也可）",
+  "lanchat.chat.placeholder": "输入内容，Enter 发送，Ctrl+Enter 换行",
   "lanchat.chat.send": "发送",
   "lanchat.emoji.button": "表情",
   "lanchat.dice.button": "掷骰子",

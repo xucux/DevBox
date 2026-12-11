@@ -26,6 +26,19 @@ func (f *Feature) setInputText(text string) {
 	f.input.SetText(text)
 }
 
+// insertInputNewline 在光标处插入一个真换行（Ctrl+Enter 用）。
+//
+// 框架会把 Primary+Enter 先交给页面快捷键（`ui.Shortcut`），命中后平台就不再
+// 自己插换行，所以这里补回来；没有 Editor 时退回追加，至少不吞掉这次按键。
+func (f *Feature) insertInputNewline() {
+	ed := f.input.GetEditor()
+	if ed == nil {
+		f.setInputText(f.inputText() + "\n")
+		return
+	}
+	ed.Insert("\n")
+}
+
 // ---------- @ 候选 ----------
 
 // mentionAvailable 报告某个会话能不能 @ 人：只有群聊、且成员表已加载。

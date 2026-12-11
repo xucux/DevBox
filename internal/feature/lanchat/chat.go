@@ -529,7 +529,8 @@ func (f *Feature) startConversation(peerID string) {
 // enterSendAt 识别输入框里刚按下的 Enter，返回换行被插入的字节下标。
 //
 // Viva 的 TextArea 没有 Submitted：Enter 会被平台编辑成换行写进绑定值。
-// 对比上一帧文本，若只多出一个换行（删掉它正好等于上一帧），就当作 Enter；
+// 对比上一帧文本（绑 ui.Field 时要靠模型缓存的 f.inputSeen，编辑器在帧一开始
+// 就含新换行了），若只多出一个换行（删掉它正好等于上一帧），就当作 Enter；
 // 下标同时是「按 Enter 那一刻的光标位置」，@ 候选要用它定位替换区间。
 // 粘贴多行文本不会命中（换行数变化不止一个）。
 func enterSendAt(before, now string) (int, bool) {
@@ -545,16 +546,6 @@ func enterSendAt(before, now string) (int, bool) {
 		}
 	}
 	return 0, false
-}
-
-// enterSendText 是 enterSendAt 的文本版：返回去掉新增换行后的正文。
-//
-// 保留这个签名给单测与本包既有调用点，逻辑只有一份。
-func enterSendText(before, now string) (string, bool) {
-	if _, ok := enterSendAt(before, now); ok {
-		return before, true
-	}
-	return "", false
 }
 
 // sendChat 发送输入框内容：先文本、后待发送附件；只有一项时不互相牵连。

@@ -105,8 +105,17 @@ DevBox/
     `explorer /select`、`xdg-open` 这类不创建控制台，无需处理。
 16. **`ui.TextArea` 没有 `Submitted()`，Enter 会被平台直接写成换行，也不会进 `ui.Shortcut`**
     （无 Primary/Control/Alt 的键在输入框内被跳过）。想让聊天框「Enter 发送」，只能在声明
-    TextArea 后比较绑定值：换行数只多一个、且删掉它正好等于上一帧，就视为 Enter
-    （`lanchat.enterSendText`）；`Ctrl+Enter` 仍用页面级 `ui.Shortcut(c, ui.Primary, "enter")`。
+    TextArea 后比较文本：换行数只多一个、且删掉它正好等于上一帧，就视为 Enter
+    （`lanchat.enterSendAt`）。`Ctrl+Enter` 要当「真换行」时，保留页面级
+    `ui.Shortcut(c, ui.Primary, "enter")` 但**不要让它发送**：框架会把 Primary+Enter 先交给
+    页面快捷键（`app/driver.go` 在文本系统之前问应用），命中后平台就不插换行了，得自己
+    `editor.Insert("\n")` 补回来（`lanchat.insertInputNewline`）；不注册这条快捷键就直接删掉，
+    让平台按普通 Enter 插换行即可，但那样它会被上面的 Enter 识别当成「发送」。
+    「上一帧」必须真的是上一帧：输入框绑 **`ui.Field`**（@ 提及要读光标）时，`Field.Text()`
+    读的就是编辑器，平台在**帧一开始**就把按键写进去了，声明前后各读一次拿到的是同一份文本——
+    自己缓存上一帧结束时的快照（`lanchat` 的 `f.inputSeen`）才比得出来，否则表现为「Enter 只换行不发送」
+    （`fixdoc/2026-12-11-聊天Enter发送失效.md`）。绑 `*string` 时框架在声明那一刻才把编辑器写回字符串，
+    声明前读到的天然是上一帧的值，不用缓存。
     别为了 Enter 发送把 TextArea 换成 TextField——粘贴多行文本会被折叠成一行。
 17. **像素级用例要么放 `//go:build visual`，要么在渲染器缺失时 skip**。`headless.Image()` 在没有
     离屏渲染器的机器上返回 `headless.ErrNoRenderer`（Linux 的 CI 没有 Vulkan、macOS 的渲染器只链进

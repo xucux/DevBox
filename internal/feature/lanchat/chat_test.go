@@ -1,8 +1,18 @@
 package lanchat
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
+	"unicode/utf8"
+
+	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/headless"
+	"github.com/vivaui/viva/ui"
+
+	"github.com/xucux/devbox/internal/core"
+	corestore "github.com/xucux/devbox/internal/core/store"
+	"github.com/xucux/devbox/internal/kit"
 )
 
 // 点击系统通知必须直接打开对应会话、清未读并滚到最新，而不是停在旧页面/旧位置。
@@ -39,25 +49,121 @@ func TestOpenConversationSelectsAndMarksRead(t *testing.T) {
 	}
 }
 
-// Enter 在 TextArea 里表现为「文本多了一个换行」：识别它并返回去掉换行的文本。
-func TestEnterSendText(t *testing.T) {
+// 回归：Enter 发送。输入框绑 ui.Field 后，平台在帧一开始就把 Enter 的换行写进
+// 编辑器，声明 TextArea 前后各读一次文本是同一份，比不出差异——表现就是
+// 「Enter 只换行、不发送」。这里走真实绘制：往编辑器里插一个换行（与平台一致），
+// 下一帧必须把消息发出去并把输入框清空。
+//
+// 设备会话（文件传输助手）不过网络，不需要引擎：消息只落本地库。
+func TestEnterSendsFromPaintedFrame(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	db, err := corestore.Open(filepath.Join(root, "lanchat.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	feature := New(Deps{I18n: i18n, Paths: core.Paths{Root: root}, DB: db})
+	feature.loaded = true
+	feature.ident = Identity{NodeID: "self-node", MachineID: "machine"}
+	feature.cfg = DefaultConfig()
+	feature.cfg.H5.Enabled = true // 设备会话只在 H5 开启时出现在列表里
+	feature.chat = NewChatStore(db, "self-node")
+	feature.ensureDeviceConversation()
+	feature.activeConv = feature.assistantConvID()
+	feature.tab = tabChat
+	feature.reloadChat()
+	if feature.activeConv != feature.assistantConvID() {
+		t.Fatalf("activeConv = %q，设备会话被 reloadChat 清掉了", feature.activeConv)
+	}
+
+	theme := kit.Build(kit.ThemeDeepSeek, true)
+	page := ui.NewPage(ui.PageConfig{View: feature.View, Theme: &theme})
+	cfg := ui.Configure(page, app.Config{Title: "lanchat-enter", Width: 1120, Height: 720})
+	session, err := headless.Open(cfg, nil, headless.Options{Scale: 1})
+	if err != nil {
+		t.Skipf("无头会话不可用: %v", err)
+	}
+	t.Cleanup(session.Close)
+	if err := session.Wait(300 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+
+	feature.setInputText("你好")
+	ed := feature.input.GetEditor()
+	if ed == nil {
+		t.Fatal("输入框没有编辑器")
+	}
+	ed.MoveTo(utf8.RuneCountInString("你好"), false)
+	// 这一帧记下「上一帧文本」快照。
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	// 平台的 Enter：换行直接写进编辑器，发生在下一帧绘制之前。
+	ed.Insert("\n")
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+
+	msgs, err := feature.chat.Messages(feature.assistantConvID(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 1 || msgs[0].Text != "你好" {
+		t.Fatalf("Enter 没有发送消息，库里是 %+v", msgs)
+	}
+	if got := feature.inputText(); got != "" {
+		t.Fatalf("发送后输入框没清空，剩 %q", got)
+	}
+
+	// Ctrl+Enter 是「真换行」：不发送，输入框里只多一个换行。
+	feature.setInputText("第二行")
+	ed.MoveTo(utf8.RuneCountInString("第二行"), false)
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Keys("ctrl+enter"); err != nil {
+		t.Fatalf("Ctrl+Enter: %v", err)
+	}
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if got := feature.inputText(); got != "第二行\n" {
+		t.Fatalf("Ctrl+Enter 后输入框 = %q，want %q", got, "第二行\n")
+	}
+	if msgs, err := feature.chat.Messages(feature.assistantConvID(), 10); err != nil {
+		t.Fatal(err)
+	} else if len(msgs) != 1 {
+		t.Fatalf("Ctrl+Enter 不该发送消息，库里变成 %d 条", len(msgs))
+	}
+}
+
+// Enter 在 TextArea 里表现为「文本多了一个换行」：识别它并返回换行所在下标。
+func TestEnterSendAt(t *testing.T) {
 	cases := []struct {
 		before, now string
-		want        string
+		point       int
 		ok          bool
 	}{
-		{"在吗", "在吗\n", "在吗", true},       // 末尾回车
-		{"", "\n", "", true},             // 空框回车（sendChat 会忽略）
-		{"ab", "a\nb", "ab", true},       // 光标在中间回车
-		{"a\nb", "a\nb\n", "a\nb", true}, // 多行文本末回车
-		{"", "a\nb", "", false},          // 粘贴多行，不发送
-		{"ab", "ab", "", false},          // 没有变化
-		{"ab", "abc", "", false},         // 普通输入
+		{"在吗", "在吗\n", 6, true},       // 末尾回车
+		{"", "\n", 0, true},            // 空框回车（sendChat 会忽略）
+		{"ab", "a\nb", 1, true},        // 光标在中间回车
+		{"a\nb", "a\nb\n", 3, true},    // 多行文本末回车
+		{"", "a\nb", 0, false},         // 粘贴多行，不发送
+		{"ab", "ab", 0, false},         // 没有变化
+		{"ab", "abc", 0, false},        // 普通输入
 	}
 	for _, tc := range cases {
-		got, ok := enterSendText(tc.before, tc.now)
-		if ok != tc.ok || got != tc.want {
-			t.Fatalf("enterSendText(%q, %q) = %q/%v, want %q/%v", tc.before, tc.now, got, ok, tc.want, tc.ok)
+		point, ok := enterSendAt(tc.before, tc.now)
+		if ok != tc.ok || point != tc.point {
+			t.Fatalf("enterSendAt(%q, %q) = %d/%v, want %d/%v", tc.before, tc.now, point, ok, tc.point, tc.ok)
 		}
 	}
 }
