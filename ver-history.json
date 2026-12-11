@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.1.12",
+      "date": "2026-12-11",
+      "title": "聊天记录检索、滚动体验与牌桌优化",
+      "title_en": "Chat history search, smoother scrolling, and table games",
+      "notes": "## 本次更新\n\n### 局域网聊天\n\n- 新增聊天记录检索：按关键字（正文或文件名）与全部 / 今天 / 近 7 天 / 近 30 天过滤，点结果可跳回主列表定位。\n- 新增按时间范围清除会话记录，二次确认后删除，不可恢复。\n- 输入框明确 Enter 发送、Ctrl+Enter 换行，并修正 Enter 被误判为换行的问题。\n- 新增悬停滚动条与一键回到底部，新消息只在贴底时自动跟随。\n- 群设置弹窗改为上半部分可滚动、解散 / 退出固定在底部；关闭后复位二次确认状态。\n- 已撤回消息的长提示改为自动换行，不再被省略号截断。\n\n### 游戏\n\n- 五子棋棋子改用固定深浅配色，浅色主题下不再与背景撞色。\n- 斗地主新增座位级出牌记录，牌桌改为仿牌桌布局；游戏聊天支持回车发送。\n\n### 优化\n\n- 补齐检索、清除、快捷键等中英文案，新增单元与视觉测试。",
+      "notes_en": "## What's new\n\n### LAN chat\n\n- Chat history search by keyword (message body or file name) and All / Today / Last 7 days / Last 30 days, with results jumping back to the message list.\n- Clear a conversation by time range, with a two-step confirmation; deleted messages cannot be recovered.\n- The composer now states Enter to send and Ctrl+Enter for a newline, and Enter is no longer misdetected as a newline.\n- A scrollbar appears on hover and a back-to-bottom button returns to the latest message; new messages only auto-follow when already at the bottom.\n- Group settings scroll in the upper area while disband / leave stay pinned at the bottom; closing the dialog resets the confirmation states.\n- Long revoked-message hints wrap instead of being cut off with an ellipsis.\n\n### Games\n\n- Gomoku pieces use fixed dark/light colors so they no longer blend into the light theme background.\n- Dou Dizhu gains per-seat play records and a table-like layout; game chat now sends with Enter.\n\n### Improved\n\n- Added the Chinese/English copy for search, clear, and shortcuts, plus unit and visual tests."
+    },
+    {
       "version": "0.1.11",
       "date": "2026-12-11",
       "title": "MCP 测试台与群聊 @ 提及",
