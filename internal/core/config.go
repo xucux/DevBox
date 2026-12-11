@@ -28,6 +28,39 @@ type Config struct {
 	AIChat    AIChatConfig    `json:"aichat"`
 	Update    UpdateConfig    `json:"update"`
 	Log       LogConfig       `json:"log"`
+	MCP       MCPConfig       `json:"mcp"`
+}
+
+// MCPConfig 是 MCP 测试台的偏好：最近连过的服务器与默认超时。
+//
+// 头信息里的 Authorization/token 属于凭据，按计划 P2 迁到系统密钥链；
+// 当前先与条目一起落 config.json（界面里打码显示，文档里写明这一点）。
+type MCPConfig struct {
+	Entries  []MCPEntry `json:"entries,omitempty"`
+	TimeoutS int        `json:"timeoutS,omitempty"`
+	// Transport 是上次用的传输选择（auto / stream / sse）。
+	Transport string `json:"transport,omitempty"`
+	// URL 是上次连的地址，下次打开自动回填。
+	URL string `json:"url,omitempty"`
+}
+
+// MCPEntry 是一个「最近服务器」条目。
+type MCPEntry struct {
+	URL       string      `json:"url"`
+	Transport string      `json:"transport,omitempty"`
+	Headers   []MCPHeader `json:"headers,omitempty"`
+	TimeoutS  int         `json:"timeoutS,omitempty"`
+	// Detected 记住上次自动检测的结论（modern / handshake / sse），下次可直连。
+	Detected string `json:"detected,omitempty"`
+	// Server 是 last 连接时服务器自报的名字与版本（界面历史里展示）。
+	Server   string    `json:"server,omitempty"`
+	LastUsed time.Time `json:"lastUsed,omitempty"`
+}
+
+// MCPHeader 是一条自定义请求头。
+type MCPHeader struct {
+	Name  string `json:"name"`
+	Value string `json:"value,omitempty"`
 }
 
 // UpdateConfig 是软件更新的偏好。
@@ -532,6 +565,7 @@ func Default() *Config {
 		Recommend: RecommendConfig{URL: DefaultRecommendURL},
 		Backup:    BackupConfig{WebDAV: WebDAVConfig{RemoteDir: "/DevBox"}},
 		Update:    UpdateConfig{Source: UpdateSourceGitHub, Mirror: DefaultUpdateMirror},
+		MCP:       MCPConfig{Transport: "auto", TimeoutS: 30},
 		AIChat: AIChatConfig{
 			Mode:            AIChatModeSSE,
 			Temperature:     0.7,

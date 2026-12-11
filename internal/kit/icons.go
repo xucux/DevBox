@@ -88,6 +88,13 @@ var (
 		[]gfx.PathCommand{gfx.MoveTo(12, 3), gfx.QuadTo(16.5, 12, 12, 21)},
 		[]gfx.PathCommand{gfx.MoveTo(12, 3), gfx.QuadTo(7.5, 12, 12, 21)},
 	)...)
+	// IconNavMCP MCP 测试台：两脚插头（引脚 + 插头体 + 线）。
+	IconNavMCP = icon(join(
+		line(9, 3, 9, 7), line(15, 3, 15, 7),
+		poly(true, 5, 7, 19, 7, 19, 13, 16, 16, 8, 16, 5, 13),
+		line(12, 16, 12, 21),
+	)...)
+
 	// IconNavLanChat 局域网聊天：中心节点 + 两层广播波。
 	IconNavLanChat = icon(join(
 		circle(12, 12, 2),

@@ -23,6 +23,7 @@ import (
 	gitfeature "github.com/xucux/devbox/internal/feature/git"
 	"github.com/xucux/devbox/internal/feature/lanchat"
 	"github.com/xucux/devbox/internal/feature/manual"
+	"github.com/xucux/devbox/internal/feature/mcp"
 	"github.com/xucux/devbox/internal/feature/net"
 	"github.com/xucux/devbox/internal/feature/notes"
 	"github.com/xucux/devbox/internal/feature/power"
@@ -207,6 +208,18 @@ func Boot(o Options) error {
 	})
 	views["tools"] = toolsFeature
 	handoff.RegisterNamed("tools", toolsFeature, "tools.base64")
+
+	// MCP 测试台：纯 Go 的 MCP 客户端（不依赖 node/python），连远端 server 看工具与原始帧。
+	mcpFeature := mcp.New(mcp.Deps{
+		I18n:       i18n,
+		Cfg:        o.Config,
+		Paths:      o.Paths,
+		SaveConfig: saveConfig,
+		Invalidate: func() { invalidator.Invalidate() },
+		AppVersion: o.Version,
+	})
+	views["mcp"] = mcpFeature
+	defer mcpFeature.Close()
 
 	// 进程页：列表 + 文件占用。文件占用接收剪贴板「带入」的路径（AGENTS §6）。
 	processFeature := process.New(process.Deps{

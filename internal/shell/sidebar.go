@@ -47,6 +47,7 @@ var sections = []Section{
 			{ID: "manual", TitleKey: "nav.manual", Stage: "P5", Icon: kit.IconNavManual},
 			{ID: "aichat", TitleKey: "nav.aichat", Stage: "P6", Icon: kit.IconNavAIChat},
 			{ID: "tools", TitleKey: "nav.tools", Stage: "P7", Icon: kit.IconNavTools},
+			{ID: "mcp", TitleKey: "nav.mcp", Stage: "P12", Icon: kit.IconNavMCP},
 		},
 	},
 	{
