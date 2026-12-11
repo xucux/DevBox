@@ -73,14 +73,15 @@
 
         <section ref="messagesEl" class="messages">
           <div v-if="!messages.length" class="empty big">还没有消息，发一句试试。</div>
-          <div v-for="msg in messages" :key="msg.id" class="msg-row" :class="{ own: msg.own }">
-            <div class="msg-avatar" v-if="!msg.own">{{ initials(msg.fromNick) }}</div>
-            <div class="bubble" :class="{ own: msg.own }">
-              <div class="msg-meta">
+          <div v-for="msg in messages" :key="msg.id" class="msg-row" :class="{ own: msg.own, system: msg.kind === 'system' }">
+            <div class="msg-avatar" v-if="!msg.own && msg.kind !== 'system'">{{ initials(msg.fromNick) }}</div>
+            <div class="bubble" :class="{ own: msg.own, system: msg.kind === 'system' }">
+              <div class="msg-meta" v-if="msg.kind !== 'system'">
                 <span>{{ msg.own ? '我' : (msg.fromNick || '匿名') }}</span>
                 <span>{{ clock(msg.ts) }}</span>
               </div>
-              <div v-if="msg.revoked" class="text file-muted">消息已撤回</div>
+              <div v-if="msg.kind === 'system'" class="sys-text">{{ msg.text }}</div>
+              <div v-else-if="msg.revoked" class="text file-muted">消息已撤回</div>
               <div v-else-if="msg.kind === 'dice'" class="text">🎲 骰子 {{ msg.text }} 点</div>
               <template v-else-if="msg.file">
                 <div v-if="msg.file.burn" class="image-placeholder">

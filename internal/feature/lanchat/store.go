@@ -957,6 +957,8 @@ func previewText(msg Message) string {
 		return "[图片]"
 	case MsgKindDice:
 		return "[骰子] " + msg.Text + " 点"
+	case MsgKindSystem:
+		return strings.TrimSpace(msg.Text)
 	default:
 		return ""
 	}

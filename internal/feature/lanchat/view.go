@@ -291,6 +291,10 @@ func (f *Feature) notifyIncoming(msg Message) {
 	if msg.From == f.ident.NodeID {
 		return
 	}
+	// 群系统提示不打扰：没有发送人，弹通知只会显示一个怪异的名字。
+	if msg.Kind == MsgKindSystem {
+		return
+	}
 	if f.soundAlert.Load() {
 		platform.PlayAlertSound()
 	}
@@ -1521,6 +1525,12 @@ func (f *Feature) messageRow(row ui.ListRow, menuAnchor *ui.Box) {
 	msg := f.messages[row.Index]
 	own := msg.From == f.ident.NodeID
 	name := f.senderName(msg)
+	// 群系统提示：整行居中，不带头像、昵称与三点菜单。
+	if msg.Kind == MsgKindSystem {
+		row.Element.PadX(kit.PagePad).PadY(6).FillWidth()
+		row.Element.Children(func() { f.systemNotice(row.C, msg) })
+		return
+	}
 	// 同一个人连续发言时收紧间距，换人才留一口气：长对话看起来是一组而不是散点。
 	gap := float32(12)
 	if row.Index > 0 && f.messages[row.Index-1].From == msg.From {
@@ -1545,6 +1555,17 @@ func (f *Feature) messageRow(row ui.ListRow, menuAnchor *ui.Box) {
 // messageAvatar 画消息行外侧头像。
 func (f *Feature) messageAvatar(c ui.C, nodeID, name string) {
 	f.avatarBadge(c, nodeID, name, 30)
+}
+
+// systemNotice 画居中的群系统提示：小字 + 圆角胶囊底，不占整行宽度。
+func (f *Feature) systemNotice(c ui.C, msg Message) {
+	theme := c.Theme()
+	ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
+		ui.Column(c).MaxWidthPercent(80).Items(ui.Center).PadX(10).PadY(4).Radius(12).
+			Background(theme.Muted).Children(func() {
+			ui.Text(c, msg.Text).FontSize(10).Muted()
+		})
+	})
 }
 
 // avatarBadge 画圆形头像：有自定义头像用图，否则用显示名首字占位。

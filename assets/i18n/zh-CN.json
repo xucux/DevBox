@@ -1131,6 +1131,8 @@
   "lanchat.burn.waiting": "等待对方查看",
   "lanchat.burn.viewedBy": "{n} 人已查看",
   "lanchat.burn.countdown": "{n} 秒后销毁",
+  "lanchat.system.join": "{name} 加入了群聊",
+  "lanchat.system.joinSelf": "你加入了群聊",
   "lanchat.emoji.tab.recent": "最近",
   "lanchat.emoji.tab.char": "字符",
   "lanchat.emoji.tab.emoji": "表情",

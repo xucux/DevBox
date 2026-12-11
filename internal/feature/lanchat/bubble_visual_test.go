@@ -53,6 +53,9 @@ func TestRenderBubbles(t *testing.T) {
 	feature.cfg.Nickname = "本机"
 	feature.activeConv = convID
 	feature.messages = []Message{
+		// 群系统提示：居中、小字、圆角胶囊，不带头像与元信息。
+		{ID: "b0", ConvID: convID, From: systemSender, Kind: MsgKindSystem,
+			Text: "小林 加入了群聊", TS: now.Add(-4 * time.Minute), State: MsgStateReceive},
 		{ID: "b1", ConvID: convID, From: "peer-node", FromNick: "小林",
 			Kind: MsgKindText, Text: "这个报错我看了下，是端口被占用了，改成 38471 就行。", TS: now.Add(-3 * time.Minute), State: MsgStateReceive},
 		// 连续两条同一个人：间距应比换人时明显更紧。

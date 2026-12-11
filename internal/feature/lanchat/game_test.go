@@ -158,6 +158,10 @@ func TestDDZAcrossNodes(t *testing.T) {
 		}
 		return true
 	}); !ok {
+		for i := 0; i < 3; i++ {
+			snapshot := features[i].currentEngine().Snapshot()
+			t.Logf("engine %d self=%s port=%d peers=%+v", i, ids[i], ports[i], snapshot.Peers)
+		}
 		t.Fatal("engines did not converge")
 	}
 

@@ -199,6 +199,13 @@ a { color: var(--primary); text-decoration: none; }
   border-color: rgba(91, 140, 255, 0.35);
 }
 .msg-meta { display: flex; gap: 8px; color: var(--muted); font-size: 10px; margin-bottom: 5px; }
+/* 系统提示：整行居中，胶囊底，与桌面端一致。 */
+.msg-row.system { align-self: center; max-width: 92%; }
+.bubble.system {
+  padding: 4px 10px; border-radius: 12px;
+  background: var(--bg-soft); border-color: transparent;
+}
+.sys-text { color: var(--muted); font-size: 11px; text-align: center; }
 .text { white-space: pre-wrap; word-break: break-word; font-size: 14px; }
 .text .emoji {
   width: 22px; height: 22px; vertical-align: -5px;

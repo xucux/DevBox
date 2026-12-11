@@ -1131,6 +1131,8 @@
   "lanchat.burn.waiting": "Waiting for the other side",
   "lanchat.burn.viewedBy": "Viewed by {n}",
   "lanchat.burn.countdown": "Burns in {n}s",
+  "lanchat.system.join": "{name} joined the group",
+  "lanchat.system.joinSelf": "You joined the group",
   "lanchat.emoji.tab.recent": "Recent",
   "lanchat.emoji.tab.char": "Text",
   "lanchat.emoji.tab.emoji": "Emoji",

@@ -836,7 +836,7 @@ func (f *Feature) createGroup() {
 		UpdatedAt: now,
 		Rev:       now.UnixMilli(),
 	}
-	if err := f.chat.SaveGroup(group); err != nil {
+	if err := f.applyGroup(group, true); err != nil {
 		f.errText = err.Error()
 		f.invalidate()
 		return
@@ -880,7 +880,7 @@ func (f *Feature) inviteMembers() {
 	}
 	group.Rev = time.Now().UnixMilli()
 	group.UpdatedAt = time.Now()
-	if err := f.chat.SaveGroup(group); err != nil {
+	if err := f.applyGroup(group, true); err != nil {
 		f.errText = err.Error()
 		f.invalidate()
 		return
@@ -905,7 +905,7 @@ func (f *Feature) leaveGroup() {
 	group.Members = removeMember(group.Members, f.ident.NodeID)
 	group.Rev = time.Now().UnixMilli()
 	group.UpdatedAt = time.Now()
-	if err := f.chat.SaveGroup(group); err != nil {
+	if err := f.applyGroup(group, true); err != nil {
 		f.errText = err.Error()
 		f.invalidate()
 		return
@@ -937,7 +937,7 @@ func (f *Feature) logWarn(op string, err error) {
 func (f *Feature) submitGroupOp(group Group, op string, payload Group) bool {
 	group.Rev = time.Now().UnixMilli()
 	group.UpdatedAt = time.Now()
-	if err := f.chat.SaveGroup(group); err != nil {
+	if err := f.applyGroup(group, true); err != nil {
 		f.groupErr = err.Error()
 		f.invalidate()
 		return false
