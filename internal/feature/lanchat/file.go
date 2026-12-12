@@ -903,12 +903,24 @@ func (f *Feature) fileContent(c ui.C, msg Message, own bool) {
 			}
 		}
 	}
-	ui.Text(c, file.Name).FontSize(12).Bold()
+	// 让文件名和大小成为卡片主体。长文件名和类型可悬停查看。
 	meta := humanFileSize(file.Size)
 	if file.MIME != "" {
 		meta += " · " + file.MIME
 	}
-	ui.Text(c, meta).FontSize(10).Muted()
+	ui.Row(c).Gap(10).Items(ui.Center).Children(func() {
+		if msg.Kind != MsgKindImage {
+			theme := c.Theme()
+			ui.Column(c).Size(34, 36).Shrink(0).Radius(7).Background(theme.Secondary).
+				Justify(ui.Center).Items(ui.Center).Children(func() {
+				ui.Icon(c, kit.IconActionFile).Size(20, 20).Color(kit.EnsureContrast(theme.Primary, 4.5, theme.Secondary))
+			})
+		}
+		ui.Column(c).Gap(3).Children(func() {
+			ui.Text(c, file.Name).FontSize(13).Bold().Ellipsis().EllipsisTooltip(true)
+			ui.Text(c, meta).MaxWidth(195).FontSize(11).Muted().Ellipsis().EllipsisTooltip(true)
+		})
+	})
 
 	if own {
 		if file.Burn {
@@ -985,10 +997,10 @@ func (f *Feature) fileContent(c ui.C, msg Message, own bool) {
 	default:
 		ui.Row(c).Items(ui.Center).Gap(8).Children(func() {
 			acceptLabel := i18n.T("lanchat.file.accept")
-			if ui.Button(c, acceptLabel).Icon(kit.IconActionCheck).Outline().IconOnly().Tooltip(acceptLabel).Clicked() {
+			if ui.Button(c, acceptLabel).Icon(kit.IconActionCheck).Outline().Small().Clicked() {
 				f.acceptFile(msg)
 			}
-			if chatIconButton(c, kit.IconActionClose, i18n.T("lanchat.file.reject")).Clicked() {
+			if ui.Button(c, i18n.T("lanchat.file.reject")).Ghost().Small().Clicked() {
 				f.rejectFile(msg)
 			}
 		})

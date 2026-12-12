@@ -80,7 +80,7 @@ DevBox 是一个 Windows / Linux 桌面端开发者工具箱：单进程、原�
     <td width="50%"><img src="docs/screenshots/clipboard.png" width="440" alt="剪贴板 · 类型识别与预览"><br><sub><b>剪贴板 · 类型识别与预览</b></sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/screenshots/lanchat.png" width="440" alt="局域网聊天 · 引用 / 文件 / 表情"><br><sub><b>局域网聊天 · 引用 / 文件 / 表情</b></sub></td>
+    <td width="50%"><img src="docs/screenshots/lanchat.png" width="440" alt="局域网聊天 · 会话 / 引用 / 文件"><br><sub><b>局域网聊天 · 会话 / 引用 / 文件</b></sub></td>
     <td width="50%"><img src="docs/screenshots/process.png" width="440" alt="进程 · 列表与文件占用"><br><sub><b>进程 · 列表与文件占用</b></sub></td>
   </tr>
   <tr>

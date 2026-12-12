@@ -386,6 +386,7 @@ func (f *Feature) reloadChat() {
 		conversations = kept
 	}
 	f.conversations = conversations
+	f.convAvatars = nil
 	// 成员/备注可能变了：@ 渲染用的昵称表跟着失效。
 	f.mentionCache = nil
 	totalUnread := 0

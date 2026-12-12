@@ -80,7 +80,7 @@ All data stays local: no accounts, no cloud sync. WebDAV backup is opt-in and on
     <td width="50%"><img src="docs/screenshots/clipboard.png" width="440" alt="Clipboard · type detection and preview"><br><sub><b>Clipboard · type detection and preview</b></sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/screenshots/lanchat.png" width="440" alt="LAN chat · replies, files, emoji"><br><sub><b>LAN chat · replies, files, emoji</b></sub></td>
+    <td width="50%"><img src="docs/screenshots/lanchat.png" width="440" alt="LAN chat · conversations, replies, files"><br><sub><b>LAN chat · conversations, replies, files</b></sub></td>
     <td width="50%"><img src="docs/screenshots/process.png" width="440" alt="Processes · list and file locks"><br><sub><b>Processes · list and file locks</b></sub></td>
   </tr>
   <tr>

@@ -300,6 +300,13 @@ var (
 		line(10, 12, 21, 12),
 		poly(false, 17, 8, 21, 12, 17, 16),
 	)...)
+	// IconActionAnnouncement 群公告。
+	IconActionAnnouncement = icon(join(
+		poly(true, 3, 9, 8, 9, 19, 4, 19, 18, 8, 14, 3, 14),
+		poly(false, 5, 14, 7, 20, 10, 20, 9, 15),
+		line(8, 9, 8, 14),
+	)...)
+
 	// IconActionUsers 群成员：两个人。
 	IconActionUsers = icon(join(
 		circle(9, 8, 3),
