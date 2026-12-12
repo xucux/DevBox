@@ -69,6 +69,8 @@ type discoveryMsg struct {
 	NodeID    string `json:"nodeId"`
 	Nick      string `json:"nick,omitempty"`
 	AvatarVer int    `json:"avatarVer,omitempty"`
+	// Signature 是个性签名（已通过「emoji 开头」校验），匿名模式下随昵称一起清空。
+	Signature string `json:"sig,omitempty"`
 	Role      string `json:"role,omitempty"`
 	Epoch     uint64 `json:"epoch,omitempty"`
 	TCPPort   int    `json:"tcpPort"`
@@ -83,6 +85,7 @@ type helloMsg struct {
 	NodeID    string `json:"nodeId"`
 	Nick      string `json:"nick"`
 	AvatarVer int    `json:"avatarVer"`
+	Signature string `json:"sig,omitempty"`
 	Role      string `json:"role"`
 	Epoch     uint64 `json:"epoch"`
 	TCPPort   int    `json:"tcpPort"`
@@ -97,6 +100,7 @@ type heartbeatMsg struct {
 	NodeID    string `json:"nodeId"`
 	Nick      string `json:"nick"`
 	AvatarVer int    `json:"avatarVer"`
+	Signature string `json:"sig,omitempty"`
 	Role      string `json:"role"`
 	Epoch     uint64 `json:"epoch"`
 	TCPPort   int    `json:"tcpPort"`

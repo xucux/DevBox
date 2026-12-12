@@ -94,6 +94,8 @@ type PeerView struct {
 	NodeID    string
 	Nick      string
 	AvatarVer int
+	// Signature 是对方的个性签名（空表示没写）：随 discovery / hello / heartbeat 同步。
+	Signature string
 	IP        string
 	TCPPort   int
 	Role      string
@@ -388,10 +390,11 @@ func roleRank(role string) int {
 	}
 }
 
-// SetProfile 在昵称/可见性变化后刷新广播内容。
+// SetProfile 在昵称/签名/可见性变化后刷新广播内容。
 func (e *Engine) SetProfile(cfg Config) {
 	e.mu.Lock()
 	e.cfg.Nickname = cfg.Nickname
+	e.cfg.Signature = cfg.Signature
 	e.cfg.Visibility = cfg.Visibility
 	e.cfg.H5 = cfg.H5
 	running := e.running

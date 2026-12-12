@@ -46,6 +46,9 @@ type Config struct {
 	Enabled      bool   `json:"enabled"`
 	Nickname     string `json:"nickname"`
 	Visibility   string `json:"visibility"`
+	// Signature 是个性签名：必须以标准 emoji 开头（校验见 signature.go），
+	// 随 discovery/hello/heartbeat 同步给好友；空表示没写。
+	Signature string `json:"signature,omitempty"`
 	AvatarFile   string `json:"avatarFile,omitempty"`
 	TCPPort      int    `json:"tcpPort"`
 	UDPPort      int    `json:"udpPort"`
@@ -110,6 +113,9 @@ func (c Config) WithDefaults() Config {
 		c.Version = ConfigVersion
 	}
 	c.Nickname = strings.TrimSpace(c.Nickname)
+	// 签名可能来自手改的 config.json：只做规范化（去空白 + 截断），
+	// 「必须 emoji 开头」的校验放在保存入口，读旧配置不该直接清空用户内容。
+	c.Signature = normalizeSignature(c.Signature)
 	c.Visibility = NormalizeVisibility(c.Visibility)
 	if c.TCPPort <= 0 || c.TCPPort > 65535 {
 		c.TCPPort = DefaultTCPPort

@@ -467,3 +467,41 @@ func TestMoveGroup(t *testing.T) {
 		t.Fatal("移进自身子树应报错")
 	}
 }
+
+func TestDeleteWithoutBackupIsPermanent(t *testing.T) {
+	s, root := newStore(t)
+	if err := s.Write("tmp.md", "内容"); err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(filepath.Dir(root), "backups")
+	// backupRoot 为空 = 彻底删除：不进备份目录，文件直接消失。
+	if err := s.Delete("tmp.md", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "tmp.md")); !os.IsNotExist(err) {
+		t.Fatal("彻底删除后原文件应消失")
+	}
+	if _, err := os.Stat(backup); !os.IsNotExist(err) {
+		t.Fatal("彻底删除不该创建备份目录")
+	}
+}
+
+func TestDeleteGroupHardLeavesNoBackup(t *testing.T) {
+	s, root := newStore(t)
+	if err := s.CreateGroup("要删的"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Write("要删的/a.md", "# A\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteGroupHard("要删的"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "要删的")); !os.IsNotExist(err) {
+		t.Fatal("目录应被删掉")
+	}
+	backup := filepath.Join(filepath.Dir(root), "backups")
+	if _, err := os.Stat(backup); !os.IsNotExist(err) {
+		t.Fatal("彻底删除不该留下备份")
+	}
+}

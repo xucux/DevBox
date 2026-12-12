@@ -67,6 +67,9 @@ type Deps struct {
 	WindowFocused func() bool
 	// RequestAttention 让任务栏按钮闪烁；可为 nil（测试或平台不支持）。
 	RequestAttention func()
+	// Notes 提供笔记列表与正文（只读）。为空时「发送笔记」入口不出现。
+	// 写入走 handoff.Send("notes", ...)，不在 feature 之间直接调用。
+	Notes NoteSource
 }
 
 // Feature 是局域网聊天页。界面字段只在窗口线程读写；引擎状态通过快照读取。
@@ -105,6 +108,32 @@ type Feature struct {
 	menuMsgID string
 	menuMsg   Message
 	replyTo   *Message
+
+	// 正文链接：点一下先弹确认框，确认后才交系统浏览器。
+	linkOpen bool
+	linkURL  string
+
+	// 消息正文的文本选择：每个气泡一个 TextSelectionState（按消息 ID 缓存），
+	// 因为 ui.List 的行在列表自己的 Draw 里声明，外层选择区收集不到行内文本。
+	msgSelects map[string]*ui.TextSelectionState
+	// msgBox 是消息列表的矩形，祝福动画按它取中心；跨帧持有（下一帧才量得到）。
+	msgBox ui.Box
+
+	// 涂鸦画板：strokes 是已完成的笔画，active 是正在画的那一笔（撤销按整笔回退）。
+	// doodleRect 是上一次绘制时的画板矩形，指针坐标要减掉它才落得到画板里。
+	doodleOpen     bool
+	doodleStrokes  []doodleStroke
+	doodleActive   *doodleStroke
+	doodleHandlers ui.Handlers
+	doodleRect     gfx.Rect
+	doodleColor    gfx.Color
+	doodleWidth    float32
+	doodleSending  bool
+
+	// 祝福动画：pending 是刚到（或刚发出）的祝福 emoji 名，按出现次数排队；
+	// bursts 是正在播的动画。时间基准一律 c.Canvas().Now()，不用 ticker。
+	blessPending []string
+	blessBursts  []blessBurst
 
 	conversations []Conversation
 	messages      []Message
@@ -152,9 +181,22 @@ type Feature struct {
 	searchList     ui.ListState
 	searchClearArm bool // 清除按钮两段确认：第一段只武装，第二段才真删
 	searchNotice   string
+	// 检索结果行的文本选择：按消息 ID 缓存。行里的文字能选中复制，
+	// 「跳到主列表」改由行尾按钮承担（整行 Hit 会把行内文字排除在选择区外）。
+	searchSelects map[string]*ui.TextSelectionState
 
 	// 联系人页的子 tab：好友 / 群聊。
-	contactsTab   int
+	contactsTab int
+	// 好友延迟：进入好友列表时整体重测一次；friendsDrawn 用来识别「这一帧刚进入」。
+	pings        map[string]pingResult
+	friendsDrawn bool
+
+	// 签名 emoji 选择器：面板开关与当前校验提示（合法时为空）。
+	sigOpen bool
+	sigErr  string
+
+	// 笔记：选择弹窗 + 全文弹窗 + 每篇的 md 渲染缓存。
+	note noteState
 	groupCreating bool
 	groupName     string
 	groupPicks    map[string]bool
@@ -449,7 +491,13 @@ func (f *Feature) TopBar() kit.TopBar {
 // OnShow / OnHide：网络引擎由开关驱动，页面切换不停服；
 // 但要记录页面是否可见，避免切走后新消息被误判为「正在看」而自动已读。
 func (f *Feature) OnShow() { f.visible = true }
-func (f *Feature) OnHide() { f.visible = false }
+
+// OnHide 切走页面时复位「好友列表已绘制」标记：再切回来就是一帧「刚进入」，
+// 会重新测一遍延迟。
+func (f *Feature) OnHide() {
+	f.visible = false
+	f.friendsDrawn = false
+}
 
 // Close 在应用退出时停掉网络、手机互联与未完成的传输。
 func (f *Feature) Close() {
@@ -498,6 +546,10 @@ func (f *Feature) View(c ui.C) {
 	f.imagePreviewModal(c)
 	f.filesDialog(c)
 	f.searchDialog(c)
+	f.doodleDialog(c)
+	f.notePickerDialog(c)
+	f.noteViewDialog(c)
+	f.linkConfirmDialog(c)
 	f.groupMembersDialog(c)
 	f.groupSettingsDialog(c)
 	f.announcementDialog(c)
@@ -666,6 +718,16 @@ func (f *Feature) scheduleProfileSave() {
 
 // applyAndSave 把界面上的改动写盘；parseAuto 为真时先校验自动接收阈值。
 func (f *Feature) applyAndSave(parseAuto bool) {
+	// 签名必须「标准 emoji 开头」：不合法就整单不落盘（配置是一整份 JSON，
+	// 没法只保存昵称而不保存签名）。提示直接指出怎么改。
+	f.cfg.Signature = normalizeSignature(f.cfg.Signature)
+	if issue := signatureIssue(f.cfg.Signature); issue != "" {
+		f.sigErr = f.deps.I18n.T(issue)
+		f.errText = f.sigErr
+		f.invalidate()
+		return
+	}
+	f.sigErr = ""
 	if parseAuto {
 		value, err := strconv.Atoi(strings.TrimSpace(f.autoAcceptText))
 		if err != nil || value < 0 || value > 4096 {
@@ -881,7 +943,10 @@ func (f *Feature) chatPane(c ui.C) {
 			// Scrollbars 是悬停式滚动条：平时隐藏，指针浮上来或视图滚动时才出现。
 			// Follow(true) 让新消息只在「本来就贴底」时自动跟随：手动翻历史时
 			// 用户的位置优先，不被新消息拽回底部；滚回底部后恢复跟随。
-			ui.List(c, &f.msgList, len(f.messages), func(row ui.ListRow) {
+			// 注意：TextSelectionArea 不能包在 ui.List 外面——列表的行是在列表自己的
+			// Draw 回调里声明的（虚拟化），绘制时已经不在容器的选择区内，文本收集不到。
+			// 所以选择区放在每个气泡里面，见 bubble()。
+			f.msgBox = ui.List(c, &f.msgList, len(f.messages), func(row ui.ListRow) {
 				f.messageRow(row, &menuAnchor)
 			}).Grow(1).FillWidth().Scrollbars().Follow(true)
 			// 不在底部（正在翻历史）时给一键回到底部；固定高度的操作条避免按钮
@@ -895,10 +960,12 @@ func (f *Feature) chatPane(c ui.C) {
 				}
 			})
 			if f.menuMsgID != "" && menuAnchor.Valid() {
-				ui.Popover(c, menuAnchor, &f.menuOpen, ui.PopoverSpec{Width: 150, Align: ui.End}, func() {
+				ui.Popover(c, menuAnchor, &f.menuOpen, ui.PopoverSpec{Width: 150, Align: ui.End, Padding: 4}, func() {
 					f.messageMenu(c, f.menuMsg)
 				})
 			}
+			// 祝福动画画在消息区之上（浮层，不吃指针），不参与布局。
+			f.blessAnimation(c)
 		}
 
 		ui.Column(c).FillWidth().PadX(kit.PagePad).PadY(10).Gap(8).Background(c.Theme().Muted).Children(func() {
@@ -937,6 +1004,15 @@ func (f *Feature) chatPane(c ui.C) {
 				if chatIconButton(c, kit.IconActionFile, i18n.T("lanchat.file.sendFile")).Clicked() {
 					f.pickAndSendFile(c, false, 0)
 				}
+				if chatIconButton(c, kit.IconActionPencil, i18n.T("lanchat.doodle.button")).Clicked() {
+					f.openDoodle()
+				}
+				if f.deps.Notes != nil {
+					noteLabel := i18n.T("lanchat.note.entry")
+					if chatIconButton(c, kit.IconNavNotes, noteLabel).Clicked() {
+						f.openNotePicker()
+					}
+				}
 				imageBtn := chatIconButton(c, kit.IconActionImage, i18n.T("lanchat.file.sendImage"))
 				if f.imageMenuOpen {
 					imageBtn = imageBtn.Outline()
@@ -945,7 +1021,7 @@ func (f *Feature) chatPane(c ui.C) {
 					f.imageMenuOpen = !f.imageMenuOpen
 				}
 				if f.imageMenuOpen {
-					ui.Popover(c, imageBtn, &f.imageMenuOpen, ui.PopoverSpec{Width: 176, Align: ui.End}, func() {
+					ui.Popover(c, imageBtn, &f.imageMenuOpen, ui.PopoverSpec{Width: 176, Align: ui.End, Padding: 4}, func() {
 						f.imageSendMenu(c)
 					})
 				}
@@ -970,6 +1046,7 @@ func (f *Feature) chatPane(c ui.C) {
 // imageSendMenu 是图片按钮的菜单：普通图片，或阅后即焚 3/5/10 秒。
 //
 // 不做常驻开关：开关忘关时下一张图会静默变成阅后即焚，这个代价太大。
+// 涂鸦有独立的工具栏按钮（铅笔），不在这里。
 func (f *Feature) imageSendMenu(c ui.C) {
 	i18n := f.deps.I18n
 	theme := c.Theme()
@@ -990,7 +1067,7 @@ func (f *Feature) imageSendMenu(c ui.C) {
 	}
 	for _, item := range options {
 		cc := c.Key("lanchat.imageMenu." + item.id)
-		row := ui.Row(cc).FillWidth().Pad(6).Radius(4).
+		row := ui.Row(cc).FillWidth().PadX(8).PadY(5).Radius(4).
 			Hit(ui.ID(cc), item.label).Hover(ui.Look{}.Background(theme.Hover))
 		clicked := row.Clicked()
 		row.Children(func() { ui.Text(cc, item.label).FontSize(11) })
@@ -1632,7 +1709,22 @@ func (f *Feature) messageRow(row ui.ListRow, menuAnchor *ui.Box) {
 }
 
 // messageAvatar 画消息行外侧头像。
+//
+// 群聊里点别人的头像直接开与他的私聊：群里一句话说到一半想单独聊，不必再回联系人页找人。
+// 自己与系统消息的头像不可点（前者是私聊自己，后者没有对应节点）。
 func (f *Feature) messageAvatar(c ui.C, nodeID, name string) {
+	if nodeID != "" && nodeID != f.ident.NodeID && GroupIDFromConv(f.activeConv) != "" {
+		cc := c.Key("lanchat.avatar." + nodeID)
+		label := f.deps.I18n.Tf("lanchat.chat.directTo", "name", name)
+		avatar := ui.Row(cc).Radius(15).Hit(ui.ID(cc), label).
+			Hover(ui.Look{}.Background(c.Theme().Hover)).Tooltip(label)
+		clicked := avatar.Clicked()
+		avatar.Children(func() { f.avatarBadge(cc, nodeID, name, 30) })
+		if clicked {
+			f.startConversation(nodeID)
+		}
+		return
+	}
 	f.avatarBadge(c, nodeID, name, 30)
 }
 
@@ -1741,14 +1833,19 @@ func (f *Feature) bubble(c ui.C, msg Message, own bool, menuAnchor *ui.Box) {
 		background := kit.BubbleSurface(*theme, own)
 		ui.Column(c).PadX(12).PadY(9).Radius(12).Gap(4).Background(background).
 			Shadow(kit.BubbleShadow(*theme)).Children(func() {
-			if msg.ReplyToID != "" {
-				f.replyQuote(c, msg)
-			}
-			if msg.File != nil {
-				f.fileContent(c, msg, own)
-				return
-			}
-			f.richContent(c, msg)
+			// 正文套一层 TextSelectionArea：气泡里的文字可以拖选、双击选词、Ctrl+C 复制，
+			// 右键出「复制 / 全选」。选择区只能放在气泡里——ui.List 的行在列表自己的
+			// Draw 回调里声明，外层的选择区收集不到行内文本（实测为空）。
+			ui.TextSelectionArea(c, f.selectArea(msg.ID)).FillWidth().Children(func() {
+				if msg.ReplyToID != "" {
+					f.replyQuote(c, msg)
+				}
+				if msg.File != nil {
+					f.fileContent(c, msg, own)
+					return
+				}
+				f.richContent(c, msg)
+			})
 		})
 	})
 }
@@ -1811,7 +1908,7 @@ func (f *Feature) messageMenu(c ui.C, msg Message) {
 	)
 	for _, item := range items {
 		cc := c.Key("lanchat.msgMenu." + msg.ID + "." + item.id)
-		row := ui.Row(cc).FillWidth().Pad(6).Radius(4).
+		row := ui.Row(cc).FillWidth().PadX(8).PadY(5).Radius(4).
 			Hit(ui.ID(cc), item.label).Hover(ui.Look{}.Background(theme.Hover))
 		clicked := row.Clicked()
 		row.Children(func() { ui.Text(cc, item.label).FontSize(11) })
@@ -1910,12 +2007,17 @@ func (f *Feature) richContent(c ui.C, msg Message) {
 		f.diceContent(c, msg)
 		return
 	}
+	// 笔记不是普通文本：标题 + md 预览 + 「查看全文」。
+	if msg.Kind == MsgKindNote {
+		f.noteContent(c, msg)
+		return
+	}
 	segments := parseSegmentsWithMentions(msg.Text, f.mentionMatcherFor(msg.ConvID))
 	if len(segments) == 0 {
 		return
 	}
 	if len(segments) == 1 && segments[0].Kind == segText {
-		richText(c.Key("lanchat.text."+msg.ID), segments[0].Text)
+		f.richTextParts(c.Key("lanchat.text."+msg.ID), segments[0].Text)
 		return
 	}
 	theme := c.Theme()
@@ -1924,7 +2026,7 @@ func (f *Feature) richContent(c ui.C, msg Message) {
 			cc := c.Key("lanchat.seg." + msg.ID + "." + strconv.Itoa(i))
 			switch seg.Kind {
 			case segText:
-				richText(cc, seg.Text)
+				f.richTextParts(cc, seg.Text)
 			case segMention:
 				// 提及用着重色 + 半粗；点到自己的那一段（含 @所有人）再加底色，
 				// 长列表里一眼能看到「这条是冲我来的」。提及标记本身不会被拆行。
@@ -1955,12 +2057,140 @@ func (f *Feature) richContent(c ui.C, msg Message) {
 	})
 }
 
+// selectArea 返回某条消息正文的选择状态：一个气泡一个，跨帧缓存。
+//
+// 缓存键是消息 ID：气泡滚出视野再滚回来，选区还在（内容没变，偏移仍成立）。
+func (f *Feature) selectArea(msgID string) *ui.TextSelectionState {
+	return selectionFor(&f.msgSelects, msgID)
+}
+
+// searchSelectArea 是检索结果行的选择状态，按消息 ID 缓存（与气泡各存一份）。
+func (f *Feature) searchSelectArea(msgID string) *ui.TextSelectionState {
+	return selectionFor(&f.searchSelects, msgID)
+}
+
+// selectionFor 按 ID 取（没有就建）一个文本选择状态。
+//
+// 积累太多就整体清一次：选区只对正看着的内容有意义，旧的偏移也不会再用。
+func selectionFor(states *map[string]*ui.TextSelectionState, id string) *ui.TextSelectionState {
+	if *states == nil {
+		*states = map[string]*ui.TextSelectionState{}
+	}
+	if state, ok := (*states)[id]; ok {
+		return state
+	}
+	if len(*states) > 512 {
+		*states = map[string]*ui.TextSelectionState{}
+	}
+	state := &ui.TextSelectionState{}
+	(*states)[id] = state
+	return state
+}
+
 // richText 声明一段可换行的正文文本。
 //
 // 必须用 ui.Wrap 而不是 ui.Text：Flow 只在子元素之间换行，Text 自身不会断行，
 // 长文本会整段溢出气泡。
 func richText(c ui.C, text string) {
 	ui.Wrap(c, text).FontSize(13).LineHeight(20).OverflowWrap(ui.OverflowWrapAnywhere)
+}
+
+// richTextParts 画一段正文：普通文本走 Wrap，能识别的链接单独成段并可点击。
+//
+// 不做「整条消息都是链接」的特判：切开后每段各自成元素，Flow 负责换行，
+// 链接不会被拆到两行中间（它是一段独立元素）。
+func (f *Feature) richTextParts(c ui.C, text string) {
+	parts := splitLinkParts(text)
+	if len(parts) == 1 && !parts[0].Link {
+		richText(c, parts[0].Text)
+		return
+	}
+	for i, part := range parts {
+		cc := c.KeyInt(i)
+		if part.Link {
+			f.linkPart(cc, part.Text)
+			continue
+		}
+		richText(cc, part.Text)
+	}
+}
+
+// linkPart 画一段链接文本：链接色 + 悬浮底色，点一下弹「是否打开」确认框。
+//
+// 直接打开浏览器不礼貌：群里一条伪造网址点一下就跳出去，还是先问一句更稳。
+func (f *Feature) linkPart(c ui.C, text string) {
+	theme := c.Theme()
+	label := f.deps.I18n.Tf("lanchat.link.hint", "url", text)
+	// 链接是整体元素、不会折行：超长网址会把气泡撑破，所以显示时中段省略，
+	// 悬浮提示与确认框里仍是完整地址。
+	display := shortenLink(text)
+	box := ui.Row(c).PadX(1).Radius(3).Items(ui.Center).
+		Hit(ui.ID(c), label).Hover(ui.Look{}.Background(theme.Hover)).Tooltip(text)
+	clicked := box.Clicked()
+	box.Children(func() {
+		ui.Text(c, display).FontSize(13).Color(kit.LinkColor(*theme))
+	})
+	if clicked {
+		f.askOpenLink(text)
+	}
+}
+
+// shortenLink 把过长的链接折成「头 …… 尾」，只影响屏上显示。
+func shortenLink(text string) string {
+	const keepHead, keepTail = 46, 14
+	runes := []rune(text)
+	if len(runes) <= keepHead+keepTail+1 {
+		return text
+	}
+	return string(runes[:keepHead]) + "…" + string(runes[len(runes)-keepTail:])
+}
+
+// askOpenLink 打开「是否在浏览器打开」确认框。
+func (f *Feature) askOpenLink(text string) {
+	url := linkURL(strings.TrimSpace(text))
+	if url == "" {
+		return
+	}
+	f.linkURL = url
+	f.linkOpen = true
+	f.invalidate()
+}
+
+// linkConfirmDialog 是链接确认弹窗：写清要去哪，再问一句。
+func (f *Feature) linkConfirmDialog(c ui.C) {
+	if !f.linkOpen {
+		return
+	}
+	i18n := f.deps.I18n
+	ui.Modal(c, &f.linkOpen, i18n.T("lanchat.link.title"), ui.ModalSpec{Width: 460},
+		func() {
+			ui.Column(c).FillWidth().Gap(6).Children(func() {
+				ui.Text(c, i18n.T("lanchat.link.body")).FontSize(11).Muted()
+				ui.Wrap(c, f.linkURL).FontSize(12).OverflowWrap(ui.OverflowWrapAnywhere)
+			})
+		},
+		func() {
+			if ui.Button(c, i18n.T("common.cancel")).Ghost().Clicked() {
+				f.linkOpen = false
+			}
+			// 链接文字是控件、不参与文本选择，所以单独给一个「复制链接」：
+			// 想收藏一个网址，不必为了复制它去开浏览器。
+			if ui.Button(c, i18n.T("lanchat.link.copy")).Ghost().Clicked() {
+				if err := app.SetClipboardText(f.linkURL); err != nil {
+					f.errText = i18n.Tf("lanchat.copyFailed", "err", err.Error())
+				}
+				f.linkOpen = false
+				f.toaster.Show(i18n.T("lanchat.message.copied"), "", ui.ToastSuccess)
+			}
+			if ui.Button(c, i18n.T("lanchat.link.open")).Clicked() {
+				target := f.linkURL
+				f.linkOpen = false
+				if err := app.OpenURL(target); err != nil {
+					f.errText = i18n.Tf("lanchat.link.failed", "err", err.Error())
+				}
+				f.invalidate()
+			}
+		})
 }
 
 // ---------- 聊天文件 ----------
@@ -2159,6 +2389,8 @@ func (f *Feature) contactsView(c ui.C) {
 		ui.Scroll(c).Grow(1).FillWidth().Scrollbars().Children(func() {
 			ui.Column(c).FillWidth().Pad(kit.PagePad).Gap(8).Children(func() {
 				if f.contactsTab == contactsTabGroups {
+					// 切到群聊 tab 也算「离开好友列表」：再切回来要重测延迟。
+					f.friendsDrawn = false
 					f.groupsView(c)
 					return
 				}
@@ -2171,6 +2403,11 @@ func (f *Feature) contactsView(c ui.C) {
 // friendsView 是「好友」子 tab：固定的文件传输助手 + 扫描到的联系人。
 func (f *Feature) friendsView(c ui.C) {
 	i18n := f.deps.I18n
+	// 每次进入好友列表（切页、切 tab）测一轮延迟：列表里的数字总是「刚量的」。
+	if !f.friendsDrawn {
+		f.friendsDrawn = true
+		f.startPingAll()
+	}
 	ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
 		ui.Text(c, i18n.T("lanchat.contacts.hint")).FontSize(10).Muted().Grow(1)
 		label := i18n.T("lanchat.scan.open")
@@ -2465,6 +2702,10 @@ func (f *Feature) contactRow(c ui.C, peer PeerView) {
 		info.Children(func() {
 			ui.Text(cc, name).FontSize(12).Bold()
 			ui.Text(cc, subtitle).FontSize(10).Muted()
+			// 对方签名：整条展示（emoji 是签名的一部分，去掉就没有「本人感」了）。
+			if signature := strings.TrimSpace(peer.Signature); signature != "" {
+				ui.Text(cc, signature).FontSize(10).Muted().Ellipsis()
+			}
 		})
 		aliasLabel := i18n.T("lanchat.alias.button")
 		if ui.Button(cc.Key("lanchat.alias."+peer.NodeID), aliasLabel).
@@ -2480,6 +2721,12 @@ func (f *Feature) contactRow(c ui.C, peer PeerView) {
 		}
 		ui.Text(cc, "●").FontSize(8).Color(dot)
 		ui.Text(cc, state).FontSize(10).Muted()
+		// 延迟：只给在线节点看（离线已经有状态字，再挂一个破折号是噪音）。
+		if peer.Online {
+			if text, color, show := f.pingBadge(peer.NodeID, *theme); show {
+				ui.Text(cc, text).FontSize(10).Color(color)
+			}
+		}
 	})
 	if open {
 		f.startConversation(peer.NodeID)
@@ -2560,6 +2807,36 @@ func (f *Feature) profileSection(c ui.C) {
 		ui.Text(c, i18n.T("lanchat.nickname")).FontSize(11).Muted()
 		if ui.TextField(c, &f.cfg.Nickname, "", "").Width(260).Changed() {
 			f.scheduleProfileSave()
+		}
+	})
+
+	// 签名：必须以标准 emoji 开头。选择器只给 Unicode emoji，
+	// 与聊天的微信风格表情（[微笑] 标记 + PNG）是两套东西。
+	ui.Column(c).FillWidth().Gap(4).Children(func() {
+		ui.Text(c, i18n.T("lanchat.signature")).FontSize(11).Muted()
+		ui.Row(c).Items(ui.Center).Gap(8).Children(func() {
+			// 开头那颗 emoji 单独放大显示：规则就是「签名以它为头」。
+			ui.Text(c, signatureLead(f.cfg.Signature)).FontSize(18)
+			before := f.cfg.Signature
+			if ui.TextField(c, &f.cfg.Signature, "", i18n.T("lanchat.signature.placeholder")).
+				Width(220).Changed() && f.cfg.Signature != before {
+				f.checkSignature()
+				f.scheduleProfileSave()
+			}
+			emojiLabel := i18n.T("lanchat.signature.pick")
+			emojiBtn := ui.Button(c, emojiLabel).Icon(kit.IconActionSmile).Outline().Small().Tooltip(emojiLabel)
+			if f.sigOpen {
+				emojiBtn = emojiBtn.Ghost()
+			}
+			if emojiBtn.Clicked() {
+				f.sigOpen = !f.sigOpen
+			}
+			f.signatureEmojiPanel(c, emojiBtn)
+		})
+		if f.sigErr != "" {
+			ui.Text(c, f.sigErr).FontSize(10).Color(c.Theme().Danger)
+		} else {
+			ui.Text(c, i18n.T("lanchat.signature.hint")).FontSize(10).Muted()
 		}
 	})
 

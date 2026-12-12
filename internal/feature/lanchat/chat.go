@@ -41,6 +41,10 @@ func (f *Feature) HandleMessage(msg Message) {
 		if f.viewingConversation(msg.ConvID) {
 			_ = f.chat.MarkRead(msg.ConvID)
 		}
+		// 祝福类 emoji 给一条消息一次窗口动画：几个就播几次，错峰排队。
+		if inserted && msg.ConvID == f.activeConv && f.tab == tabChat {
+			f.pushBlessings(msg.Text)
+		}
 		f.reloadChat()
 		// 不再强制滚到底：消息列表声明了 Follow(true)，本来就贴底时自动跟随；
 		// 用户正在翻历史时他的位置优先（fixdoc/2026-12-11-聊天新消息拽回底部.md）。
@@ -463,6 +467,12 @@ func (f *Feature) selectConversation(convID string) {
 	f.activeConv = convID
 	f.replyTo = nil
 	f.resetMention()
+	// 选区偏移只对当时的正文有意义：换会话就丢掉，下一次 Ctrl+C 别复制到别人的话。
+	f.msgSelects = nil
+	// 上一条会话没播完的祝福动画也一起清掉，别在新会话里飘。
+	f.blessPending, f.blessBursts = nil, nil
+	// 检索结果行的选区同理：消息换了，旧偏移没意义。
+	f.searchSelects = nil
 	// 待发送附件不能跨会话：否则会把上一个会话的图发错人。
 	f.clearPending()
 	if f.chat != nil {
@@ -493,6 +503,7 @@ func (f *Feature) startConversation(peerID string) {
 	}
 	f.tab = tabChat
 	f.replyTo = nil
+	f.msgSelects = nil
 	f.clearPending()
 	f.activeConv = DirectConvID(f.ident.NodeID, peerID)
 	// 会话列表只从数据库读：不先落一条空会话，reloadChat 找不到这个 ID 就会把
@@ -581,44 +592,6 @@ func (f *Feature) sendChatText(text string) bool {
 func (f *Feature) sendMessageKind(kind, text string, clearInput bool) bool {
 	self := f.ident.NodeID
 	replyID, replyNick, replyText := f.replyMeta()
-
-	// 设备会话（文件传输助手）不过网络，只在本机落库并推给已配对手机。
-	if strings.HasPrefix(f.activeConv, "m:") {
-		msg := Message{
-			ID:          newMessageID(self),
-			ConvID:      f.activeConv,
-			From:        self,
-			FromNick:    f.displayNick(),
-			Kind:        kind,
-			Text:        text,
-			ReplyToID:   replyID,
-			ReplyToNick: replyNick,
-			ReplyToText: replyText,
-			TS:          time.Now(),
-			State:       MsgStateSent,
-		}
-		if _, err := f.chat.SaveMessage(msg, false); err != nil {
-			f.errText = err.Error()
-			f.invalidate()
-			return false
-		}
-		f.replyTo = nil
-		if clearInput {
-			f.setInputText("")
-		}
-		f.resetMention()
-		f.reloadChat()
-		f.msgList.ScrollToEnd()
-		f.invalidate()
-		return true
-	}
-
-	engine := f.currentEngine()
-	if engine == nil {
-		f.errText = f.deps.I18n.T("lanchat.chat.disabled")
-		f.invalidate()
-		return false
-	}
 	msg := Message{
 		ID:          newMessageID(self),
 		ConvID:      f.activeConv,
@@ -634,8 +607,39 @@ func (f *Feature) sendMessageKind(kind, text string, clearInput bool) bool {
 	}
 	// 结构化 @ 信息：正文仍带 "@昵称"，这两项只是给接收方精确判定用（私聊恒为空）。
 	msg.Mentions, msg.MentionAll = f.mentionsFor(f.activeConv, text)
+	if !f.deliverMessage(msg) {
+		return false
+	}
+	f.afterSend(kind, text, clearInput)
+	return true
+}
 
-	if groupID := GroupIDFromConv(f.activeConv); groupID != "" {
+// deliverMessage 把构造好的消息落库并发出去：设备会话不过网络，群聊发成员，私聊发对端。
+//
+// 抽出来是为了让「笔记」这类新消息类型复用同一条投递链路（三种会话、错误提示、
+// 落库顺序都一致），而不是再抄一份分支。
+func (f *Feature) deliverMessage(msg Message) bool {
+	if f.chat == nil {
+		f.errText = f.deps.I18n.T("lanchat.chat.dbUnavailable")
+		f.invalidate()
+		return false
+	}
+	// 设备会话（文件传输助手）不过网络，只在本机落库并推给已配对手机。
+	if strings.HasPrefix(msg.ConvID, "m:") {
+		if _, err := f.chat.SaveMessage(msg, false); err != nil {
+			f.errText = err.Error()
+			f.invalidate()
+			return false
+		}
+		return true
+	}
+	engine := f.currentEngine()
+	if engine == nil {
+		f.errText = f.deps.I18n.T("lanchat.chat.disabled")
+		f.invalidate()
+		return false
+	}
+	if groupID := GroupIDFromConv(msg.ConvID); groupID != "" {
 		group, ok, err := f.chat.Group(groupID)
 		if err != nil || !ok {
 			f.errText = f.deps.I18n.T("lanchat.chat.badConversation")
@@ -648,32 +652,39 @@ func (f *Feature) sendMessageKind(kind, text string, clearInput bool) bool {
 			return false
 		}
 		engine.SendGroupMessage(msg, group.Members)
-	} else {
-		peerID := DirectPeerID(f.activeConv, self)
-		if peerID == "" {
-			f.errText = f.deps.I18n.T("lanchat.chat.badConversation")
-			f.invalidate()
-			return false
-		}
-		msg.To = peerID
-		msg.ToNick = f.peerNick(peerID)
-		if _, err := f.chat.SaveMessage(msg, false); err != nil {
-			f.errText = err.Error()
-			f.invalidate()
-			return false
-		}
-		engine.SendMessage(msg)
+		return true
 	}
+	peerID := DirectPeerID(msg.ConvID, f.ident.NodeID)
+	if peerID == "" {
+		f.errText = f.deps.I18n.T("lanchat.chat.badConversation")
+		f.invalidate()
+		return false
+	}
+	msg.To = peerID
+	msg.ToNick = f.peerNick(peerID)
+	if _, err := f.chat.SaveMessage(msg, false); err != nil {
+		f.errText = err.Error()
+		f.invalidate()
+		return false
+	}
+	engine.SendMessage(msg)
+	return true
+}
 
+// afterSend 收尾：清引用/输入、记 @ 候选、放祝福动画、刷新列表并滚到底。
+func (f *Feature) afterSend(kind, text string, clearInput bool) {
 	f.replyTo = nil
 	if clearInput {
 		f.setInputText("")
 	}
 	f.resetMention()
+	// 自己发的祝福 emoji 也要有个反馈：接收方看得到动画，发送方不该一片安静。
+	if kind == MsgKindText {
+		f.pushBlessings(text)
+	}
 	f.reloadChat()
 	f.msgList.ScrollToEnd()
 	f.invalidate()
-	return true
 }
 
 // canRevoke 报告这条消息现在还能不能撤销：只有自己发的、未撤销、且在 3 分钟内。

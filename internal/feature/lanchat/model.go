@@ -21,6 +21,8 @@ const (
 	MsgKindDice = "dice"
 	// MsgKindSystem 是群系统提示（某某加入群聊）：居中展示，没有发送人、不进未读。
 	MsgKindSystem = "system"
+	// MsgKindNote 是笔记消息：Text 存标题（供列表预览与检索），正文在 Note 里。
+	MsgKindNote = "note"
 	// MsgKindRevoked 是撤销控制消息：Text 存被撤销消息的 ID，本身不落消息表。
 	MsgKindRevoked = "revoked"
 
@@ -113,6 +115,18 @@ type Message struct {
 	MentionAll bool     `json:"mentionAll,omitempty"`
 	// Revoked 表示发送方已撤销这条消息：界面只显示提示语，不再展示正文与附件。
 	Revoked bool `json:"revoked,omitempty"`
+	// Note 是笔记消息的正文快照（markdown 原文）：随消息一起走，接收方无需
+	// 持有发送方的笔记目录也能看全文、存进自己的笔记。
+	Note *NoteMeta `json:"note,omitempty"`
+}
+
+// NoteMeta 是随笔记消息发送的快照。
+//
+// 存全文而不是「笔记 ID + 读取路径」：接收方没有发送方的文件系统，
+// 笔记随时可能被改/删，快照才是「发出去那一刻的内容」。
+type NoteMeta struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
 }
 
 // Conversation 是会话列表的一项。

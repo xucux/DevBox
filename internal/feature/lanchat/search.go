@@ -37,6 +37,8 @@ func (f *Feature) openChatSearch(convID string) {
 	f.searchRange = searchRangeAll
 	f.searchClearArm = false
 	f.searchNotice = ""
+	// 选区偏移只对上一次的结果集有意义：换会话重新搜就丢掉。
+	f.searchSelects = nil
 	f.searchOpen = true
 	f.runSearch()
 	f.invalidate()
@@ -170,16 +172,27 @@ func (f *Feature) searchResultRow(row ui.ListRow) {
 	nick := f.senderName(msg)
 	row.Element.PadX(10).PadY(2).FillWidth().Gap(8).Items(ui.Center)
 	row.Element.Children(func() {
-		ui.Text(row.C, searchTimeText(msg.TS)).FontSize(10).Muted()
-		nameText := ui.Text(row.C, nick).FontSize(11).Bold()
-		if own {
-			nameText = nameText.Color(theme.Primary)
+		// 时间/昵称/摘要在选择区里：能拖选、双击选词、Ctrl+C 复制，
+		// 右键还是「复制 / 全选」。整行不再当按钮——那会把行内文字排除在选择区外
+		// （framework 里「带 Hit 的控件」内部的文字不参与选择），跳转交给行尾按钮。
+		ui.TextSelectionArea(row.C, f.searchSelectArea(msg.ID)).Grow(1).Children(func() {
+			ui.Row(row.C).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+				ui.Text(row.C, searchTimeText(msg.TS)).FontSize(10).Muted()
+				nameText := ui.Text(row.C, nick).FontSize(11).Bold()
+				if own {
+					nameText = nameText.Color(theme.Primary)
+				}
+				summary := previewText(msg)
+				if summary == "" {
+					summary = msg.Text
+				}
+				ui.Text(row.C, summary).FontSize(11).Grow(1).Ellipsis()
+			})
+		})
+		jumpLabel := f.deps.I18n.T("lanchat.search.jump")
+		if chatIconButton(row.C, kit.IconChevronRight, jumpLabel).Clicked() {
+			f.jumpToSearchResult(row.Index)
 		}
-		summary := previewText(msg)
-		if summary == "" {
-			summary = msg.Text
-		}
-		ui.Text(row.C, summary).FontSize(11).Grow(1).Ellipsis()
 	})
 }
 

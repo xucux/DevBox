@@ -86,7 +86,10 @@ func prepareImage(path, tmpDir, name string) (preparedFile, error) {
 		return preparedFile{}, fmt.Errorf("图片尺寸无效")
 	}
 
-	out := preparedFile{Width: width, Height: height, Name: name}
+	// Path 必须先指向原图：只有触发压缩时才会改成 tmp 里的副本。
+	// 少了这一步，小图（不超过 300KB 且长边不超过 1920）会在 hashFile 收到空路径后
+	// 报「打开文件失败」，整条图片链路退回普通文件——尺寸、缩略图全丢。
+	out := preparedFile{Path: path, Width: width, Height: height, Name: name}
 	out.Temp = false
 	if len(raw) > imageCompressSize || max(width, height) > imageCompressDim {
 		scaled := fitImage(img, imageCompressDim)

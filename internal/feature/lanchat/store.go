@@ -252,6 +252,10 @@ func messageMatches(msg *Message, lowerQuery string) bool {
 	if msg.File != nil {
 		fields = append(fields, msg.File.Name)
 	}
+	if msg.Note != nil {
+		// 笔记正文也参与检索：搜「笔记里写过的一句话」比搜标题有用得多。
+		fields = append(fields, msg.Note.Title, msg.Note.Body)
+	}
 	if msg.ReplyToText != "" {
 		fields = append(fields, msg.ReplyToText)
 	}
@@ -1144,6 +1148,15 @@ func previewText(msg Message) string {
 		return "[图片]"
 	case MsgKindDice:
 		return "[骰子] " + msg.Text + " 点"
+	case MsgKindNote:
+		title := strings.TrimSpace(msg.Text)
+		if msg.Note != nil && strings.TrimSpace(msg.Note.Title) != "" {
+			title = strings.TrimSpace(msg.Note.Title)
+		}
+		if title == "" {
+			return "[笔记]"
+		}
+		return "[笔记] " + title
 	case MsgKindSystem:
 		return strings.TrimSpace(msg.Text)
 	default:

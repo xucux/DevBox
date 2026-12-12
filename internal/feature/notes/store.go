@@ -246,11 +246,20 @@ func (s *Store) Rename(rel, newName string) (Note, error) {
 	return Note{Rel: candidate, Title: base, Group: group}, nil
 }
 
-// Delete 把笔记移到备份目录（不做不可恢复删除）。
+// Delete 删除一篇笔记。
+//
+// backupRoot 非空：移到 <backupRoot>/notes/<时间戳>/ 下（软删除，可手动找回，不是回收站）。
+// backupRoot 为空：直接删文件（彻底删除，不可恢复）。
 func (s *Store) Delete(rel, backupRoot string) error {
 	path, err := s.path(rel)
 	if err != nil {
 		return err
+	}
+	if backupRoot == "" {
+		if err := os.Remove(path); err != nil {
+			return fmt.Errorf("删除笔记失败: %w", err)
+		}
+		return nil
 	}
 	destDir := filepath.Join(backupRoot, "notes", time.Now().Format("20060102-150405"))
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
@@ -466,6 +475,22 @@ func (s *Store) DeleteGroup(path string) error {
 		return errors.New("目录名不能为空")
 	}
 	return s.moveTreeToBackup(clean)
+}
+
+// DeleteGroupHard 彻底删除整个目录（连同其中笔记），不进备份目录。
+func (s *Store) DeleteGroupHard(path string) error {
+	clean := cleanGroupPath(path)
+	if clean == "" {
+		return errors.New("目录名不能为空")
+	}
+	src := filepath.Join(s.root, filepath.FromSlash(clean))
+	if _, err := os.Stat(src); err != nil {
+		return fmt.Errorf("目录不存在: %w", err)
+	}
+	if err := os.RemoveAll(src); err != nil {
+		return fmt.Errorf("删除目录失败: %w", err)
+	}
+	return nil
 }
 
 // moveTreeToBackup 把 root 下的一段子树移进备份目录。

@@ -3,6 +3,7 @@ package lanchat
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // 消息文本里的表情标记语法：
@@ -120,4 +121,153 @@ func parseSegmentsWithMentions(text string, mentions *mentionMatcher) []segment 
 // hasStickerToken 报告文本里是否含表情包标记（用于会话摘要）。
 func hasStickerToken(text string) bool {
 	return strings.Contains(text, "["+stickerTokenPrefix)
+}
+
+// ---------- 链接 ----------
+
+// textPart 是消息正文里的一段：普通文本，或者一段可以点开的链接。
+type textPart struct {
+	Text string
+	Link bool
+}
+
+// linkNeedles 是能识别的链接前缀。https 在 http 之前：前缀匹配取「最靠前且最长」，
+// 顺序只影响同一位置上的取舍。
+var linkNeedles = []string{"https://", "http://", "www."}
+
+// splitLinkParts 把纯文本切成「文本 / 链接」片段。
+//
+// 只认 http:// https:// 与 www.（大小写不敏感）；认不出的东西原样留在文本里，
+// 与「未命中清单就当普通文本」的既有约定一致。链接到空白处结束，句尾标点不算进去。
+func splitLinkParts(text string) []textPart {
+	if text == "" {
+		return nil
+	}
+	lower := strings.ToLower(text)
+	var out []textPart
+	for cursor := 0; cursor < len(text); {
+		start := nextLinkStart(lower, cursor)
+		if start < 0 {
+			out = append(out, textPart{Text: text[cursor:]})
+			break
+		}
+		if start > cursor {
+			out = append(out, textPart{Text: text[cursor:start]})
+		}
+		end := linkEnd(text, start)
+		out = append(out, textPart{Text: text[start:end], Link: true})
+		cursor = end
+	}
+	return out
+}
+
+// nextLinkStart 从 from 起找下一个链接开头；找不到返回 -1。
+func nextLinkStart(lower string, from int) int {
+	best := -1
+	for _, needle := range linkNeedles {
+		idx := strings.Index(lower[from:], needle)
+		if idx < 0 {
+			continue
+		}
+		idx += from
+		if !linkStartOK(lower, idx) {
+			// 这个前缀不成立，从它后面继续找同一个前缀。
+			next := nextLinkStartAt(lower, idx+len(needle), needle)
+			if next < 0 {
+				continue
+			}
+			idx = next
+		}
+		if best < 0 || idx < best {
+			best = idx
+		}
+	}
+	return best
+}
+
+// nextLinkStartAt 从 from 起找 needle，跳过前面一个字符不是边界的那些。
+func nextLinkStartAt(lower string, from int, needle string) int {
+	for from < len(lower) {
+		idx := strings.Index(lower[from:], needle)
+		if idx < 0 {
+			return -1
+		}
+		idx += from
+		if linkStartOK(lower, idx) {
+			return idx
+		}
+		from = idx + len(needle)
+	}
+	return -1
+}
+
+// linkStartOK 判断 idx 处的前缀是不是真的链接开头：前面不能是字母、数字、点或下划线，
+// 否则 `xwww.a.com` 里的 `www.` 也会被当成链接。
+func linkStartOK(lower string, idx int) bool {
+	if idx == 0 {
+		return true
+	}
+	prev := lower[idx-1]
+	if (prev >= 'a' && prev <= 'z') || (prev >= '0' && prev <= '9') || prev == '.' || prev == '_' || prev == '-' {
+		return false
+	}
+	return true
+}
+
+// linkEnd 返回链接结尾的字节下标（不含）：到空白为止，再剔掉句尾标点与落单的右括号。
+func linkEnd(text string, start int) int {
+	end := len(text)
+	for i := start; i < len(text); i++ {
+		if isLinkBreak(text[i]) {
+			end = i
+			break
+		}
+	}
+	return trimLinkTrail(text[start:end]) + start
+}
+
+// isLinkBreak 报告某个字节是否终止链接：空白、引号尖括号与控制字符。
+func isLinkBreak(b byte) bool {
+	switch b {
+	case ' ', '\t', '\n', '\r', '"', '\'', '<', '>', '`':
+		return true
+	}
+	return b < 0x20
+}
+
+// trimLinkTrail 剔除链接末尾的句读标点，返回链接本身的字节长度。
+//
+// 右括号单独处理：链接里左括号比右括号多时，末尾的 `)` 属于链接（维基百科那种
+// `..._(disambiguation)`），否则才算句子的括号。
+func trimLinkTrail(link string) int {
+	end := len(link)
+	for end > 0 {
+		r, size := utf8.DecodeLastRuneInString(link[:end])
+		if !isLinkTrailRune(r) {
+			break
+		}
+		if r == ')' && strings.Count(link[:end], "(") >= strings.Count(link[:end], ")") {
+			break
+		}
+		end -= size
+	}
+	return end
+}
+
+// isLinkTrailRune 报告一个字符是不是「句尾标点」：出现在链接末尾时不属于链接。
+func isLinkTrailRune(r rune) bool {
+	switch r {
+	case '.', ',', ';', ':', '!', '?', '\'', '"',
+		'，', '。', '；', '：', '！', '？', '、', '）', '】', '》', '」', '』', '”', '’', ')', ']', '}':
+		return true
+	}
+	return false
+}
+
+// linkURL 把界面上的链接文本换成交给浏览器的 URL：`www.` 补上 https://。
+func linkURL(text string) string {
+	if strings.HasPrefix(strings.ToLower(text), "www.") {
+		return "https://" + text
+	}
+	return text
 }

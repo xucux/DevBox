@@ -111,11 +111,14 @@ func Boot(o Options) error {
 
 	// 已实现的页面在这里注册；没注册的仍然是「建设中」占位。
 	views := make(map[string]shell.View, 4)
+	// notesStore 留在外层：聊天页的「发送笔记」需要只读地列目录/读正文。
+	var notesStore *notes.Store
 	if store, storeErr := notes.NewStore(o.Paths.Notes); storeErr != nil {
 		if o.Logger != nil {
 			o.Logger.Warn("笔记目录不可用", "err", storeErr)
 		}
 	} else {
+		notesStore = store
 		notesFeature := notes.New(notes.Deps{
 			Store:      store,
 			I18n:       i18n,
@@ -187,8 +190,14 @@ func Boot(o Options) error {
 			_ = lanchatDB.Close()
 		}
 	}()
+	// 聊天页只读笔记库：写入统一走 handoff（笔记页的 Receive 会建好新笔记）。
+	var noteSource lanchat.NoteSource
+	if notesStore != nil {
+		noteSource = lanchatNotesSource{store: notesStore}
+	}
 	lanchatFeature := lanchat.New(lanchat.Deps{
 		I18n:         i18n,
+		Notes:        noteSource,
 		Paths:        o.Paths,
 		DB:           lanchatDB,
 		Log:          o.Logger,
@@ -526,7 +535,11 @@ func Boot(o Options) error {
 			}
 		}
 
-		opened, openErr := ui.OpenWindow(application, cfg, ui.PageConfig{View: sh.View, Theme: sh.Theme()})
+		opened, openErr := ui.OpenWindow(application, cfg, ui.PageConfig{
+			View:     sh.View,
+			Theme:    sh.Theme(),
+			EditMenu: editMenuLabels(i18n),
+		})
 		if openErr != nil {
 			return openErr
 		}
@@ -536,7 +549,7 @@ func Boot(o Options) error {
 			win.Hide()
 		}
 
-		openPanel(application, panel, sh, mini, &panelWin, o, &invalidator, togglePanel)
+		openPanel(application, panel, sh, i18n, mini, &panelWin, o, &invalidator, togglePanel)
 
 		// 窗口就绪后再接管剪贴板：先收录当前内容，再订阅变化（回调线程未定义，
 		// 内部会 Post 回窗口线程）。
@@ -613,6 +626,29 @@ func Boot(o Options) error {
 	})
 }
 
+// lanchatNotesSource 把笔记库只读地接给聊天页。
+//
+// 只做「列目录 / 读正文」：写入由聊天页 handoff 到笔记页完成（新建 + 打开），
+// 这样两个 feature 之间不需要互相 import。
+type lanchatNotesSource struct{ store *notes.Store }
+
+func (s lanchatNotesSource) ListNotes() ([]lanchat.NoteRef, error) {
+	items, err := s.store.List()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]lanchat.NoteRef, 0, len(items))
+	for _, item := range items {
+		out = append(out, lanchat.NoteRef{Rel: item.Rel, Title: item.Title, Group: item.Group})
+	}
+	return out, nil
+}
+
+func (s lanchatNotesSource) ReadNote(rel string) (string, error) {
+	body, _, err := s.store.Read(rel)
+	return body, err
+}
+
 // openPanel 创建迷你面板窗口并注册全局快捷键 Ctrl+Alt+N。
 //
 // 面板是「逐像素透明 + 无系统标题栏」的窗口：纸面透明度由页面自己画，
@@ -621,6 +657,7 @@ func openPanel(
 	application *vivaapp.Application,
 	panel *sticky.Panel,
 	sh *shell.Shell,
+	i18n *kit.I18n,
 	mini core.MiniPanelConfig,
 	target **vivaapp.Window,
 	o Options,
@@ -648,6 +685,7 @@ func openPanel(
 		View:       panel.View,
 		Theme:      sh.Theme(),
 		Background: &transparent,
+		EditMenu:   editMenuLabels(i18n),
 	})
 	if err != nil {
 		if o.Logger != nil {
@@ -725,6 +763,22 @@ func savePanelFrame(o Options, w *vivaapp.Window) {
 
 // windowConfig 是主窗口配置：自绘标题栏让窗口栏颜色随主题变化，
 // 窗口按钮的配色与无障碍名也每帧从当前主题读取。
+// editMenuLabels 是文本框与「可选中文本」区域右键菜单的词。
+//
+// 不配就是框架的英文默认词（Cut / Copy / Paste / Select All），
+// 而聊天消息区的文本选择区正是靠这份词表出右键菜单。
+func editMenuLabels(i18n *kit.I18n) *ui.EditMenuLabels {
+	if i18n == nil {
+		return nil
+	}
+	return &ui.EditMenuLabels{
+		Cut:       i18n.T("common.cut"),
+		Copy:      i18n.T("common.copy"),
+		Paste:     i18n.T("common.paste"),
+		SelectAll: i18n.T("common.selectAll"),
+	}
+}
+
 func windowConfig(sh *shell.Shell, i18n *kit.I18n) vivaapp.Config {
 	theme := *sh.Theme()
 	return vivaapp.Config{

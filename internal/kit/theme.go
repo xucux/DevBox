@@ -156,6 +156,13 @@ func Build(id ThemeID, dark bool) gfx.Theme {
 		theme.Metrics.RadiusControl = p.radius
 	}
 
+	// 弹窗内边距是框架写死的 Metrics.PadSurface + Metrics.GapItem（默认 16+8=24），
+	// 浮层默认也是 PadSurface。桌面工具里这套尺寸偏空：一个只有两行字的确认弹窗
+	// 四周各 24px，看起来「框大内容小」。统一收紧一档（弹窗 19、浮层 13），
+	// 页面级留白仍由 kit.PagePad 单独控制，不受影响。
+	theme.Metrics.PadSurface = 13
+	theme.Metrics.GapItem = 6
+
 	// 框架把 Background 当作 TextArea/编辑器以及 Outline 按钮的默认填充色，
 	// 所以给 card（近白）而不是内容区的 page：编辑器与按钮保持「纸面」，
 	// 内容区由 shell 用 PageSurface 单独铺色。
@@ -340,6 +347,19 @@ func BubbleShadow(theme gfx.Theme) gfx.ShadowLevel {
 
 // IsDark 判断一套主题是不是深色（按背景亮度，不依赖调用方记住模式）。
 func IsDark(theme gfx.Theme) bool { return relativeLuminance(theme.Background) < 0.5 }
+
+// LinkColor 返回正文里链接的颜色。
+//
+// 不用主题 Primary：那是品牌色（暖橙 / 橄榄绿 / 粉紫），和 @ 提及撞色，
+// 链接也就失去了「这是能点开的网址」这一层约定俗成的蓝。深色下提亮一档，
+// 保证在气泡底色上仍有 4.5:1 以上的对比度。
+func LinkColor(theme gfx.Theme) gfx.Color {
+	if IsDark(theme) {
+		return gfx.RGB24(0x7FB0FF)
+	}
+	return gfx.RGB24(0x1A5FD0)
+}
+
 
 // StoneColors 返回棋类对弈双方的棋子填色与描边。
 //

@@ -176,6 +176,7 @@ func (e *Engine) registerConn(pc *peerConn, remote helloMsg) {
 
 func (e *Engine) applyRemoteLocked(p *peer, remote helloMsg) {
 	p.info.Nick = remote.Nick
+	p.info.Signature = remote.Signature
 	p.info.AvatarVer = remote.AvatarVer
 	p.info.Role = remote.Role
 	p.info.Epoch = remote.Epoch
@@ -378,10 +379,12 @@ func (e *Engine) handleHeartbeat(pc *peerConn, msg heartbeatMsg) {
 	}
 	changed := p.info.Role != msg.Role ||
 		p.info.Nick != msg.Nick ||
+		p.info.Signature != msg.Signature ||
 		p.info.AvatarVer != msg.AvatarVer ||
 		p.info.Anonymous != msg.Anonymous ||
 		p.info.Invisible != msg.Invisible
 	p.info.Nick = msg.Nick
+	p.info.Signature = msg.Signature
 	p.info.AvatarVer = msg.AvatarVer
 	p.info.Role = msg.Role
 	p.info.Epoch = msg.Epoch
@@ -433,15 +436,17 @@ func (e *Engine) hello() helloMsg {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	nick := e.cfg.Nickname
+	signature := e.cfg.Signature
 	avatarVer := e.avatarVer
 	if e.cfg.Visibility == VisibilityAnonymous {
-		nick = ""
+		nick, signature = "", ""
 		avatarVer = 0
 	}
 	return helloMsg{
 		NodeID:    e.ident.NodeID,
 		Nick:      nick,
 		AvatarVer: avatarVer,
+		Signature: signature,
 		Role:      e.role,
 		Epoch:     e.epoch,
 		TCPPort:   e.tcpPort,
@@ -456,15 +461,17 @@ func (e *Engine) heartbeat() heartbeatMsg {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	nick := e.cfg.Nickname
+	signature := e.cfg.Signature
 	avatarVer := e.avatarVer
 	if e.cfg.Visibility == VisibilityAnonymous {
-		nick = ""
+		nick, signature = "", ""
 		avatarVer = 0
 	}
 	return heartbeatMsg{
 		NodeID:    e.ident.NodeID,
 		Nick:      nick,
 		AvatarVer: avatarVer,
+		Signature: signature,
 		Role:      e.role,
 		Epoch:     e.epoch,
 		TCPPort:   e.tcpPort,

@@ -92,11 +92,13 @@ type Feature struct {
 	moveSelected int
 	moveErr      string
 
-	// 删除确认弹窗：笔记或目录（目录连其中的笔记一起进备份）。
+	// 删除确认弹窗：笔记或目录（目录连其中的笔记一起处理）。
+	// confirmHard 是「彻底删除」：默认进备份目录（软删除），勾了就直接删、不可恢复。
 	confirmOpen   bool
 	confirmIsNote bool
 	confirmPath   string
 	confirmName   string
+	confirmHard   bool
 
 	// 代码块复制按钮的对勾态：最近复制的块序号与时刻。
 	codeCopiedIdx int
@@ -144,6 +146,20 @@ func (f *Feature) Receive(p handoff.Payload) error {
 	f.reload()
 	f.open(note.Rel)
 	return nil
+}
+
+// OnShow 每次切到笔记页时重扫一次目录。
+//
+// 外部改动（聊天里「保存到我的笔记」新建的文件、编辑器里手动存盘的 md）
+// 只有重扫才看得到；顺带把当前未落盘的草稿先存了，避免重扫覆盖编辑内容。
+func (f *Feature) OnShow() {
+	if !f.loaded {
+		return
+	}
+	if f.draft != f.saved {
+		f.flush()
+	}
+	f.reload()
 }
 
 // TopBar 隐藏外壳顶栏：笔记页自带左右分栏与标题。
@@ -976,23 +992,34 @@ func (f *Feature) openConfirmDelete(isNote bool, source string) {
 	} else {
 		f.confirmName = filepath.Base(filepath.FromSlash(source)) + "/"
 	}
+	// 每次都从「进备份」开始：上一次勾了彻底删除，不该影响下一次的默认选择。
+	f.confirmHard = false
 	f.confirmOpen = true
 }
 
-// applyConfirmDelete 执行删除（进备份目录）并刷新；active 失效时回落第一篇。
+// applyConfirmDelete 执行删除（默认进备份目录，勾了彻底删除就直接删）并刷新；
+// active 失效时回落第一篇。
 func (f *Feature) applyConfirmDelete() {
 	i18n := f.deps.I18n
 	wasActive := false
 	if f.confirmIsNote {
 		wasActive = f.active == f.confirmPath
-		if err := f.deps.Store.Delete(f.confirmPath, f.deps.Store.backupRoot()); err != nil {
+		backup := f.deps.Store.backupRoot()
+		if f.confirmHard {
+			backup = ""
+		}
+		if err := f.deps.Store.Delete(f.confirmPath, backup); err != nil {
 			f.toaster.Show(i18n.T("notes.deleteFailed")+": "+kit.Humanize(err), "", ui.ToastError)
 			return
 		}
 	} else {
 		group, _ := splitRel(f.active)
 		wasActive = group == f.confirmPath || strings.HasPrefix(group+"/", f.confirmPath+"/")
-		if err := f.deps.Store.DeleteGroup(f.confirmPath); err != nil {
+		removeGroup := f.deps.Store.DeleteGroup
+		if f.confirmHard {
+			removeGroup = f.deps.Store.DeleteGroupHard
+		}
+		if err := removeGroup(f.confirmPath); err != nil {
 			f.toaster.Show(i18n.T("notes.deleteFailed")+": "+kit.Humanize(err), "", ui.ToastError)
 			return
 		}
@@ -1109,11 +1136,20 @@ func (f *Feature) confirmDeleteDialog(c ui.C) {
 	if !f.confirmIsNote {
 		title = i18n.T("notes.deleteGroupTitle")
 	}
-	ui.Modal(c, &f.confirmOpen, title, ui.ModalSpec{Width: 460},
+	ui.Modal(c, &f.confirmOpen, title, ui.ModalSpec{Width: 420},
 		func() {
-			ui.Column(c).FillWidth().Gap(8).Children(func() {
+			ui.Column(c).FillWidth().Gap(6).Children(func() {
 				ui.Text(c, f.confirmName).FontSize(13).Bold()
-				ui.Text(c, i18n.T("notes.deleteHint")).FontSize(11).Muted()
+				// 文案要说清「不是回收站」：以前只写「可去备份目录找回」，
+				// 用户以为删完就没了，也找不到「恢复」按钮（见 fixdoc 同日条目）。
+				hint := i18n.T("notes.deleteHint")
+				if f.confirmHard {
+					hint = i18n.T("notes.deleteHardHint")
+				}
+				// 文案变长了（要讲清「不是回收站」），必须是可换行的段落，
+				// 否则 420 宽的弹窗里会被截断。
+				ui.Wrap(c, hint).FontSize(11).Muted()
+				ui.Checkbox(c, &f.confirmHard, i18n.T("notes.deleteHard"))
 			})
 		},
 		func() {

@@ -284,10 +284,12 @@ func (e *Engine) probeUDPPorts() []int {
 // discoveryMsgLocked 必须在持有读锁时调用。
 func (e *Engine) discoveryMsgLocked(kind string) discoveryMsg {
 	nick := e.cfg.Nickname
+	signature := e.cfg.Signature
 	anonymous := e.cfg.Visibility == VisibilityAnonymous
 	invisible := e.cfg.Visibility == VisibilityInvisible
 	if anonymous {
-		nick = ""
+		// 匿名模式连签名一起藏起来：签名常常写着真名或公司。
+		nick, signature = "", ""
 	}
 	h5Port := 0
 	if e.cfg.H5.Enabled {
@@ -298,6 +300,7 @@ func (e *Engine) discoveryMsgLocked(kind string) discoveryMsg {
 		Kind:      kind,
 		NodeID:    e.ident.NodeID,
 		Nick:      nick,
+		Signature: signature,
 		Role:      e.role,
 		Epoch:     e.epoch,
 		TCPPort:   e.tcpPort,
