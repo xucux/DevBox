@@ -25,11 +25,23 @@ const (
 var mentionAllNames = []string{"所有人", "全体成员", "everyone", "all"}
 
 // mentionCandidate 是一个可以 @ 的对象。
+//
+// Name 是候选列表的展示名（备注优先），Nick 是要写进正文的昵称——正文是跨端
+// 协议，备注只有本机认识，@备注 在对方端既不高亮、文本兜底也匹配不到。
 type mentionCandidate struct {
 	NodeID string
 	Name   string
+	Nick   string
 	All    bool
 	Online bool
+}
+
+// insertName 返回这个候选要写进正文的 @ 名字：昵称优先，未知昵称退回展示名。
+func (c mentionCandidate) insertName() string {
+	if c.Nick != "" {
+		return c.Nick
+	}
+	return c.Name
 }
 
 // mentionQuery 返回光标前正在输入的 @ 查询。
@@ -93,8 +105,10 @@ func rankMentionCandidates(all []mentionCandidate, query string) []mentionCandid
 			out = append(out, c)
 			continue
 		}
-		name := strings.ToLower(c.Name)
-		if strings.Contains(name, q) || strings.Contains(strings.ToLower(c.NodeID), q) {
+		// 备注与昵称都能命中：候选列表显示的是备注，但用户可能记得的是昵称。
+		if strings.Contains(strings.ToLower(c.Name), q) ||
+			strings.Contains(strings.ToLower(c.Nick), q) ||
+			strings.Contains(strings.ToLower(c.NodeID), q) {
 			out = append(out, c)
 		}
 	}
@@ -127,6 +141,21 @@ type mentionTarget struct {
 	Name   string
 	NodeID string
 	All    bool
+}
+
+// mentionInsertCandidates 把候选换算成「正文里实际会出现」的名字表：
+// 插入的是昵称，所以昵称是主条目；备注名也补一条同节点的条目——
+// 用户不点候选、手打 @备注 时同样能反查到节点。
+func mentionInsertCandidates(candidates []mentionCandidate) []mentionCandidate {
+	out := make([]mentionCandidate, 0, len(candidates)*2)
+	for _, c := range candidates {
+		name := c.insertName()
+		out = append(out, mentionCandidate{NodeID: c.NodeID, Name: name, All: c.All})
+		if c.NodeID != "" && c.Name != "" && c.Name != name {
+			out = append(out, mentionCandidate{NodeID: c.NodeID, Name: c.Name})
+		}
+	}
+	return out
 }
 
 // mentionTargets 把成员与「所有人」别名合成一张表，按名字长度降序——

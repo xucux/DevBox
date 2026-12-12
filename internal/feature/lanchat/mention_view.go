@@ -50,6 +50,23 @@ func (f *Feature) mentionAvailable(convID string) bool {
 	return ok && len(group.Members) > 0
 }
 
+// memberNick 返回成员的「昵称」——@ 插入正文用的名字。
+//
+// 备注只有本机认识，@备注 写进正文后：对方端的 @ 高亮匹配的是昵称表、
+// 文本兜底匹配的也是「我的昵称」，都落空。所以正文必须写昵称；
+// 昵称未知（离线、匿名）时退回展示名，至少不插入空串。
+func (f *Feature) memberNick(nodeID string) string {
+	if nodeID == f.ident.NodeID {
+		return strings.TrimSpace(f.displayNick())
+	}
+	if peer, ok := f.peerByID(nodeID); ok && !peer.Anonymous {
+		if nick := strings.TrimSpace(peer.Nick); nick != "" {
+			return nick
+		}
+	}
+	return f.memberLabel(nodeID)
+}
+
 // mentionMembersFor 返回某会话的候选：第一行固定是「所有人」，其余是在线优先的成员（不含自己）。
 func (f *Feature) mentionMembersFor(convID string) []mentionCandidate {
 	if !f.mentionAvailable(convID) {
@@ -75,6 +92,7 @@ func (f *Feature) mentionMembersFor(convID string) []mentionCandidate {
 		members = append(members, mentionCandidate{
 			NodeID: member,
 			Name:   name,
+			Nick:   strings.TrimSpace(f.memberNick(member)),
 			Online: f.memberOnline(member),
 		})
 	}
@@ -89,6 +107,8 @@ func (f *Feature) mentionMembersFor(convID string) []mentionCandidate {
 }
 
 // mentionMatcherFor 返回某个会话的成员名匹配表（切段渲染用）。
+//
+// 昵称与备注都收进表里：正文里的 @ 写的是昵称，但旧消息/手打 @备注 也要能高亮。
 func (f *Feature) mentionMatcherFor(convID string) *mentionMatcher {
 	if f.mentionCache == nil {
 		f.mentionCache = map[string]*mentionMatcher{}
@@ -99,7 +119,11 @@ func (f *Feature) mentionMatcherFor(convID string) *mentionMatcher {
 	var names []string
 	if group, ok := f.groupForConv(convID); ok {
 		for _, member := range group.Members {
-			names = append(names, f.memberLabel(member))
+			label := f.memberLabel(member)
+			names = append(names, label)
+			if nick := f.memberNick(member); nick != label {
+				names = append(names, nick)
+			}
 		}
 	}
 	m := newMentionMatcher(names, mentionAllNames)
@@ -134,7 +158,7 @@ func (f *Feature) mentionsFor(convID, text string) (ids []string, all bool) {
 	if strings.TrimSpace(text) == "" || GroupIDFromConv(convID) == "" {
 		return nil, false
 	}
-	targets := mentionTargets(f.mentionMembersFor(convID), mentionAllNames)
+	targets := mentionTargets(mentionInsertCandidates(f.mentionMembersFor(convID)), mentionAllNames)
 	// 面板选过的人按名字覆盖：同名成员只有面板记录能分辨出是哪一个。
 	for name, nodeID := range f.mentionPicked {
 		for i := range targets {
@@ -190,7 +214,8 @@ func (f *Feature) mentionPanel(c ui.C, anchor ui.Box) {
 	}
 }
 
-// mentionList 是候选行：头像/广播图标 + 昵称 + 在线状态。
+// mentionList 是候选行：头像/广播图标 + 展示名 + 昵称副行 + 在线状态。
+// 展示名是备注优先；备注与昵称不同时把昵称也摆出来，挑人时两个名字都对得上。
 func (f *Feature) mentionList(c ui.C) {
 	i18n := f.deps.I18n
 	theme := c.Theme()
@@ -206,7 +231,12 @@ func (f *Feature) mentionList(c ui.C) {
 			} else {
 				f.avatarBadge(cc, target.NodeID, target.Name, 20)
 			}
-			ui.Text(cc, target.Name).FontSize(12).Grow(1).Ellipsis()
+			ui.Column(cc).Grow(1).Gap(1).Children(func() {
+				ui.Text(cc, target.Name).FontSize(12).Ellipsis()
+				if !target.All && target.Nick != "" && target.Nick != target.Name {
+					ui.Text(cc, target.Nick).FontSize(9).Muted().Ellipsis()
+				}
+			})
 			switch {
 			case target.All:
 				ui.Text(cc, i18n.T("lanchat.mention.allHint")).FontSize(9).Muted()
@@ -237,6 +267,9 @@ func (f *Feature) pickMentionAt(text string, point int) {
 }
 
 // applyMention 把「@查询串」替换成「@昵称 」，光标落在空格之后。
+//
+// 正文写昵称而不是备注：正文是跨端协议，备注只有本机认识。
+// mentionPicked 记的是「插入名 → 节点」，发送时据此分辨同名成员。
 func (f *Feature) applyMention(target mentionCandidate) {
 	ed := f.input.GetEditor()
 	if ed == nil {
@@ -249,7 +282,7 @@ func (f *Feature) applyMention(target mentionCandidate) {
 		f.mentionOpen = false
 		return
 	}
-	insert := "@" + target.Name + " "
+	insert := "@" + target.insertName() + " "
 	merged := text[:start] + insert + text[end:]
 	f.setInputText(merged)
 	if ed = f.input.GetEditor(); ed != nil {
@@ -260,7 +293,7 @@ func (f *Feature) applyMention(target mentionCandidate) {
 		if f.mentionPicked == nil {
 			f.mentionPicked = map[string]string{}
 		}
-		f.mentionPicked[target.Name] = target.NodeID
+		f.mentionPicked[target.insertName()] = target.NodeID
 	}
 	f.mentionOpen = false
 	f.invalidate()

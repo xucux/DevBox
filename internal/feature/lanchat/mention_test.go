@@ -385,3 +385,66 @@ func TestPickMentionAtChoosesInsteadOfSending(t *testing.T) {
 		t.Fatal("选完人浮层应该关掉")
 	}
 }
+
+// TestMentionInsertsNickNotAlias 验证 @ 的名字语义：
+// 成员备注「老王」、昵称「阿旺」——候选显示备注，正文插入昵称；
+// 发送反查 @昵称 与 @备注 都能落到同一个节点；渲染匹配表两个名字都高亮。
+func TestMentionInsertsNickNotAlias(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := New(Deps{I18n: i18n})
+	f.ident = Identity{NodeID: "self"}
+	f.cfg = DefaultConfig()
+	f.cfg.Enabled = false
+	f.cfg.Aliases = map[string]string{"wang-node": "老王"}
+
+	// 引擎未启动时 peer 快照为空：memberNick 回退到展示名（备注），
+	// 至少保证插入的名字非空。
+	if got := f.memberNick("wang-node"); got != f.memberLabel("wang-node") {
+		t.Fatalf("memberNick fallback = %q, want %q", got, f.memberLabel("wang-node"))
+	}
+
+	wang := mentionCandidate{NodeID: "wang-node", Name: "老王", Nick: "阿旺"}
+	if inserted := wang.insertName(); inserted != "阿旺" {
+		t.Fatalf("insertName = %q, want 阿旺", inserted)
+	}
+
+	// 发送反查表：昵称是主条目，备注补一条同节点条目。
+	targets := mentionTargets(mentionInsertCandidates([]mentionCandidate{wang}), mentionAllNames)
+	if ids, _ := collectMentions("hi @阿旺 在吗", "self", targets); len(ids) != 1 || ids[0] != "wang-node" {
+		t.Fatalf("mentions by nick = %+v", ids)
+	}
+	if ids, _ := collectMentions("@老王 收到", "self", targets); len(ids) != 1 || ids[0] != "wang-node" {
+		t.Fatalf("mentions by alias = %+v", ids)
+	}
+
+	// 渲染匹配表：昵称与备注都要能切段高亮。
+	matcher := newMentionMatcher([]string{"老王", "阿旺"}, mentionAllNames)
+	if _, ok := matcher.at([]rune("阿旺"), 0); !ok {
+		t.Fatal("matcher should hit nick")
+	}
+	if _, ok := matcher.at([]rune("老王"), 0); !ok {
+		t.Fatal("matcher should hit alias")
+	}
+
+	// applyMention 插入昵称，picked 按插入名记录节点。
+	f.setInputText("hi @")
+	f.mentionStart, f.mentionEnd = len("hi "), len("hi @")
+	f.applyMention(wang)
+	if got := f.inputText(); got != "hi @阿旺 " {
+		t.Fatalf("text = %q, want hi @阿旺 ", got)
+	}
+	if f.mentionPicked["阿旺"] != "wang-node" {
+		t.Fatalf("picked = %+v", f.mentionPicked)
+	}
+
+	// 候选检索：昵称与备注都要能命中。
+	candidates := []mentionCandidate{wang}
+	for _, q := range []string{"阿旺", "老王"} {
+		if rows := rankMentionCandidates(candidates, q); len(rows) != 1 {
+			t.Fatalf("search %q = %+v", q, rows)
+		}
+	}
+}
