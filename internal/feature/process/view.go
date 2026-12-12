@@ -35,6 +35,8 @@ type Deps struct {
 	I18n *kit.I18n
 	// Invalidate 请求重绘；可为 nil（测试）。
 	Invalidate func()
+	// RelaunchElevated 请求以管理员身份重启；nil 表示平台不支持或已在提权（测试）。
+	RelaunchElevated func()
 }
 
 // Feature 是进程页。所有字段只在窗口线程读写。
@@ -49,10 +51,12 @@ type Feature struct {
 	rows     []platform.Process // 过滤 + 排序后的结果
 	cpu      map[uint32]float64
 	prev     sample
-	loaded   bool
-	loading  bool
-	loadErr  string
+	loaded    bool
+	loading   bool
+	loadErr   string
 	actionErr string
+	// actionPermission 表示 actionErr 是权限不足导致的，页面会补一个提权入口。
+	actionPermission bool
 
 	// toaster 是操作反馈（已结束进程…）；notice 是错误条的开关状态。
 	toaster ui.Toaster
@@ -77,12 +81,14 @@ type Feature struct {
 	confirmPath string
 
 	// 文件占用查询（filelock.go）。
-	lockPath   string
-	lockState  lockState
-	lockUsers  []platform.FileUser
-	lockErr    string
-	lockTable  ui.TableState
-	lockFlag   atomic.Bool
+	lockPath  string
+	lockState lockState
+	lockUsers []platform.FileUser
+	lockErr   string
+	// lockPermission 表示 lockErr 是权限不足导致的，页面会补一个提权入口。
+	lockPermission bool
+	lockTable      ui.TableState
+	lockFlag       atomic.Bool
 }
 
 // New 构造进程页。
@@ -206,6 +212,22 @@ func (f *Feature) listView(c ui.C) {
 func (f *Feature) notices(c ui.C) {
 	f.errorBar(c, &f.loadErr)
 	f.errorBar(c, &f.actionErr)
+	if f.actionPermission {
+		f.elevateButton(c)
+	}
+}
+
+// elevateButton 画「以管理员身份重启」：权限不足时给一条出路，
+// 而不是只提示「请以管理员身份运行」让用户自己关掉程序重开。
+func (f *Feature) elevateButton(c ui.C) {
+	if f.deps.RelaunchElevated == nil {
+		return
+	}
+	ui.Row(c).FillWidth().PadX(kit.PagePad).PadTop(6).Items(ui.Center).Children(func() {
+		if ui.Button(c, f.deps.I18n.T("process.relaunchElevated")).Outline().Clicked() {
+			f.deps.RelaunchElevated()
+		}
+	})
 }
 
 // errorBar 画一条错误：给人话，并给「复制详情」——原始错误报给开发者时需要原文。
@@ -323,9 +345,11 @@ func (f *Feature) doKill(pid uint32, force bool) {
 				// 权限不足时补一句「怎么做」，只说「失败」帮不上忙。
 				if isPermission(err) {
 					f.actionErr = f.deps.I18n.T("process.needAdmin")
+					f.actionPermission = true
 				}
 			} else {
 				f.actionErr = ""
+				f.actionPermission = false
 				f.toaster.Show(f.deps.I18n.Tf("process.killed", "pid", fmt.Sprintf("%d", pid)), "", ui.ToastSuccess)
 			}
 			f.refresh()

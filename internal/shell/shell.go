@@ -74,6 +74,11 @@ type Deps struct {
 	// ToggleMiniPanel 显示/收起迷你便签面板；为 nil 时标题栏不画该按钮
 	// （测试或平台建不出面板窗口时）。由 app.Boot 注入，外壳只管点击。
 	ToggleMiniPanel func()
+	// Elevated 表示当前进程已经是管理员；为真时不再显示「以管理员身份重启」。
+	Elevated bool
+	// RelaunchElevated 请求以管理员身份重启（内部弹系统确认框并异步拉起副本）；
+	// 为 nil 时（测试）设置页不画该入口。
+	RelaunchElevated func()
 }
 
 // View 是内容区页面。feature 实现它即可注册到外壳；用接口而不是裸函数，
@@ -122,6 +127,10 @@ type Shell struct {
 	// 开机自启：状态以系统为准，写入失败时回滚并保留原因。
 	autoStart    bool
 	autoStartErr string
+
+	// 提权重启：等待系统确认框期间按钮置灰；失败原因留在设置页。
+	elevatePending bool
+	elevateErr     string
 
 	// 版本历史：列表数据来自内嵌 JSON，弹窗开关与当前条目是纯界面状态。
 	history     []core.VersionEntry

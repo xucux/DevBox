@@ -21,6 +21,7 @@ import (
 	"github.com/vivaui/viva/ui"
 
 	"github.com/xucux/devbox/internal/kit"
+	"github.com/xucux/devbox/internal/platform"
 )
 
 // shot 把当前帧写成 PNG。
@@ -53,7 +54,7 @@ func TestRenderProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	theme := kit.Build(kit.ThemeDeepSeek, true)
-	feature := New(Deps{I18n: i18n})
+	feature := New(Deps{I18n: i18n, RelaunchElevated: func() {}})
 	feature.refresh() // 同步枚举一次（测试里 post 直接执行）
 
 	page := ui.NewPage(ui.PageConfig{View: feature.View, Theme: &theme})
@@ -101,4 +102,14 @@ func TestRenderProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	shot(t, session, "process-filelock.png")
+
+	// 权限不足的状态：错误条 + 「以管理员身份重启」入口。直接摆状态，
+	// 不依赖本机恰好撞上受限路径。
+	feature.lockState = lockFailed
+	feature.lockErr = kit.Humanize(platform.ErrPermission)
+	feature.lockPermission = true
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	shot(t, session, "process-filelock-permission.png")
 }

@@ -48,6 +48,9 @@ func (f *Feature) fileLockView(c ui.C) {
 	ui.Text(c, i18n.T("process.lockHint")).FontSize(11).Muted().PadX(kit.PagePad)
 
 	f.errorBar(c, &f.lockErr)
+	if f.lockPermission {
+		f.elevateButton(c)
+	}
 
 	switch f.lockState {
 	case lockBusy:
@@ -88,6 +91,7 @@ func (f *Feature) fileLockView(c ui.C) {
 func (f *Feature) lookupLocks() {
 	path := strings.TrimSpace(f.lockPath)
 	f.lockErr = ""
+	f.lockPermission = false
 	if path == "" {
 		f.lockState = lockIdle
 		f.lockUsers = nil
@@ -108,6 +112,9 @@ func (f *Feature) lookupLocks() {
 						f.lockErr = f.deps.I18n.Tf("process.pathNotFound", "path", path)
 					} else {
 						f.lockErr = kit.Humanize(err)
+						// Restart Manager 在受限路径上会报「没有权限」，
+						// 这类失败换个管理员进程就能查，页面直接给提权入口。
+						f.lockPermission = isPermission(err)
 					}
 				} else {
 					f.lockState = lockDone

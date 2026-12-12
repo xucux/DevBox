@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -213,6 +214,53 @@ func (s *Shell) generalPane(c ui.C) {
 		ui.Text(c, i18n.Tf("settings.autostartFailed", "err", s.autoStartErr)).
 			FontSize(11).Color(theme.Danger).PadTop(8)
 	}
+
+	s.elevateRow(c)
+}
+
+// elevateRow 画「以管理员身份重启」：只有平台支持且当前不是管理员时才出现。
+//
+// 提权是另一个进程（系统确认框同意后启动副本），所以这里只负责发请求；
+// 当前实例由 app.Boot 在副本起来后结束。
+func (s *Shell) elevateRow(c ui.C) {
+	if !s.deps.Caps.ElevatedLaunch || s.deps.RelaunchElevated == nil {
+		return
+	}
+	i18n := s.deps.I18n
+	theme := c.Theme()
+
+	ui.Row(c).FillWidth().Items(ui.Center).Gap(12).PadTop(8).Children(func() {
+		ui.Column(c).Grow(1).Gap(2).Children(func() {
+			ui.Text(c, i18n.T("settings.elevate")).FontSize(13)
+			ui.Wrap(c, i18n.T("settings.elevateHint")).FontSize(11).Muted()
+		})
+		if s.deps.Elevated {
+			ui.Text(c, i18n.T("settings.elevatedAlready")).FontSize(11).Muted()
+			return
+		}
+		if ui.Button(c, i18n.T("settings.elevateAction")).Outline().
+			Disabled(s.elevatePending).Clicked() {
+			s.elevatePending = true
+			s.deps.RelaunchElevated()
+		}
+	})
+	if s.elevateErr != "" {
+		ui.Text(c, i18n.Tf("settings.elevateFailed", "err", s.elevateErr)).
+			FontSize(11).Color(theme.Danger)
+	}
+}
+
+// SetElevateError 记录「以管理员身份重启」的结果（由 app.Boot 在窗口线程调用）。
+//
+// 用户拒绝系统确认框不算失败：viva 把它报成 ErrElevationDeclined，是选择而不是错误。
+func (s *Shell) SetElevateError(err error) {
+	s.elevatePending = false
+	if err == nil || errors.Is(err, vivaapp.ErrElevationDeclined) {
+		s.elevateErr = ""
+	} else {
+		s.elevateErr = kit.Humanize(err)
+	}
+	s.invalidate()
 }
 
 // applyAutoStart 把开关写进系统；失败时回滚到 previous 并记下错误。

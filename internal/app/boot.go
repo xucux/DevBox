@@ -35,6 +35,7 @@ import (
 	kitbackup "github.com/xucux/devbox/internal/kit/backup"
 	"github.com/xucux/devbox/internal/platform"
 	"github.com/xucux/devbox/internal/platform/caps"
+	"github.com/xucux/devbox/internal/platform/elevate"
 	"github.com/xucux/devbox/internal/shell"
 )
 
@@ -66,6 +67,13 @@ func Boot(o Options) error {
 	var win, panelWin *vivaapp.Window
 	// windowActive 跟踪主窗口是否在前台；聊天提醒与自动已读都依赖它。
 	var windowActive atomic.Bool
+
+	// 提权重启：requestElevate 是界面能调用的入口，quitApp 在事件循环就绪后
+	// 才赋值（UAC 同意后要结束当前实例，把运行权交给管理员副本）。
+	// elevating 防重复点击：系统确认框可能要等好几秒。
+	var elevating atomic.Bool
+	var quitApp func()
+	var requestElevate func()
 
 	kit.SetFilePickerInvalidator(func() { invalidator.Invalidate() })
 	kit.SetFilePickerLabels(kit.FilePickerLabels{
@@ -225,6 +233,12 @@ func Boot(o Options) error {
 	processFeature := process.New(process.Deps{
 		I18n:       i18n,
 		Invalidate: func() { invalidator.Invalidate() },
+		// 权限不足时页面直接给「以管理员身份重启」按钮。
+		RelaunchElevated: func() {
+			if requestElevate != nil {
+				requestElevate()
+			}
+		},
 	})
 	views["process"] = processFeature
 	handoff.RegisterNamed("process", processFeature, "process.tab.fileLock")
@@ -357,6 +371,13 @@ func Boot(o Options) error {
 		Invalidate:     invalidator.Invalidate,
 		AutoStart:      autoStart,
 		AutoStartErr:   autoStartErrText,
+		// 已提权时不再显示「以管理员身份重启」；提权入口由 requestElevate 实现。
+		Elevated: o.Caps.ElevatedLaunch && elevate.Running(),
+		RelaunchElevated: func() {
+			if requestElevate != nil {
+				requestElevate()
+			}
+		},
 		ToggleMiniPanel: func() {
 			// 面板没建出来（平台不支持/创建失败）时保持空操作。
 			if togglePanel != nil {
@@ -437,6 +458,38 @@ func Boot(o Options) error {
 
 	handoff.SetNavigate(sh.Activate)
 
+	// requestElevate 在后台线程里要 UAC 并拉起提权副本：
+	//   - 先释放单实例端口，否则副本启动时会把自己当成第二实例直接退出；
+	//   - 用户拒绝（ErrElevationDeclined）时抢回端口，界面照常可用；
+	//   - 副本起来了就结束自己：两个进程同时写配置与数据库会互相锁死。
+	requestElevate = func() {
+		if !elevate.Supported() || elevate.Running() {
+			return
+		}
+		if !elevating.CompareAndSwap(false, true) {
+			return
+		}
+		go func() {
+			_ = o.Instance.Close()
+			err := elevate.Restart()
+			if err != nil {
+				elevating.Store(false)
+				_ = o.Instance.Reacquire()
+				if o.Logger != nil {
+					o.Logger.Warn("以管理员身份重启失败", "err", err)
+				}
+				invalidator.Post(func() { sh.SetElevateError(err) })
+				return
+			}
+			if o.Logger != nil {
+				o.Logger.Info("已启动管理员副本，当前实例退出")
+			}
+			if quitApp != nil {
+				quitApp()
+			}
+		}()
+	}
+
 	// togglePanel 在窗口线程上跑：隐藏前记下位置（D-06），显示时恢复置顶。
 	togglePanel = func() {
 		if panelWin == nil {
@@ -452,6 +505,9 @@ func Boot(o Options) error {
 	}
 
 	return vivaapp.RunApplication(func(application *vivaapp.Application) error {
+		// 提权副本起来后由它接管：Quit 会关掉所有窗口并让 RunApplication 返回，
+		// 各 defer 负责关数据库、释放单实例端口。
+		quitApp = application.Quit
 		cfg := windowConfig(sh, i18n)
 		cfg.Invalidator = &invalidator
 		cfg.OnActivate = func() {

@@ -116,8 +116,10 @@ func openShell(t *testing.T, themeID kit.ThemeID, dark bool) *headless.Session {
 		Mode:       modeOf(dark),
 		SystemDark: dark,
 		Caps:       caps.Caps{MultiWindow: true, TransparentWindow: true, ElevatedLaunch: true},
-		Version:    "0.1.4",
-		OS:         "windows",
+		// 提权入口与真实装配一致：截图要能看到「以管理员身份重启」，否则目检会漏。
+		RelaunchElevated: func() {},
+		Version:          "0.1.4",
+		OS:               "windows",
 		// 真实装配里由 app.Boot 注入；截图里也要在，否则顶栏少一颗按钮，目检会漏。
 		ToggleMiniPanel: func() {},
 		VersionHistory: []core.VersionEntry{
