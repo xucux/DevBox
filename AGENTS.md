@@ -128,6 +128,15 @@ DevBox/
     链接识别这类「按光标位置改文本」的功能，一律「读到 rune 下标 → 先换算成字节再切片 →
     写回前把字节位置换算回 rune」（`lanchat.mention.go` 的 `byteIndex` 与 `applyMention`）。
     另外 `Field.SetText` 会把光标放到末尾，需要保留位置时必须在它之后显式 `MoveTo`。
+19. **`ui.Box` 不许进 model 字段，也不许跨帧传给 goroutine**：它只是「这一次绘制里第 i 个节点」的句柄，
+    框架在 `Frame.Begin` 就把 `gen++` 了，下一帧读它要么 panic（`Box is used after its paint`）、
+    要么拿到的矩形是零值（`Rect` 是布局阶段写的，声明阶段还没量）。
+    更关键的是 `go tool viva vet ./...` 会把它判为 `kept-context` 直接退出码 1——
+    这条检查在 CI 的 Windows / Linux / macOS 三条 job 上都跑，本地不跑 vet 就只会在 CI 上炸。
+    正确做法：**要在元素自己的矩形上画东西，就挂 `Draw` / `DrawOver`**（`d.Rect` 是这一帧布局后的真实矩形，
+    且处在元素的裁剪区内）；只是「把 Box 传下去用一次」，就作为**参数**传给同一次绘制的辅助函数
+    （如 `lanchat` 的 `menuAnchor *ui.Box`）。跨帧只留普通数据（`gfx.Rect`、`gfx.ID`、bool）——
+    `fixdoc/2026-12-12-祝福动画跨帧持有Box导致vet失败.md`。
 
 ---
 

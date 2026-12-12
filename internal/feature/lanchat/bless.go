@@ -92,11 +92,17 @@ func easeOutCubic(t float32) float32 {
 	return 1 - u*u*u
 }
 
-// blessAnimation 推进并绘制祝福动画；有动画在跑时逐帧请求重绘。
-func (f *Feature) blessAnimation(c ui.C) {
+// blessAnimation 推进祝福动画的排队与退场，返回本轮是否还有动画要画；
+// 有动画在跑时逐帧请求重绘。
+//
+// 这里只管时间线：画由消息列表的 DrawOver 完成（见 chatPane），因为动画要按
+// 列表矩形取中心，而列表的矩形只有布局完成后才量得到。列表的 ui.Box 不能存进
+// model 留到下一帧再量——Box 只属于声明它的那次绘制（viva vet: kept-context），
+// DrawOver 的 d.Rect 才是这一次布局的真实矩形。
+func (f *Feature) blessAnimation(c ui.C) bool {
 	canvas := c.Canvas()
 	if canvas == nil {
-		return
+		return false
 	}
 	now := canvas.Now()
 
@@ -122,22 +128,10 @@ func (f *Feature) blessAnimation(c ui.C) {
 	}
 	f.blessBursts = alive
 	if len(f.blessBursts) == 0 && len(f.blessPending) == 0 {
-		return
+		return false
 	}
 	canvas.RequestFrame()
-
-	bounds := f.msgBox.Rect()
-	if bounds.Width <= 0 || bounds.Height <= 0 {
-		bounds = c.Bounds()
-	}
-	if bounds.Width <= 0 || bounds.Height <= 0 {
-		return
-	}
-	ui.Overlay(c, ui.OverlaySpec{Band: ui.LayerPaneChrome, Bounds: bounds}).Children(func() {
-		ui.Slot(c).Fill().Draw(func(d *ui.DrawContext) {
-			f.drawBlessings(d, now)
-		})
-	})
+	return true
 }
 
 // liveBursts 数还占着名额的动画（含已排期但未到点的）。
@@ -152,8 +146,11 @@ func (f *Feature) liveBursts(now time.Duration) int {
 }
 
 // drawBlessings 在一次绘制里画出全部祝福动画。
+//
+// d 是消息列表的绘制上下文，d.Rect 是列表这一帧的真实矩形：动画以它为舞台居中，
+// 并被列表自己的裁剪限制在消息区内，不会压到会话列表、标题页签或输入区。
 func (f *Feature) drawBlessings(d *ui.DrawContext, now time.Duration) {
-	if len(f.blessBursts) == 0 {
+	if len(f.blessBursts) == 0 || d.Rect.Width <= 0 || d.Rect.Height <= 0 {
 		return
 	}
 	centerX := d.Rect.X + d.Rect.Width/2

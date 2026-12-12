@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	vivaapp "github.com/vivaui/viva/app"
@@ -27,9 +28,12 @@ const (
 	updateInstalling                     // 已交给安装程序，等待退出
 )
 
-// autoUpdateCheckDelay 是启动后自动检查的延迟：留出启动与首屏的安静时间，
-// 也避免和用户刚打开设置时的手动检查撞在一起。
-const autoUpdateCheckDelay = 30 * time.Second
+// 静默自动检查的节奏：启动后先等一会儿（避开首屏与用户刚点开的设置页），之后每 3 小时一次。
+// 两者都可以由 shell.Deps 注入（测试用毫秒级间隔跑真实循环）。
+const (
+	autoUpdateCheckDelay = 30 * time.Second
+	autoUpdateEvery      = 3 * time.Hour
+)
 
 // UpdateBackend 是更新检查与下载的最小接口；internal/core/update.Manager 实现它，
 // 测试可以注入假实现。
@@ -121,6 +125,8 @@ func (s *Shell) updatePane(c ui.C) {
 			ui.Spinner(c)
 		}
 	})
+	// 静默检查固定走镜像（不看上面的「更新源」），这里讲清楚，免得用户以为它也在走 GitHub。
+	ui.Text(c, i18n.T("settings.update.autoHint")).FontSize(11).Muted()
 
 	// 镜像通道直连，网络代理不再生效；隐藏代理控件，避免用户以为还在用。
 	if s.updateSource != core.UpdateSourceMirror {
@@ -333,18 +339,107 @@ func (s *Shell) updateNotesView(c ui.C, source string) {
 	})
 }
 
-// AutoCheckUpdate 安排一次启动后的静默检查；命中后弹 Toast 并点亮顶栏图标。
+// AutoCheckUpdate 启动静默检查的定时循环：启动后 30 秒一次，之后每 3 小时一次，
+// 直到进程退出或 StopAutoCheckUpdate。命中新版本时弹 Toast 并点亮顶栏图标。
 func (s *Shell) AutoCheckUpdate() {
-	time.AfterFunc(autoUpdateCheckDelay, func() {
+	s.StopAutoCheckUpdate()
+	delay := s.deps.AutoUpdateDelay
+	if delay <= 0 {
+		delay = autoUpdateCheckDelay
+	}
+	every := s.deps.AutoUpdateInterval
+	if every <= 0 {
+		every = autoUpdateEvery
+	}
+	s.autoStop = autoCheckLoop(delay, every, func() {
+		// 定时器跑在它自己的 goroutine 上：这里只投递，界面状态一律回窗口线程改。
 		s.post(func() { s.CheckUpdate(true) })
+	}, func(crashed any) {
+		s.logUpdate("静默检查更新崩溃", "panic", crashed)
 	})
 }
 
-// CheckUpdate 立即检查一次更新；auto 为真表示来自启动自动检查（会弹 Toast）。
-// 设置页的手动检查用 auto=false，结果直接显示在页面里。
+// StopAutoCheckUpdate 停掉静默检查的定时循环；没启动过时是空操作。
+func (s *Shell) StopAutoCheckUpdate() {
+	if s.autoStop == nil {
+		return
+	}
+	s.autoStop()
+	s.autoStop = nil
+}
+
+// autoCheckLoop 首次延迟 first、之后每 every 调一次 tick，返回停止函数。
+//
+// tick 跑在 timer 自己的 goroutine 上：那里的一次 panic 会掀掉整个进程，
+// 所以不管 tick 干什么，这里都兜住——记日志（onPanic）后照常排下一次，
+// 「自动检查失败不影响主进程」就落在这一层。
+// 停止函数可以在任意线程调用：它既停掉在途的 timer，也拦住已经跑完的那一轮再续期。
+func autoCheckLoop(first, every time.Duration, tick func(), onPanic func(any)) (stop func()) {
+	var mu sync.Mutex
+	var timer *time.Timer
+	stopped := false
+
+	var run func()
+	run = func() {
+		mu.Lock()
+		halted := stopped
+		mu.Unlock()
+		if halted {
+			return
+		}
+		guardTick(tick, onPanic)
+		mu.Lock()
+		defer mu.Unlock()
+		if stopped {
+			return
+		}
+		timer = time.AfterFunc(every, run)
+	}
+
+	mu.Lock()
+	timer = time.AfterFunc(first, run)
+	mu.Unlock()
+	return func() {
+		mu.Lock()
+		defer mu.Unlock()
+		stopped = true
+		if timer != nil {
+			timer.Stop()
+		}
+	}
+}
+
+// guardTick 跑一次定时任务；panic 交给 onPanic，绝不上抛。
+func guardTick(tick func(), onPanic func(any)) {
+	defer func() {
+		if crashed := recover(); crashed != nil && onPanic != nil {
+			onPanic(crashed)
+		}
+	}()
+	tick()
+}
+
+// logUpdate 写一条更新相关的日志；没有日志设施（测试）时忽略。
+//
+// 静默检查的失败只落在这里：用户没主动问，就不该在界面上留红字。
+func (s *Shell) logUpdate(msg string, keyvals ...any) {
+	if s.deps.Log == nil {
+		return
+	}
+	s.deps.Log.Warn(msg, keyvals...)
+}
+
+// CheckUpdate 立即检查一次更新；auto 为真表示来自静默检查（启动后 30 秒与每 3 小时那一轮，
+// 走镜像通道、命中后弹 Toast）；设置页与托盘的手动检查用 auto=false。
 func (s *Shell) CheckUpdate(auto bool) { s.checkUpdate(auto) }
 
 // checkUpdate 在后台拉取 latest.json；结果回窗口线程。
+//
+// auto 为真时是静默检查（启动后 30 秒与每 3 小时那一轮）：固定走镜像通道，
+// 失败只记日志——不动界面、也不抹掉已经发现的版本。
+//
+// 静默检查不占 updState（只在途标记 updAutoPending）：否则每 3 小时就会把设置页/弹窗
+// 翻成「正在检查」，顶栏图标也跟着闪一下，而用户根本没要求这次检查。
 func (s *Shell) checkUpdate(auto bool) {
 	if s.updateBusy() {
 		return
@@ -353,39 +448,73 @@ func (s *Shell) checkUpdate(auto bool) {
 	if !auto {
 		s.updateOpen = true
 	}
-	updater, err := s.newUpdater()
+	prevState, prevRelease := s.updState, s.updRelease
+	updater, err := s.newUpdater(auto)
 	if err != nil {
+		// 连客户端都建不起来（公钥/镜像地址异常）：静默检查当作没发生。
+		if auto {
+			s.logUpdate("静默检查更新无法启动", "err", err)
+			return
+		}
 		s.updState = updateIdle
 		s.updErr = kit.Humanize(err)
 		s.invalidate()
 		return
 	}
 	s.updater = updater
-	s.updState = updateChecking
-	s.updRelease = nil
-	s.updErr = ""
-	s.updProgress = 0
-	s.invalidate()
+	if auto {
+		s.updAutoPending = true
+	} else {
+		s.updState = updateChecking
+		s.updRelease = nil
+		s.updErr = ""
+		s.updProgress = 0
+		s.invalidate()
+	}
 
 	go func() {
+		// 后台 goroutine 里的 panic 会掀掉整个进程：兜住，并把在途标记/状态收回来
+		// （否则会卡在「检查中」，之后所有检查都被 updateBusy 挡住）。
+		defer func() {
+			if crashed := recover(); crashed != nil {
+				s.logUpdate("检查更新崩溃", "auto", auto, "panic", crashed)
+				s.post(func() {
+					if auto {
+						s.updAutoPending = false
+					}
+					if s.updater != updater {
+						return
+					}
+					s.settleCheckFailed(auto, prevState, prevRelease, fmt.Errorf("检查更新异常：%v", crashed))
+					s.invalidate()
+				})
+			}
+		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		release, err := updater.Check(ctx)
 		s.post(func() {
-			// 检查期间用户切了通道：旧通道的结果直接丢弃。
+			if auto {
+				s.updAutoPending = false
+			}
+			// 检查期间用户切了通道/源：旧通道的结果直接丢弃。
 			if s.updater != updater {
 				return
 			}
 			if err != nil {
-				s.updState = updateIdle
-				// 自动检查失败保持安静：用户没主动问，就不在设置页留红字。
-				if !auto {
-					s.updErr = kit.Humanize(err)
-				}
+				s.settleCheckFailed(auto, prevState, prevRelease, err)
 				s.invalidate()
 				return
 			}
 			if release == nil {
+				// 静默检查发现「已是最新」时，不要把已经亮起来的更新入口灭掉。
+				if auto && prevState == updateAvailable && prevRelease != nil {
+					s.updRelease = prevRelease
+					s.updState = prevState
+					s.invalidate()
+					return
+				}
+				s.updRelease = nil
 				s.updState = updateLatest
 				s.invalidate()
 				return
@@ -393,6 +522,7 @@ func (s *Shell) checkUpdate(auto bool) {
 			if auto && release.Version == s.skippedVersion {
 				// 用户明确跳过这个版本：不再弹通知、不点亮顶栏图标。
 				s.updState = updateIdle
+				s.updRelease = nil
 				s.invalidate()
 				return
 			}
@@ -410,8 +540,27 @@ func (s *Shell) checkUpdate(auto bool) {
 	}()
 }
 
-// newUpdater 走真实实现或测试注入的后端。
-func (s *Shell) newUpdater() (UpdateBackend, error) {
+// settleCheckFailed 收拾一次失败的检查：手动检查留红字，静默检查只在日志里留痕。
+//
+// 只在窗口线程调用（由 post 投递进来）。
+func (s *Shell) settleCheckFailed(auto bool, prevState updateState, prevRelease *updatecore.Release, err error) {
+	if auto {
+		// 用户没主动问，就不在设置页留红字；已有的「可更新」结果也不能被一场网络抖动抹掉。
+		s.logUpdate("静默检查更新失败", "err", err)
+		s.updState = prevState
+		s.updRelease = prevRelease
+		return
+	}
+	s.updState = updateIdle
+	s.updErr = kit.Humanize(err)
+}
+
+// updateSettings 组装一次检查/下载的配置。
+//
+// 静默检查（auto）强制走镜像通道：它在后台跑，GitHub 直连在国内经常超时，
+// 静默失败等于永远发现不了新版；用户选的「更新源」只作用于手动检查。
+// 镜像通道本身直连（core/update 会忽略代理），也不改信任链——签名仍用内置公钥校验。
+func (s *Shell) updateSettings(auto bool) updatecore.Settings {
 	settings := updatecore.Settings{
 		Current: s.deps.Version,
 		Beta:    s.betaUpdates,
@@ -419,6 +568,18 @@ func (s *Shell) newUpdater() (UpdateBackend, error) {
 		Source:  s.updateSource,
 		Mirror:  s.updateMirror,
 	}
+	if auto {
+		settings.Source = core.UpdateSourceMirror
+		if settings.Mirror == "" {
+			settings.Mirror = core.DefaultUpdateMirror
+		}
+	}
+	return settings
+}
+
+// newUpdater 走真实实现或测试注入的后端。
+func (s *Shell) newUpdater(auto bool) (UpdateBackend, error) {
+	settings := s.updateSettings(auto)
 	if s.deps.NewUpdateBackend != nil {
 		return s.deps.NewUpdateBackend(settings)
 	}
@@ -426,14 +587,21 @@ func (s *Shell) newUpdater() (UpdateBackend, error) {
 }
 
 // showUpdateToast 弹出「可更新」通知；点「查看」会打开更新弹窗。
+//
+// 同一个版本只弹一次：3 小时一轮的静默检查会反复发现同一个版本，
+// 每次都弹就成了骚扰（用户没点「跳过此版本」，不代表想每小时被打断一次）。
 func (s *Shell) showUpdateToast(release *updatecore.Release) {
 	if release == nil {
+		return
+	}
+	if s.toastedVersion == release.Version {
 		return
 	}
 	i18n := s.deps.I18n
 	title := i18n.Tf("update.toast.title", "app", i18n.T("app.name"), "version", release.Version)
 	s.updateToastID = s.toaster.ShowConfig(title, i18n.T("update.toast.desc"), ui.ToastInfo,
 		ui.ToastConfig{Action: i18n.T("update.toast.action")})
+	s.toastedVersion = release.Version
 }
 
 // openUpdateDialog 打开更新弹窗；已是最新或没有结果时也允许打开，用于查看状态。
@@ -720,6 +888,8 @@ func (s *Shell) updateDialogFooter(c ui.C) {
 }
 
 // updateTitlebarButton 在顶栏画更新入口：只有发现新版本时出现，并带一个绿点。
+//
+// 静默检查不占 updState（见 checkUpdate），所以这里不会每 3 小时闪一下。
 func (s *Shell) updateTitlebarButton(c ui.C) {
 	if s.updState != updateAvailable || s.updRelease == nil {
 		return
@@ -794,8 +964,12 @@ func (s *Shell) resetUpdateCheck() {
 }
 
 // updateBusy 判断是否已有检查/下载/安装在跑。
+//
+// 静默检查不占 updState，所以它的在途标记要单独算进来：否则用户刚点「检查更新」
+// 会和后台那一轮撞在一起，两份结果互相覆盖。
 func (s *Shell) updateBusy() bool {
-	return s.updState == updateChecking || s.updState == updateDownloading || s.updState == updateInstalling
+	return s.updAutoPending ||
+		s.updState == updateChecking || s.updState == updateDownloading || s.updState == updateInstalling
 }
 
 // updateNotes 按当前界面语言选取发布说明，英文缺失时回落中文。

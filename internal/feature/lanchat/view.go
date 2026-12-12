@@ -116,8 +116,6 @@ type Feature struct {
 	// 消息正文的文本选择：每个气泡一个 TextSelectionState（按消息 ID 缓存），
 	// 因为 ui.List 的行在列表自己的 Draw 里声明，外层选择区收集不到行内文本。
 	msgSelects map[string]*ui.TextSelectionState
-	// msgBox 是消息列表的矩形，祝福动画按它取中心；跨帧持有（下一帧才量得到）。
-	msgBox ui.Box
 
 	// 涂鸦画板：strokes 是已完成的笔画，active 是正在画的那一笔（撤销按整笔回退）。
 	// doodleRect 是上一次绘制时的画板矩形，指针坐标要减掉它才落得到画板里。
@@ -946,9 +944,20 @@ func (f *Feature) chatPane(c ui.C) {
 			// 注意：TextSelectionArea 不能包在 ui.List 外面——列表的行是在列表自己的
 			// Draw 回调里声明的（虚拟化），绘制时已经不在容器的选择区内，文本收集不到。
 			// 所以选择区放在每个气泡里面，见 bubble()。
-			f.msgBox = ui.List(c, &f.msgList, len(f.messages), func(row ui.ListRow) {
+			list := ui.List(c, &f.msgList, len(f.messages), func(row ui.ListRow) {
 				f.messageRow(row, &menuAnchor)
 			}).Grow(1).FillWidth().Scrollbars().Follow(true)
+			// 祝福动画画在消息区之上（不吃指针、不参与布局）：动画按消息列表的矩形
+			// 取中心，而列表的矩形要等布局完成才量得到——DrawOver 拿到的 d.Rect
+			// 正好是它。不要把列表的 ui.Box 存进 model 下一帧再量：Box 只属于声明
+			// 它的那一次绘制，跨帧持有会被 viva vet 判为 kept-context。
+			if f.blessAnimation(c) {
+				list.DrawOver(func(d *ui.DrawContext) {
+					if d.Canvas != nil {
+						f.drawBlessings(d, d.Canvas.Now())
+					}
+				})
+			}
 			// 不在底部（正在翻历史）时给一键回到底部；固定高度的操作条避免按钮
 			// 出现/消失时布局跳动。
 			ui.Row(c).FillWidth().Justify(ui.End).Items(ui.Center).Height(30).Children(func() {
@@ -964,8 +973,6 @@ func (f *Feature) chatPane(c ui.C) {
 					f.messageMenu(c, f.menuMsg)
 				})
 			}
-			// 祝福动画画在消息区之上（浮层，不吃指针），不参与布局。
-			f.blessAnimation(c)
 		}
 
 		ui.Column(c).FillWidth().PadX(kit.PagePad).PadY(10).Gap(8).Background(c.Theme().Muted).Children(func() {

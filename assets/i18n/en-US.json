@@ -146,6 +146,7 @@
   "settings.update.beta": "Include beta releases",
   "settings.update.betaHint": "When on, beta builds are offered; when off, only stable releases are checked",
   "settings.update.check": "Check for updates",
+  "settings.update.autoHint": "Auto check runs 30 seconds after launch and then every 3 hours; it uses the mirror channel and stays silent on failure",
   "settings.update.checking": "Checking for updates…",
   "settings.update.upToDate": "You're up to date",
   "settings.update.available": "New version v{version} available",

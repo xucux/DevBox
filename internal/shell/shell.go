@@ -62,6 +62,12 @@ type Deps struct {
 	OnSkipVersion  func(string)
 	// UpdateDir 是更新包的下载缓存目录。
 	UpdateDir string
+	// AutoUpdateDelay / AutoUpdateInterval 是静默自动检查的首次延迟与间隔；0 表示用默认值
+	// （30 秒 / 3 小时）。测试注入毫秒级的值就能跑真实定时循环。
+	AutoUpdateDelay    time.Duration
+	AutoUpdateInterval time.Duration
+	// Log 是日志（可为 nil，测试）；静默检查的失败只写这里，不进界面。
+	Log *core.Logger
 	// NewUpdateBackend 供测试注入；为 nil 时走 internal/core/update。
 	NewUpdateBackend func(updatecore.Settings) (UpdateBackend, error)
 	// Post 把回调投递到窗口线程（后台下载/检查用）；为 nil 时直接调用。
@@ -161,6 +167,12 @@ type Shell struct {
 	updErr       string
 	updProgress  float32
 	updMD        mdview.State
+	// 静默自动检查：autoStop 停掉定时循环（测试与退出时用）；updAutoPending 是
+	// 「后台静默检查在途」——它不占 updState，免得每 3 小时把界面翻成「检查中」；
+	// toastedVersion 记住已经弹过通知的版本，同一个版本不再重复打扰。
+	autoStop       func()
+	updAutoPending bool
+	toastedVersion string
 	// 更新弹窗与通知：自动检查命中后弹 Toast，顶栏图标同步出现。
 	updateOpen    bool
 	updateToastID ui.ToastID

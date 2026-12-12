@@ -438,7 +438,9 @@ func Boot(o Options) error {
 			}
 		},
 		UpdateDir: filepath.Join(o.Paths.Cache, "update"),
-		Post:      func(fn func()) bool { return invalidator.Post(fn) },
+		// 静默检查更新的失败只写日志（启动 30 秒后一次、之后每 3 小时一次，走镜像通道）。
+		Log:  o.Logger,
+		Post: func(fn func()) bool { return invalidator.Post(fn) },
 		Unread: func(id string) int {
 			if id == "lanchat" {
 				return lanchatFeature.UnreadCount()
@@ -513,6 +515,8 @@ func Boot(o Options) error {
 		panelWin.Hide()
 	}
 
+	// 退出前停掉静默检查更新的定时器：窗口销毁后不该还有 goroutine 往界面投递。
+	defer sh.StopAutoCheckUpdate()
 	return vivaapp.RunApplication(func(application *vivaapp.Application) error {
 		// 提权副本起来后由它接管：Quit 会关掉所有窗口并让 RunApplication 返回，
 		// 各 defer 负责关数据库、释放单实例端口。
