@@ -106,7 +106,7 @@ type Lifetime interface {
 //
 // 主窗口必须用 WindowCustomTitlebar 并把这个高度传给 app.Config，
 // 否则框架按钮与页面标题栏会错位。
-const TitlebarHeight = 32
+const TitlebarHeight = 40
 
 // ChatSettingsOpener 是局域网聊天页暴露给标题栏的「打开设置」入口。
 type ChatSettingsOpener interface {
@@ -115,12 +115,13 @@ type ChatSettingsOpener interface {
 
 // Shell 持有界面偏好状态。所有字段只在窗口线程写。
 type Shell struct {
-	deps       Deps
-	theme      gfx.Theme
-	themeID    kit.ThemeID
-	mode       kit.Mode
-	systemDark bool
-	active     string
+	deps         Deps
+	theme        gfx.Theme
+	themeID      kit.ThemeID
+	mode         kit.Mode
+	systemDark   bool
+	active       string
+	navCollapsed bool // 仅当前窗口，下次启动仍展示完整导航。
 
 	// 设置弹窗：打开状态与左侧选中的分类。都是纯界面状态，不落盘。
 	settingsOpen bool
@@ -266,7 +267,7 @@ func (s *Shell) View(c ui.C) {
 		ui.Row(c).Grow(1).FillWidth().FillHeight().Children(func() {
 			s.sidebar(c)
 			ui.Divider(c)
-			ui.Column(c).Grow(1).FillHeight().Background(kit.PageSurface(s.themeID, s.Dark())).Children(func() {
+			ui.Column(c).Grow(1).Basis(0).FillHeight().Background(kit.PageSurface(s.themeID, s.Dark())).Children(func() {
 				if s.header(c) {
 					ui.Divider(c)
 				}

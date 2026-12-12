@@ -204,13 +204,24 @@ func TestAutoCheckSurvivesPanic(t *testing.T) {
 	if shows(driver, "更新失败") {
 		t.Fatal("自动检查崩溃不该在设置页留红字")
 	}
-	// 手动检查仍然可用（updateBusy 没有被卡住）。
-	if err := driver.Click(0, 0); err != nil {
-		t.Fatal(err)
+	// calls 在 Check 入口累加。停止继续调度，等在途的恢复回调释放按钮后再手动检查。
+	sh.StopAutoCheckUpdate()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := driver.Pump(); err != nil {
+			t.Fatal(err)
+		}
+		for _, hit := range driver.Snapshot().Hits {
+			if hit.Label == "检查更新" && !hit.IsLabel && !hit.Disabled {
+				up.mode.Store(0)
+				click(t, driver, "检查更新")
+				waitShows(t, driver, "已是最新版本")
+				return
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
-	up.mode.Store(0)
-	sh.CheckUpdate(false)
-	waitShows(t, driver, "已是最新版本")
+	t.Fatal("自动检查崩溃后，手动检查按钮仍然不可用")
 }
 
 // 同一个版本重复发现时不再堆第二份通知：Toast 里只有一个「查看」。

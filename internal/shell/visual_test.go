@@ -173,12 +173,15 @@ func TestRenderShell(t *testing.T) {
 	writeShot(t, session, out)
 
 	// 再截一张预览态：Markdown 块级渲染是这一期最容易出问题的地方。
-	if err := session.ClickLabel("API 约定"); err != nil {
-		t.Logf("没点到示例笔记: %v", err)
+	if _, ok := session.Hit("API 约定"); !ok {
+		if err := session.ClickLabel("work"); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := session.ClickLabel("预览"); err != nil {
-		t.Logf("没点到「预览」按钮: %v", err)
-		return
+	for _, name := range []string{"API 约定", "预览"} {
+		if err := session.ClickLabel(name); err != nil {
+			t.Fatal(err)
+		}
 	}
 	writeShot(t, session, strings.TrimSuffix(out, ".png")+"-preview.png")
 
@@ -190,7 +193,7 @@ func TestRenderShell(t *testing.T) {
 	writeShot(t, session, filepath.Join(buildDir(t), "sticky.png"))
 }
 
-// TestRenderSettings 单独渲染设置弹窗：左右布局、配色行与分段控件的间距靠截图确认。
+// TestRenderSettings 单独渲染设置弹窗：左右布局、配色预览与分段控件的间距靠截图确认。
 func TestRenderSettings(t *testing.T) {
 	dir := buildDir(t)
 	for _, tc := range []struct {
@@ -212,7 +215,7 @@ func TestRenderSettings(t *testing.T) {
 	}
 }
 
-// TestRenderPalettes 把 4 套配色 × 明暗各出一张图，用于确认「换配色」真的换了观感，
+// TestRenderPalettes 把 5 套配色 × 明暗各出一张图，用于确认「换配色」真的换了观感，
 // 而不是只有按钮颜色动了一下。
 func TestRenderPalettes(t *testing.T) {
 	dir := buildDir(t)

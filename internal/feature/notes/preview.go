@@ -16,7 +16,7 @@ import (
 )
 
 // previewLineHeight 是预览正文的行高：比正文字号大一档，读长文不挤。
-const previewLineHeight = 22
+const previewLineHeight = 24
 
 // dragThreshold 是「拖选」与「点击」的分界：按下后移动超过这么多像素才算拖选，
 // 否则松手时按点击处理（打开链接、清空选区）。
@@ -46,20 +46,20 @@ func (f *Feature) previewView(c ui.C) {
 	theme := c.Theme()
 
 	if strings.TrimSpace(f.draft) == "" {
-		ui.Text(c, i18n.T("notes.emptyPreview")).FontSize(13).Muted().Pad(24)
+		ui.Paragraph(c, i18n.T("notes.emptyPreview"), 3).FontSize(13).Muted().PadX(f.documentInset()).PadY(22)
 		return
 	}
 
 	f.md.Source = f.draft
 	f.md.Style = mdview.Style{
-		Size:       theme.Metrics.FontSizeM,
+		Size:       15,
 		LineHeight: previewLineHeight,
 		CodeInset:  codeButtonSize + 2*codeButtonPad,
 		Highlight:  kit.HighlightCode,
 	}
 	f.md.Look = kit.MarkdownLook(*theme)
 
-	area := ui.Scroll(c).Grow(1).FillWidth().Pad(20).Scrollbars()
+	area := ui.Scroll(c).Grow(1).FillWidth().PadX(f.documentInset()).PadY(22).Scrollbars()
 	state := area.ScrollState()
 	// 文档高度要排版之后才知道，首帧是 0：把滚动区的内容高度抬到上一帧的文档高度，
 	// 控件高度同时兜到可视区高度，首帧才不会塌成一条缝（照 ui/textview 的做法）。

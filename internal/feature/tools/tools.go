@@ -2,6 +2,7 @@ package tools
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/vivaui/viva/gfx"
 
@@ -113,4 +114,22 @@ func toolByID(id toolID) toolInfo {
 		}
 	}
 	return toolInfo{id: toolHome}
+}
+
+// matchingTools 按原分组返回目录索引。搜索范围只含界面上的工具信息与稳定 ID，
+// 例如中文环境也可以搜 regex；不会读取工具中的输入、历史或联网查询。
+func (f *Feature) matchingTools() (groups [groupCount][]int, count int) {
+	query := strings.ToLower(strings.TrimSpace(f.query))
+	i18n := f.deps.I18n
+	for idx, tool := range toolCatalog {
+		if query != "" && !strings.Contains(string(tool.id), query) &&
+			!strings.Contains(strings.ToLower(i18n.T(tool.titleKey)), query) &&
+			!strings.Contains(strings.ToLower(i18n.T(tool.descKey)), query) &&
+			!strings.Contains(strings.ToLower(i18n.T(groupTitleKey(tool.group))), query) {
+			continue
+		}
+		groups[tool.group] = append(groups[tool.group], idx)
+		count++
+	}
+	return groups, count
 }

@@ -1,4 +1,4 @@
-// Package tools 是工具箱：卡片首页 + 一组全部本地计算的工具。
+// Package tools 是工具箱，包含可搜索的分组首页和各工具详情。
 //
 // 剪贴板「带入 Base64」依赖 handoff.RegisterNamed("tools", …) 与 Receive 的语义，
 // 改造时必须保持（AGENTS §6）：带入后直接进编码工具箱的 Base64 标签并完成编码。
@@ -35,6 +35,7 @@ type Feature struct {
 
 	// active 为空表示卡片首页，否则是正在使用的工具。
 	active toolID
+	query  string // 首页搜索，进入详情再返回时保留，不写入磁盘。
 
 	enc    encodingState
 	hex    hexState
@@ -123,55 +124,102 @@ func (f *Feature) View(c ui.C) {
 	ui.Toasts(c, &f.toaster)
 }
 
-// homeView 是首屏卡片网格：按分组列出全部工具。
+// homeView 的搜索栏固定在滚动区上方。卡片始终以工具 ID 为键。
 func (f *Feature) homeView(c ui.C) {
 	i18n := f.deps.I18n
+	ui.Column(c).Fill().Pad(kit.PagePad).Gap(8).Children(func() {
+		submitted := false
+		ui.Row(c).FillWidth().Gap(16).Items(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).Gap(4).Children(func() {
+				ui.Text(c, i18n.T("tools.title")).FontSize(20).Bold()
+				ui.Paragraph(c, i18n.T("tools.subtitle"), 2).FontSize(12).Muted()
+			})
+			label := i18n.T("tools.search")
+			search := ui.TextField(c, &f.query, label, label).Width(252).Icon(kit.IconActionSearch)
+			if ui.Shortcut(c, ui.Primary, "f") {
+				search.RequestFocus()
+			}
+			if f.query != "" && search.Action(kit.IconActionClose, i18n.T("tools.clearSearch")).ActionClicked() {
+				f.query = ""
+			}
+			submitted = search.Submitted()
+		})
 
-	ui.Column(c).Fill().Pad(kit.PagePad).Gap(6).Children(func() {
-		ui.Text(c, i18n.T("tools.title")).FontSize(18).Bold()
-		ui.Text(c, i18n.T("tools.subtitle")).FontSize(11).Muted()
-
-		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
-			for group := 0; group < groupCount; group++ {
-				ui.Text(c, i18n.T(groupTitleKey(group))).FontSize(11).Muted().PadTop(12)
-				ui.Grid(c, 232).FillWidth().Gap(10).Children(func() {
-					for idx := range toolCatalog {
-						if toolCatalog[idx].group != group {
-							continue
-						}
-						f.toolCard(c, idx)
+		groups, count := f.matchingTools()
+		if count == 0 {
+			ui.Column(c).FillWidth().Grow(1).Gap(10).Center().Children(func() {
+				ui.Icon(c, kit.IconActionSearch).Size(28, 28).Color(c.Theme().MutedForeground)
+				ui.Text(c, i18n.T("tools.noResults")).FontSize(15).Bold()
+				if ui.Button(c, i18n.T("tools.showAll")).Outline().Clicked() {
+					f.query = ""
+				}
+			})
+			return
+		}
+		// 查询改变时用新的滚动区，让新结果在输入当帧就从顶部开始。
+		ui.Scroll(c.Key(f.query)).Grow(1).FillWidth().Scrollbars().PadRight(8).Children(func() {
+			// 按结果数跨列，较小的分组可共享一行，例如设备与网络。
+			ui.Grid(c, minToolWidth).FillWidth().Gap(10).PadTop(8).Children(func() {
+				for group, indices := range groups {
+					if len(indices) == 0 {
+						continue
 					}
-				})
+					if submitted && count == 1 {
+						f.active = toolCatalog[indices[0]].id
+					}
+					f.toolGroup(c.Key(groupTitleKey(group)), group, indices)
+				}
+			})
+		})
+	})
+}
+
+const minToolWidth = 210
+
+func (f *Feature) toolGroup(c ui.C, group int, indices []int) {
+	ui.Column(c).ColSpan(len(indices)).FillWidth().Gap(8).PadTop(4).Children(func() {
+		ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+			ui.Text(c, f.deps.I18n.T(groupTitleKey(group))).FontSize(13).Bold()
+			ui.Text(c, intLabel(len(indices))).FontSize(12).Muted()
+			ui.Slot(c).Grow(1).Height(1).Background(c.Theme().Border)
+		})
+		ui.Grid(c, minToolWidth).FillWidth().Gap(10).Children(func() {
+			for _, idx := range indices {
+				tool := toolCatalog[idx]
+				f.toolCard(c.Key(string(tool.id)), tool)
 			}
 		})
 	})
 }
 
-// toolCard 是一张工具卡片：整块可点，悬停高亮。
-//
-// 与侧栏导航同一套做法（Row/Column + Hit，见 AGENTS 铁律 10）：
-// ui.Button 的文字居中，卡片要的是「图标 + 左对齐标题」，所以不用按钮拼。
-func (f *Feature) toolCard(c ui.C, idx int) {
-	t := toolCatalog[idx]
+// toolIcon 让首页和详情使用同一枚图标。深色与高亮主题要保证图标在浅色强调底上可辨。
+func toolIcon(c ui.C, icon gfx.Icon) {
 	theme := c.Theme()
-	cc := c.KeyInt(3000 + idx)
-	label := f.deps.I18n.T(t.titleKey)
-
-	card := ui.Column(cc).FillWidth().Height(86).Pad(12).Gap(6).Radius(10).
-		Background(theme.Card).Border(1, theme.Border).
-		Hit(ui.ID(cc), label).
-		Hover(ui.Look{}.Background(theme.Secondary))
-	clicked := card.Clicked()
-	card.Children(func() {
-		ui.Row(cc).Gap(8).Items(ui.Center).Children(func() {
-			ui.Icon(cc, t.icon).Size(18, 18).Color(theme.Primary)
-			ui.Text(cc, label).FontSize(13).Bold()
-		})
-		ui.Paragraph(cc, f.deps.I18n.T(t.descKey), 2).FontSize(10).Muted()
+	ink := kit.EnsureContrast(theme.Primary, 4.5, theme.Secondary)
+	ui.Row(c).Size(32, 32).Shrink(0).Center().Radius(8).Background(theme.Secondary).Children(func() {
+		ui.Icon(c, icon).Size(18, 18).Color(ink)
 	})
-	if clicked {
+}
+
+// toolCard 保持左对齐，整张卡片都可点击。说明在窄列最多两行，悬停可查看完整文本。
+func (f *Feature) toolCard(c ui.C, t toolInfo) {
+	theme := c.Theme()
+	label, desc := f.deps.I18n.T(t.titleKey), f.deps.I18n.T(t.descKey)
+	card := ui.Row(c).FillWidth().Height(76).PadX(12).PadTop(12).Gap(10).Items(ui.Start).Radius(10).
+		Background(theme.Card).Border(1, theme.Border).EllipsisTooltip(true).
+		HitWith(ui.ID(c), label, gfx.HitOptions{Role: gfx.RoleButton, Cursor: gfx.PointerCursorHand, Description: desc}).
+		Hover(ui.Look{}.Border(theme.Primary).Background(kit.TintSurface(theme.Card, theme.Secondary, 0.4))).
+		Focus(ui.Look{}.Ring(1, theme.Ring)).Pressed(ui.Look{}.Background(theme.Secondary)).Transition()
+	if card.Clicked() {
 		f.active = t.id
 	}
+	card.Children(func() {
+		toolIcon(c, t.icon)
+		ui.Column(c).Grow(1).Gap(2).Children(func() {
+			ui.Text(c, label).FontSize(13).Bold().Ellipsis()
+			ui.Paragraph(c, desc, 2).FontSize(12).LineHeight(16).Muted()
+		})
+	})
 }
 
 // toolView 是工具详情：返回 + 标题，然后交给各工具自己的页面。
@@ -189,8 +237,9 @@ func (f *Feature) toolView(c ui.C) {
 			if ui.Button(c, i18n.T("tools.back")).Ghost().Small().Clicked() {
 				f.active = toolHome
 			}
+			toolIcon(c, t.icon)
 			ui.Text(c, i18n.T(t.titleKey)).FontSize(16).Bold()
-			ui.Text(c, i18n.T(t.descKey)).FontSize(11).Muted()
+			ui.Paragraph(c, i18n.T(t.descKey), 2).Grow(1).FontSize(12).Muted().EllipsisTooltip(true)
 		})
 		ui.Divider(c)
 

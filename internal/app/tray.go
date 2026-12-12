@@ -1,15 +1,11 @@
 package app
 
 import (
-	"bytes"
-	"image/png"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/vivaui/viva/app"
 
-	"github.com/xucux/devbox/assets"
 	"github.com/xucux/devbox/internal/core"
 	"github.com/xucux/devbox/internal/kit"
 )
@@ -17,55 +13,16 @@ import (
 // trayBlinkInterval 是未读闪烁的亮/灭间隔。
 const trayBlinkInterval = 500 * time.Millisecond
 
-// traySize 是托盘图标的边长：32 是任务栏在高 DPI 下仍然锐利的最小尺寸，
-// 各平台会自行缩放到自己画的大小。
-const traySize = 32
+const traySize = kit.LogoSize
 
-var (
-	trayLogoOnce sync.Once
-	trayLogoPix  []byte
-)
-
-// trayIcon 是主 logo 的缩略版（彩色，不做模板着色）。
-//
-// 早先用代码手绘 32×32 单色箱子、Template=true，系统会把图标整体染成
-// 灰/黑——任务栏上就是一个「灰色小图标」，和窗口、安装包的图标完全不是一回事。
-// 现在直接把 assets/app-icon.png 按格心采样缩到 32：源图本来就是 1024 = 32 格×32px
-// 的像素画，一格取一个中心像素就能无损还原，双线性反而会把像素边缘糊掉。
+// 托盘会叠加未读标记，像素与标题栏隔离。
 func trayIcon() app.StatusIcon {
-	return app.StatusIcon{Size: traySize, RGBA: trayLogoRGBA(), Template: false}
-}
-
-// trayLogoRGBA 返回预乘前后的直通 RGBA 像素（StatusIcon 要求非预乘）。
-// 解析失败时给全透明图标：托盘不阻断启动，也不该画出错位的色块。
-func trayLogoRGBA() []byte {
-	trayLogoOnce.Do(func() {
-		trayLogoPix = make([]byte, traySize*traySize*4)
-		img, err := png.Decode(bytes.NewReader(assets.AppIcon))
-		if err != nil {
-			return
-		}
-		bounds := img.Bounds()
-		if bounds.Dx() < traySize || bounds.Dy() < traySize {
-			return
-		}
-		stepX := float64(bounds.Dx()) / traySize
-		stepY := float64(bounds.Dy()) / traySize
-		for y := 0; y < traySize; y++ {
-			for x := 0; x < traySize; x++ {
-				sx := bounds.Min.X + int(float64(x)*stepX+stepX/2)
-				sy := bounds.Min.Y + int(float64(y)*stepY+stepY/2)
-				r, g, bl, a := img.At(sx, sy).RGBA()
-				idx := (y*traySize + x) * 4
-				// At().RGBA() 已经是非预乘的 16 位色，直接取高位。
-				trayLogoPix[idx+0] = byte(r >> 8)
-				trayLogoPix[idx+1] = byte(g >> 8)
-				trayLogoPix[idx+2] = byte(bl >> 8)
-				trayLogoPix[idx+3] = byte(a >> 8)
-			}
-		}
-	})
-	return append([]byte(nil), trayLogoPix...)
+	// Viva 画布使用 BGRA，系统托盘使用 RGBA。像素画只有全透明和不透明两档。
+	pix := append([]byte(nil), kit.AppLogo().Pix...)
+	for i := 0; i < len(pix); i += 4 {
+		pix[i], pix[i+2] = pix[i+2], pix[i]
+	}
+	return app.StatusIcon{Size: traySize, RGBA: pix, Template: false}
 }
 
 // trayUnreadIcon 是「有未读」的托盘图标：保留 logo，右上角叠一个红点。

@@ -9,110 +9,132 @@ import (
 	"github.com/xucux/devbox/internal/kit"
 )
 
-// sidebar 声明左侧导航。新增功能只改 sections 表，不动这里。
-//
-// 主题/明暗/语言这类「界面怎么显示」的偏好不在这里，统一进底部「设置」弹窗（settings.go）。
-// 顶部不再画应用名/副标题：窗口标题栏已有一次，主色高亮与设置入口足以说明这是哪个应用。
+const (
+	navWidth  = 192
+	railWidth = 56
+)
+
+// sidebar 保留固定的设置入口。只滚动分组，最小高度下也能访问末尾的模块。
 func (s *Shell) sidebar(c ui.C) {
-	theme := c.Theme()
-
-	ui.Column(c).Width(208).FillHeight().Pad(12).PadTop(16).Gap(2).Background(kit.SidebarSurface(s.themeID, s.Dark())).Children(func() {
-		// 导航放进滚动区：窗口高度调到最小（560）时 12 个入口放不下，没有滚动就会被裁掉。
+	width, pad := float32(navWidth), float32(10)
+	if s.navCollapsed {
+		width, pad = railWidth, 8
+	}
+	bg := kit.SidebarSurface(s.themeID, s.Dark())
+	ui.Column(c).Width(width).Shrink(0).FillHeight().PadX(pad).PadY(8).Gap(6).Background(bg).Children(func() {
 		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
-			s.nav(c, theme)
-		})
-
-		// 设置固定在最底部、在滚动区之外：它是一级入口，不该被导航长度挤走。
-		ui.Divider(c).PadTop(8)
-		s.settingsEntry(c, theme)
-	})
-}
-
-// nav 声明导航项。
-//
-// 用「可点击的行」而不是 Button：Button 的文字居中，侧栏要左对齐。
-// 行加 KeyInt 是为了让选中态、悬停态跟着条目走（过滤/增删时不串位）。
-// 图标跟着选中态换色：选中用主色，其余用次要文字色，扫读时一眼找到当前页。
-func (s *Shell) nav(c ui.C, theme *gfx.Theme) {
-	i18n := s.deps.I18n
-	flat := 0
-	for _, sec := range sections {
-		ui.Text(c, i18n.T(sec.TitleKey)).FontSize(10).Muted().PadTop(10)
-		for _, it := range sec.Items {
-			cc := c.KeyInt(flat)
-			flat++
-			label := i18n.T(it.TitleKey)
-			selected := it.ID == s.active
-
-			row := ui.Row(cc).FillWidth().PadX(10).PadY(7).Radius(6).Gap(8).Items(ui.Center).
-				Hit(ui.ID(cc), label).
-				Hover(ui.Look{}.Background(theme.Hover))
-			if selected {
-				row = row.Background(theme.Secondary)
-			}
-			if row.Clicked() {
-				s.active = it.ID
-			}
-			row.Children(func() {
-				if it.Icon.ViewBox > 0 {
-					icon := ui.Icon(cc, it.Icon).Size(16, 16)
-					if selected {
-						icon = icon.Color(theme.Primary)
-					} else {
-						icon = icon.Color(theme.MutedForeground)
-					}
-				}
-				text := ui.Text(cc, label).FontSize(13)
-				if selected {
-					text = text.Bold()
-				}
-				if s.deps.Unread != nil {
-					if count := s.deps.Unread(it.ID); count > 0 {
-						ui.Spacer(cc)
-						badge := strconv.Itoa(count)
-						if count > 99 {
-							badge = "99+"
+			ui.Column(c).FillWidth().FocusGroup(ui.FocusVertical).Children(func() {
+				for idx, sec := range sections {
+					if s.navCollapsed {
+						if idx > 0 {
+							ui.Column(c.Key(sec.TitleKey)).FillWidth().PadX(8).PadY(7).Children(func() { ui.Divider(c) })
 						}
-						ui.Badge(cc, badge).Destructive()
+					} else {
+						ui.Text(c, s.deps.I18n.T(sec.TitleKey)).FontSize(11).Bold().Muted().
+							PadLeft(12).PadTop(8).PadBottom(5)
+					}
+					for _, it := range sec.Items {
+						count := 0
+						if s.deps.Unread != nil {
+							count = s.deps.Unread(it.ID)
+						}
+						if s.navItem(c.Key(it.ID), it.Icon, it.TitleKey, s.active == it.ID, s.navCollapsed, count) {
+							s.active = it.ID
+							s.invalidate()
+						}
 					}
 				}
 			})
+		})
+		ui.Divider(c)
+		if s.navItem(c.KeyInt(keySettingsEntry), kit.IconNavSettings, "nav.settings", s.settingsOpen, s.navCollapsed, 0) {
+			s.OpenSettings()
 		}
-	}
-}
-
-// settingsEntry 是侧栏底部的「设置」一级入口：点开弹窗，不切换内容区页面。
-//
-// 与导航行同一套做法（Row + Hit，见 AGENTS 铁律 10），Key 走 2000 号段避开导航的 0..n。
-func (s *Shell) settingsEntry(c ui.C, theme *gfx.Theme) {
-	i18n := s.deps.I18n
-	cc := c.KeyInt(keySettingsEntry)
-	label := i18n.T("nav.settings")
-
-	row := ui.Row(cc).FillWidth().PadX(10).PadY(8).Radius(6).Gap(8).Items(ui.Center).
-		Hit(ui.ID(cc), label).
-		Hover(ui.Look{}.Background(theme.Hover))
-	if row.Clicked() {
-		s.OpenSettings()
-	}
-	row.Children(func() {
-		ui.Icon(cc, kit.IconNavSettings).Size(16, 16).Color(theme.MutedForeground)
-		ui.Text(cc, label).FontSize(13)
 	})
 }
 
-// titlebar 画自绘窗口栏：主题底色 + 左侧拖动区 + 右侧两个设置入口。
-//
-// 主窗口是 WindowCustomTitlebar：内容从窗口顶部开始，窗口按钮由框架画在
-// 右侧 trailing 区内，所以标题栏要按 TitlebarInsets 让位。
+// navItem 让主导航与设置分类共用一套选中、悬停和键盘焦点样式。
+// 图标栏仍以完整名称命中；未读数放进提示，红点不占图标位置。
+func (s *Shell) navItem(c ui.C, icon gfx.Icon, key string, selected, compact bool, unread int) bool {
+	t := c.Theme()
+	label := s.deps.I18n.T(key)
+	row := ui.Row(c).FillWidth().Height(35).Radius(8).Gap(10).Items(ui.Center).
+		HitWith(ui.ID(c), label, gfx.HitOptions{Role: gfx.RoleButton, Cursor: gfx.PointerCursorHand, Selected: selected}).
+		Focus(ui.Look{}.Ring(1, t.Ring))
+	if compact {
+		tip := label
+		if unread > 0 {
+			tip += " (" + strconv.Itoa(unread) + ")"
+		}
+		row = row.Justify(ui.Center).Tooltip(tip).TooltipOn(ui.TooltipRight)
+	} else {
+		row = row.PadX(12)
+	}
+	ink, glyph := t.Foreground, t.MutedForeground
+	if selected {
+		ink = kit.EnsureContrast(t.Primary, 4.5, t.Secondary)
+		glyph = ink
+		row = row.Background(t.Secondary)
+	} else {
+		row = row.Hover(ui.Look{}.Background(t.Hover)).Pressed(ui.Look{}.Background(t.Secondary)).Transition()
+	}
+	clicked := row.Clicked()
+	row.Children(func() {
+		if selected {
+			ui.Row(c).Absolute().Left(3).Top(9).Size(3, 17).Radius(1.5).Background(ink)
+		}
+		if icon.ViewBox > 0 {
+			ui.Icon(c, icon).Size(18, 18).Color(glyph)
+		}
+		if compact {
+			if unread > 0 {
+				ui.Row(c).Absolute().Top(4).Right(4).Size(7, 7).Radius(3.5).Background(t.Danger)
+			}
+			return
+		}
+		text := ui.Text(c, label).FontSize(13).Color(ink)
+		if selected {
+			text.Bold()
+		}
+		if unread > 0 {
+			ui.Spacer(c)
+			badge := strconv.Itoa(unread)
+			if unread > 99 {
+				badge = "99+"
+			}
+			ui.Badge(c, badge).Destructive()
+		}
+	})
+	return clicked
+}
+
+// titlebar 只在收起导航后补上当前模块名。两侧为系统窗口控件留出空间。
 func (s *Shell) titlebar(c ui.C) {
 	i18n := s.deps.I18n
 	theme := c.Theme()
 	leading, trailing := c.TitlebarInsets()
 	ui.Row(c).FillWidth().Height(TitlebarHeight).Items(ui.Center).Background(kit.SidebarSurface(s.themeID, s.Dark())).
-		PadLeft(max(leading, 12)).PadRight(trailing).Children(func() {
-		ui.Row(c).Grow(1).FillHeight().Items(ui.Center).MovesWindow().Children(func() {
-			ui.Text(c, i18n.T("app.name")).FontSize(12).Bold()
+		PadRight(trailing + 6).Children(func() {
+		ui.Row(c).Width(max(navWidth, leading+146)).FillHeight().PadLeft(max(leading+4, 16)).PadRight(8).
+			Gap(7).Items(ui.Center).MovesWindow().Children(func() {
+			ui.Image(c, kit.AppLogo()).Size(22, 22)
+			ui.Text(c, i18n.T("app.name")).FontSize(14).Bold()
+			ui.Spacer(c)
+			key, icon := "nav.collapse", kit.IconNavCollapse
+			if s.navCollapsed {
+				key, icon = "nav.expand", kit.IconNavExpand
+			}
+			label := i18n.T(key)
+			if ui.Button(c.Key("nav.toggle"), label).Icon(icon).Color(theme.MutedForeground).
+				Ghost().IconOnly().Tooltip(label).Clicked() {
+				s.navCollapsed = !s.navCollapsed
+				s.invalidate()
+			}
+		})
+		ui.Row(c).Grow(1).FillHeight().Items(ui.Center).PadLeft(4).MovesWindow().Children(func() {
+			if s.navCollapsed {
+				ui.Text(c, i18n.T(s.current().TitleKey)).FontSize(13).Bold()
+			}
 		})
 		// 有可用更新时，顶栏出现更新按钮（带绿点），点开更新弹窗。
 		s.updateTitlebarButton(c)
