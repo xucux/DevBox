@@ -19,7 +19,7 @@ import (
 //
 // 声明成变量而不是常量，开发版构建用 -ldflags "-X main.version=…" 注入
 // 「0.1.1-dev.<sha>」这类字符串；发行版保持与清单一致。
-var version = "0.1.12"
+var version = "0.1.13"
 
 func main() {
 	// -version 在启动界面之前返回：构建脚本与排查都靠它确认版本真的进了二进制。

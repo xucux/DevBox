@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.1.13",
+      "date": "2026-12-12",
+      "title": "个性签名、提权重启与聊天体验增强",
+      "title_en": "Personal signatures, elevated restart, and chat improvements",
+      "notes": "## 本次更新\n\n### 局域网聊天\n\n- 新增个性签名：支持以标准 Unicode emoji 开头的签名，随好友资料同步，匿名模式下自动隐藏。\n- 好友列表显示 TCP 连接耗时，按正常 / 偏慢 / 超时三档上色。\n- 新增笔记消息：可直接发送笔记正文，气泡内限高预览，支持全文弹窗与「保存到我的笔记」。\n- @ 提及改为昵称优先：正文插入昵称而非备注，候选列表与搜索同时匹配昵称和备注，气泡内同时显示备注与昵称，跨端消息保持兼容。\n- 消息文本自动识别 http / https / www 链接，点击确认后打开。\n- 带祝福类 emoji 的消息发送时触发窗口动画。\n- 聊天检索结果行支持拖选复制，跳转改由行尾按钮触发。\n\n### 权限\n\n- 新增应用内提权重启：在设置页或权限不足提示处「以管理员身份重启」，并处理单实例端口释放与重连。\n\n### 笔记\n\n- 新增彻底删除选项：直接删除笔记，不进入备份目录。\n\n### 优化\n\n- 笔记页切页自动重扫目录，避免覆盖未保存的草稿；检索结果按消息正文匹配，笔记内容参与搜索。\n- 弹窗内边距收紧，文本选择菜单本地化；签名校验、好友列表刷新与消息投递逻辑优化。\n- 跳过 macOS 下 Ctrl+Enter 发送消息的测试用例（该平台 Primary 为 Command）。",
+      "notes_en": "## What's new\n\n### LAN chat\n\n- Personal signatures: a signature may start with a standard Unicode emoji, syncs with friend profiles, and is hidden in anonymous mode.\n- The friend list shows TCP latency to each friend, color-coded as normal / slow / timed out.\n- Note messages: send a note's body directly, with a height-limited preview in the bubble, a full-text dialog, and Save to my notes.\n- @ mentions now prefer nicknames: the body inserts the nickname instead of the alias, the picker and search match both nickname and alias, bubbles show both, and messages stay compatible across versions.\n- http / https / www links in message text are detected and opened after confirmation.\n- Sending a message with blessing emojis triggers a window animation.\n- Search result rows can be drag-selected and copied; jumping back is now a button at the end of the row.\n\n### Permissions\n\n- In-app elevated restart: restart as administrator from settings or from a permission-denied hint, including single-instance port release and reconnection.\n\n### Notes\n\n- A permanent delete option removes a note without moving it to the backup directory.\n\n### Improved\n\n- The notes page rescans its folder when switching pages, so unsaved drafts are not overwritten; search matches message bodies and includes note content.\n- Tighter dialog padding and localized text-selection menu; signature validation, friend list refresh, and message delivery were refined.\n- Skipped the Ctrl+Enter send test on macOS, where the Primary modifier is Command."
+    },
+    {
       "version": "0.1.12",
       "date": "2026-12-11",
       "title": "聊天记录检索、滚动体验与牌桌优化",
