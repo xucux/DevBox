@@ -387,16 +387,34 @@ func (s *Shell) AutoCheckUpdate() {
 	if every <= 0 {
 		every = autoUpdateEvery
 	}
+	gen := s.autoGen
 	s.autoStop = autoCheckLoop(delay, every, func() {
 		// 定时器跑在它自己的 goroutine 上：这里只投递，界面状态一律回窗口线程改。
-		s.post(func() { s.CheckUpdate(true) })
+		// 投递时带上代次，Stop 之后排队的那一轮就不会再开新检查（见 autoCheckRound）。
+		s.post(func() { s.autoCheckRound(gen) })
 	}, func(crashed any) {
 		s.logUpdate("静默检查更新崩溃", "panic", crashed)
 	})
 }
 
+// autoCheckRound 执行一轮已经投递到窗口线程的静默检查。
+//
+// gen 是投递时的代次。StopAutoCheckUpdate 会把 s.autoGen 加一，于是「已经排队、
+// 还没执行」的那一轮在这里被丢掉——否则 Stop 之后仍会凭空多出一次检查
+// （macOS CI 上 TestAutoCheckStops 就是栽在这个窗口：停掉之后计数还在涨）。
+// 定时器自己的 stopped 标记拦不住这种情况：那一轮在 Stop 之前就通过了它的检查。
+func (s *Shell) autoCheckRound(gen int) {
+	if gen != s.autoGen {
+		return
+	}
+	s.CheckUpdate(true)
+}
+
 // StopAutoCheckUpdate 停掉静默检查的定时循环；没启动过时是空操作。
 func (s *Shell) StopAutoCheckUpdate() {
+	// 先让代次前进：已投递但还没执行的那一轮会在 autoCheckRound 里作废。
+	// 注意不能把它放进 autoStop 的 if 里——没启动过也要让在途的那轮失效。
+	s.autoGen++
 	if s.autoStop == nil {
 		return
 	}

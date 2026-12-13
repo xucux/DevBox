@@ -74,6 +74,22 @@ func waitCalls(t *testing.T, driver *app.Driver, up *autoUpdater, want int32) {
 	t.Fatalf("静默检查只跑了 %d 次，期望至少 %d 次", up.calls.Load(), want)
 }
 
+// pumpFor 在闸门时间内反复推帧并让出 CPU：给「已经在途的后台检查」一个收敛窗口。
+//
+// StopAutoCheckUpdate 只保证不再启动新一轮，被它拦不住的还有两种在途：
+// 定时器已经投递、窗口线程正在执行的那一轮，以及 checkUpdate 已经起了 goroutine
+// 的那一轮（假后端的 Check 还没跑到计数）。取基准值之前必须先等它们落地。
+func pumpFor(t *testing.T, driver *app.Driver, d time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		if err := driver.Pump(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // 静默检查按固定间隔反复跑，而且**不管用户把更新源设成什么，都走镜像通道**。
 func TestAutoCheckRepeatsOnIntervalThroughMirror(t *testing.T) {
 	up := &autoUpdater{err: errors.New("dial tcp 20.205.243.166:443: i/o timeout")}
@@ -125,14 +141,11 @@ func TestAutoCheckStops(t *testing.T) {
 	waitCalls(t, driver, up, 2)
 
 	sh.StopAutoCheckUpdate()
+	// Stop 之后不会再启动新一轮，但已经投递/已经起 goroutine 的那一轮还会落一次：
+	// 先等它收敛，再取基准值（否则拿到的是「还在涨」的瞬间值）。
+	pumpFor(t, driver, 40*time.Millisecond)
 	settled := up.calls.Load()
-	deadline := time.Now().Add(120 * time.Millisecond)
-	for time.Now().Before(deadline) {
-		if err := driver.Pump(); err != nil {
-			t.Fatal(err)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	pumpFor(t, driver, 120*time.Millisecond)
 	if got := up.calls.Load(); got != settled {
 		t.Fatalf("停掉之后还在检查：%d → %d 次", settled, got)
 	}
@@ -209,6 +222,13 @@ func TestAutoCheckSurvivesPanic(t *testing.T) {
 		t.Fatal(err)
 	}
 	up.mode.Store(0)
+	// 先停静默循环再手动检查：两者共用 updateBusy（静默检查在途时手动检查会被直接丢掉），
+	// 20ms 一轮的循环不停，这一下多半撞在「正在检查」上，测出来就成了「手动检查没反应」
+	// ——macOS CI 上就是这样等满 2 秒超时的。
+	// 停掉之后再手动检查，仍然在验证「panic 没有把 updateBusy 卡死」：真卡住的话
+	// CheckUpdate 还是会被挡回去，界面等不到「已是最新版本」。
+	sh.StopAutoCheckUpdate()
+	pumpFor(t, driver, 40*time.Millisecond)
 	sh.CheckUpdate(false)
 	waitShows(t, driver, "已是最新版本")
 }

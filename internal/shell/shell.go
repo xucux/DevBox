@@ -170,7 +170,9 @@ type Shell struct {
 	// 静默自动检查：autoStop 停掉定时循环（测试与退出时用）；updAutoPending 是
 	// 「后台静默检查在途」——它不占 updState，免得每 3 小时把界面翻成「检查中」；
 	// toastedVersion 记住已经弹过通知的版本，同一个版本不再重复打扰。
+	// autoGen 是投递代次：定时器只投递，Stop 把代次 +1 让「已排队未执行」的那一轮作废。
 	autoStop       func()
+	autoGen        int
 	updAutoPending bool
 	toastedVersion string
 	// 更新弹窗与通知：自动检查命中后弹 Toast，顶栏图标同步出现。
