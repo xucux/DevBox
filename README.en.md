@@ -2,7 +2,7 @@
   <img src="assets/app-icon.png" width="96" alt="DevBox icon" />
   <h1>DevBox</h1>
   <p><strong>Every small dev tool you reach for daily, in one native desktop box</strong></p>
-  <p>Notes · Sticky notes · Clipboard · LAN chat · Processes &amp; ports · Environment · Git &amp; SSH · Command cheatsheet · AI assistant · Toolbox</p>
+  <p>Notes · Sticky notes · Clipboard · LAN chat · Processes &amp; ports · Environment · Git &amp; SSH · Command cheatsheet · AI assistant · Translate · Toolbox</p>
   <p>
     <a href="https://github.com/xucux/DevBox/releases"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-0078D4?logo=windows&logoColor=white" alt="Platform" /></a>
     <img src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white" alt="Go" />
@@ -61,6 +61,7 @@ All data stays local: no accounts, no cloud sync. WebDAV backup is opt-in and on
 | **Git & SSH** | Grouped `gitconfig` editing (identity / behavior / network), SSH key generation and ssh-agent management, key comments rendered as badges, read-only private key viewer; `ssh config` edited block by block, order preserved, only the edited block is rewritten, with GitHub / GitLab / Gitee / Bitbucket templates |
 | **Cheatsheet** | Linux / Windows / Docker / Git commands stored as JSON and updatable with the app; search, favorites, copy-only (never executes) |
 | **AI assistant** | OpenAI-compatible providers (SSE or plain HTTP), chat, quick translate with an editable prompt, provider config import/export |
+| **Translate** | Alibaba Cloud / Tencent Cloud / DeepL engines with credentials in the system keychain; text translation with source/target languages, automatic chunking for long texts, history refill; `Ctrl+Alt+T` opens a mini panel where Enter translates and Enter again copies and closes; the naming page turns a Chinese description into camelCase / PascalCase / snake_case candidates with Java keyword and `java.lang` collision checks |
 | **Toolbox** | Search 22 tools for encoding, JSON, regex, key generation, images, ADB and more. Use `Ctrl+F` (`⌘F` on macOS) to search names, descriptions and groups. Press Enter to open a single match. cURL requests and remote port checks use the network. |
 
 ### Extras

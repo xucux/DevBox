@@ -26,6 +26,7 @@ type Config struct {
 	Recommend RecommendConfig `json:"recommend"`
 	Backup    BackupConfig    `json:"backup"`
 	AIChat    AIChatConfig    `json:"aichat"`
+	Translate TranslateConfig `json:"translate"`
 	Update    UpdateConfig    `json:"update"`
 	Log       LogConfig       `json:"log"`
 	MCP       MCPConfig       `json:"mcp"`
@@ -346,6 +347,189 @@ func (c AIChatConfig) WithDefaults() AIChatConfig {
 	return c
 }
 
+// 翻译引擎标识。与 internal/feature/translate 的 EngineID 一一对应，
+// 是落盘值，不随界面文案变化（界面叫「阿里云翻译」也还是 aliyun）。
+const (
+	TranslateEngineAliyun  = "aliyun"
+	TranslateEngineTencent = "tencent"
+	TranslateEngineDeepL   = "deepl"
+
+	// DefaultTranslateHotkey 是唤出迷你面板的默认组合键（归一化写法）。
+	DefaultTranslateHotkey = "ctrl+alt+t"
+)
+
+// 腾讯云机器翻译的地域；只有这三个在界面上出现。
+const (
+	TranslateRegionGuangzhou = "ap-guangzhou"
+	TranslateRegionShanghai  = "ap-shanghai"
+	TranslateRegionBeijing   = "ap-beijing"
+)
+
+// TranslateConfig 是翻译页与迷你面板的偏好。
+//
+// 密钥不在这里：AK/Secret 进系统密钥链，条目里只留 KeyRef。
+type TranslateConfig struct {
+	Engine        string            `json:"engine"`
+	SourceLang    string            `json:"sourceLang"`
+	TargetLang    string            `json:"targetLang"`
+	HistoryMax    int               `json:"historyMax"`
+	Panel         TranslatePanelCfg `json:"panel"`
+	Hotkey        string            `json:"hotkey"`
+	HotkeyEnabled bool              `json:"hotkeyEnabled"`
+	Engines       []TranslateEngine `json:"engines,omitempty"`
+}
+
+// TranslateEngine 是一个引擎的启用状态与连接参数。
+//
+// Enabled 的语义是「用户保存过可用凭证并勾选了启用」：下拉只列 Enabled 的引擎，
+// 没配过凭证的引擎不会出现在列表里，避免选中后必然失败。
+type TranslateEngine struct {
+	ID      string `json:"id"`
+	Enabled bool   `json:"enabled"`
+	KeyRef  string `json:"keyRef,omitempty"`
+	// Region 只对腾讯云有效；空值由调用方按广州处理。
+	Region string `json:"region,omitempty"`
+	// Plan 只对 DeepL 有效：free | pro；空值表示按密钥后缀 :fx 自动判定。
+	Plan string `json:"plan,omitempty"`
+	// Endpoint 覆盖默认域名（企业网关/自建代理），空值用官方地址。
+	Endpoint string `json:"endpoint,omitempty"`
+}
+
+// TranslatePanelCfg 是迷你面板的尺寸、位置与两条开关。
+//
+// 布尔项是「缺省即开启」，靠 Default() 预置；WithDefaults 不去翻转显式的 false，
+// 否则用户关掉的开关会在下次启动被悄悄打开（AGENTS 里 D-16 同类坑）。
+type TranslatePanelCfg struct {
+	Width  int  `json:"width"`
+	Height int  `json:"height"`
+	X      int  `json:"x"`
+	Y      int  `json:"y"`
+	HasPos bool `json:"hasPos"`
+	// AlwaysOnTop 置顶；PasteClipboard 唤出时用剪贴板文本预填。
+	AlwaysOnTop    bool    `json:"alwaysOnTop"`
+	PasteClipboard bool    `json:"pasteClipboard"`
+	Opacity        float32 `json:"opacity"`
+}
+
+// WithDefaults 补齐面板尺寸与透明度；布尔项保持调用方给的值。
+func (p TranslatePanelCfg) WithDefaults() TranslatePanelCfg {
+	if p.Width < 360 || p.Width > 640 {
+		p.Width = 420
+	}
+	if p.Height < 200 || p.Height > 520 {
+		p.Height = 250
+	}
+	if p.Opacity < 0.5 || p.Opacity > 1 {
+		p.Opacity = 0.96
+	}
+	return p
+}
+
+// WithDefaults 归一化翻译偏好：引擎标识、语向、历史上限、热键与引擎条目。
+//
+// 只做「合法化」，不改用户意图：未知引擎回落阿里云、未知地域回落广州、
+// 未知 DeepL 套餐当作自动判定（空串）。
+func (c TranslateConfig) WithDefaults() TranslateConfig {
+	c.Engine = strings.ToLower(strings.TrimSpace(c.Engine))
+	switch c.Engine {
+	case TranslateEngineAliyun, TranslateEngineTencent, TranslateEngineDeepL:
+	default:
+		c.Engine = TranslateEngineAliyun
+	}
+	c.SourceLang = strings.ToLower(strings.TrimSpace(c.SourceLang))
+	c.TargetLang = strings.ToLower(strings.TrimSpace(c.TargetLang))
+	if c.SourceLang == "" {
+		c.SourceLang = "auto"
+	}
+	if c.TargetLang == "" {
+		c.TargetLang = "zh"
+	}
+	if c.HistoryMax < 50 || c.HistoryMax > 1000 {
+		c.HistoryMax = 200
+	}
+	if strings.TrimSpace(c.Hotkey) == "" {
+		// 没写过热键 = 没关过它：补默认键并视为启用。
+		// 用户要关掉时保留热键文本、把 HotkeyEnabled 置 false，这样还能显示「Ctrl+Alt+T（已关闭）」。
+		c.Hotkey = DefaultTranslateHotkey
+		c.HotkeyEnabled = true
+	}
+	c.Hotkey = strings.ToLower(strings.TrimSpace(c.Hotkey))
+
+	if c.Panel.Width == 0 && c.Panel.Height == 0 {
+		// 整个 panel 段从未写过：连布尔开关一起补默认（缺省即开启）。
+		c.Panel = TranslatePanelCfg{AlwaysOnTop: true, PasteClipboard: true}
+	}
+	c.Panel = c.Panel.WithDefaults()
+
+	engines := make([]TranslateEngine, 0, len(c.Engines))
+	seen := make(map[string]bool, len(c.Engines))
+	for _, raw := range c.Engines {
+		id := strings.ToLower(strings.TrimSpace(raw.ID))
+		switch id {
+		case TranslateEngineAliyun, TranslateEngineTencent, TranslateEngineDeepL:
+		default:
+			continue
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		raw.ID = id
+		if strings.TrimSpace(raw.KeyRef) == "" {
+			raw.KeyRef = id
+		}
+		switch id {
+		case TranslateEngineTencent:
+			switch raw.Region {
+			case TranslateRegionGuangzhou, TranslateRegionShanghai, TranslateRegionBeijing:
+			default:
+				raw.Region = TranslateRegionGuangzhou
+			}
+		default:
+			raw.Region = ""
+		}
+		if id != TranslateEngineDeepL {
+			raw.Plan = ""
+		} else if raw.Plan != "free" && raw.Plan != "pro" {
+			raw.Plan = ""
+		}
+		engines = append(engines, raw)
+	}
+	c.Engines = engines
+	if c.Engine != "" && len(engines) > 0 && !seen[c.Engine] {
+		// 选中的引擎被删掉了：回落到第一个已启用的，其次是第一个存在的。
+		c.Engine = engines[0].ID
+		for _, e := range engines {
+			if e.Enabled {
+				c.Engine = e.ID
+				break
+			}
+		}
+	}
+	return c
+}
+
+// TranslateEngineByID 返回指定引擎的条目；不存在时返回零值与 false。
+func (c TranslateConfig) TranslateEngineByID(id string) (TranslateEngine, bool) {
+	for _, e := range c.Engines {
+		if e.ID == id {
+			return e, true
+		}
+	}
+	return TranslateEngine{}, false
+}
+
+// UpsertEngine 写入或替换同 ID 的引擎条目（保存凭证后调用）。
+func (c *TranslateConfig) UpsertEngine(e TranslateEngine) {
+	for i := range c.Engines {
+		if c.Engines[i].ID == e.ID {
+			c.Engines[i] = e
+			return
+		}
+	}
+	c.Engines = append(c.Engines, e)
+}
+
 // ManualConfig 是速查手册的收藏。
 type ManualConfig struct {
 	// Favorites 是条目 id 列表；加载时会丢弃已不存在的手册条目。
@@ -572,6 +756,18 @@ func Default() *Config {
 			TranslatePrompt: DefaultTranslatePrompt,
 			TranslateTarget: "中文",
 		},
+		Translate: TranslateConfig{
+			Engine:        TranslateEngineAliyun,
+			SourceLang:    "auto",
+			TargetLang:    "zh",
+			HistoryMax:    200,
+			Hotkey:        DefaultTranslateHotkey,
+			HotkeyEnabled: true,
+			Panel: TranslatePanelCfg{
+				Width: 420, Height: 250,
+				AlwaysOnTop: true, PasteClipboard: true, Opacity: 0.96,
+			},
+		},
 		Log: LogConfig{Level: "info"},
 	}
 }
@@ -658,6 +854,13 @@ func applyDefaults(cfg *Config) {
 	}
 	cfg.Backup = cfg.Backup.WithDefaults()
 	cfg.AIChat = cfg.AIChat.WithDefaults()
+	// 整个 translate 段缺失（旧配置文件）时连布尔开关一起取默认；
+	// 只要用户改过任意一项，就只做合法化，不翻转他关掉的开关。
+	if cfg.Translate.Hotkey == "" && cfg.Translate.Engine == "" && len(cfg.Translate.Engines) == 0 {
+		cfg.Translate = def.Translate
+	} else {
+		cfg.Translate = cfg.Translate.WithDefaults()
+	}
 	cfg.Update.Source = NormalizeUpdateSource(cfg.Update.Source)
 	if mirror, err := NormalizeUpdateMirror(cfg.Update.Mirror); err == nil {
 		cfg.Update.Mirror = mirror

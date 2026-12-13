@@ -2,7 +2,7 @@
   <img src="assets/app-icon.png" width="96" alt="DevBox 图标" />
   <h1>DevBox · 开发盒子</h1>
   <p><strong>把每天要用的开发小工具，装进一个原生桌面盒子</strong></p>
-  <p>笔记 / 便签 / 剪贴板 / 局域网聊天 / 进程与端口 / 环境变量 / Git 与 SSH / 速查手册 / AI 助手 / 工具箱</p>
+  <p>笔记 / 便签 / 剪贴板 / 局域网聊天 / 进程与端口 / 环境变量 / Git 与 SSH / 速查手册 / AI 助手 / 翻译 / 工具箱</p>
   <p>
     <a href="https://github.com/xucux/DevBox/releases"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-0078D4?logo=windows&logoColor=white" alt="Platform" /></a>
     <img src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white" alt="Go" />
@@ -61,6 +61,7 @@ DevBox 是一个 Windows / Linux 桌面端开发者工具箱：单进程、原�
 | **Git 与 SSH** | `gitconfig` 分组编辑（身份 / 行为 / 网络）、SSH 密钥生成与 ssh-agent 管理、公钥注释变徽章、私钥只读查看；`ssh config` 按块编辑，保序且只改被编辑的块，附带 GitHub / GitLab / Gitee / Bitbucket 模板 |
 | **速查手册** | Linux / Windows / Docker / Git 四类命令，JSON 承载可随包更新，支持搜索、收藏、只复制不执行 |
 | **AI 助手** | OpenAI 兼容供应商配置（SSE / HTTP 可切换）、聊天、快速翻译（可改提示词）、供应商配置导入导出 |
+| **翻译** | 阿里云 / 腾讯云 / DeepL 三个专业翻译引擎，凭证存系统密钥链；文本翻译（可选语向、超长文本自动分片）、历史回填；`Ctrl+Alt+T` 唤出迷你面板，`Enter` 翻译、再按一次复制并收起；变量取名把中文描述转成 camelCase / PascalCase / snake_case 等候选，带 Java 关键字与 `java.lang` 同名检查 |
 | **工具箱** | 22 个工具，涵盖编码、JSON、正则、密钥与二维码生成、图像处理、ADB 和网络工具等。按 `Ctrl+F`（macOS 用 `⌘F`）搜索名称、说明或分组，只有一个结果时按回车直接打开。发送 cURL 请求和检测远程端口时会联网。 |
 
 ### 其他

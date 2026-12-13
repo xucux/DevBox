@@ -31,6 +31,7 @@ import (
 	"github.com/xucux/devbox/internal/feature/recommend"
 	"github.com/xucux/devbox/internal/feature/sticky"
 	"github.com/xucux/devbox/internal/feature/tools"
+	translatefeature "github.com/xucux/devbox/internal/feature/translate"
 	"github.com/xucux/devbox/internal/kit"
 	kitbackup "github.com/xucux/devbox/internal/kit/backup"
 	"github.com/xucux/devbox/internal/platform"
@@ -64,7 +65,7 @@ func Boot(o Options) error {
 
 	// 页面的重绘句柄：系统外观变化、后台保存完成都靠它唤醒窗口。
 	var invalidator vivaapp.Invalidator
-	var win, panelWin *vivaapp.Window
+	var win, panelWin, translatePanelWin *vivaapp.Window
 	// windowActive 跟踪主窗口是否在前台；聊天提醒与自动已读都依赖它。
 	var windowActive atomic.Bool
 
@@ -320,6 +321,50 @@ func Boot(o Options) error {
 	views["aichat"] = aichatFeature
 	handoff.RegisterNamed("aichat", aichatFeature, "aichat.insert.translate")
 
+	// 翻译：三个云引擎 + 迷你面板（面板在 P3 接）。历史落 translate/history.json，
+	// 不进 WebDAV 备份（原文可能含公司代码）。
+	translateDir := filepath.Join(o.Paths.Root, "translate")
+	if mkErr := os.MkdirAll(translateDir, 0o755); mkErr != nil && o.Logger != nil {
+		o.Logger.Warn("创建翻译目录失败", "err", mkErr)
+	}
+	translateFeature := translatefeature.New(translatefeature.Deps{
+		I18n:       i18n,
+		Cfg:        o.Config,
+		SaveConfig: saveConfig,
+		Invalidate: func() { invalidator.Invalidate() },
+		Post:       func(fn func()) bool { return invalidator.Post(fn) },
+		DataDir:    translateDir,
+		Log:        o.Logger,
+	})
+	views["translate"] = translateFeature
+
+	// 迷你翻译面板与主页共用同一个 Service（配置/引擎/历史只有一份）。
+	// 主窗口回调要等 sh 建好才有，先留变量。
+	var openTranslateMain func()
+	var toggleTranslate func()
+	translateMini := o.Config.Translate.Panel.WithDefaults()
+	translatePanel := translatefeature.NewPanel(translatefeature.PanelDeps{
+		I18n:       i18n,
+		Svc:        translateFeature.Service(),
+		Cfg:        o.Config,
+		Opacity:    translateMini.Opacity,
+		SaveConfig: saveConfig,
+		OnClose: func() {
+			if translatePanelWin != nil {
+				saveTranslatePanelFrame(o, translatePanelWin)
+				translatePanelWin.Hide()
+			}
+		},
+		OnOpenMain: func() {
+			if openTranslateMain != nil {
+				openTranslateMain()
+			}
+		},
+		OnSaved:    invalidator.Invalidate,
+		Invalidate: invalidator.Invalidate,
+		Post:       func(fn func()) bool { return invalidator.Post(fn) },
+	})
+
 	// 迷你面板与便签页共用同一个 Store：改哪边都落同一个 stickies.json。
 	mini := o.Config.UI.MiniPanel.WithDefaults()
 	panel := sticky.NewPanel(sticky.PanelDeps{
@@ -468,6 +513,14 @@ func Boot(o Options) error {
 	})
 
 	handoff.SetNavigate(sh.Activate)
+	openTranslateMain = func() {
+		if win == nil {
+			return
+		}
+		win.Show()
+		sh.Navigate("translate")
+		_ = win.RequestAttention()
+	}
 
 	// requestElevate 在后台线程里要 UAC 并拉起提权副本：
 	//   - 先释放单实例端口，否则副本启动时会把自己当成第二实例直接退出；
@@ -554,6 +607,27 @@ func Boot(o Options) error {
 		}
 
 		openPanel(application, panel, sh, i18n, mini, &panelWin, o, &invalidator, togglePanel)
+		// 唤出：先 Prepare（读剪贴板 + 抢焦点）再显示；收起时记位置。
+		toggleTranslate = func() {
+			if translatePanelWin == nil {
+				return
+			}
+			if translatePanelWin.Hidden() {
+				translatePanel.Prepare()
+				translatePanelWin.Show()
+				_ = translatePanelWin.SetAlwaysOnTop(o.Config.Translate.Panel.AlwaysOnTop)
+				invalidator.Invalidate()
+				return
+			}
+			saveTranslatePanelFrame(o, translatePanelWin)
+			translatePanelWin.Hide()
+		}
+		openTranslatePanel(application, translatePanel, sh, i18n, translateMini,
+			&translatePanelWin, o, &invalidator, func() {
+				if toggleTranslate != nil {
+					invalidator.Post(toggleTranslate)
+				}
+			})
 
 		// 窗口就绪后再接管剪贴板：先收录当前内容，再订阅变化（回调线程未定义，
 		// 内部会 Post 回窗口线程）。
@@ -580,8 +654,13 @@ func Boot(o Options) error {
 			Win:         win,
 			Log:         o.Logger,
 			TogglePanel: togglePanel,
-			Unread:      lanchatFeature.UnreadCount,
-			OpenChat:    func() { openChat("") },
+			ToggleTranslate: func() {
+				if toggleTranslate != nil {
+					invalidator.Post(toggleTranslate)
+				}
+			},
+			Unread:   lanchatFeature.UnreadCount,
+			OpenChat: func() { openChat("") },
 			// 托盘菜单的「检查更新」：主窗口带出来并直接打开更新弹窗开始拉取
 			// （auto=false 的语义就是「用户主动检查」，结果留在弹窗里）。
 			// OnSelect 跑在事件循环线程上，与 show/openChat 同一条通路，可直接改界面状态。

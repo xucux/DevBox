@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="380" viewBox="0 0 1040 380">
+  <title>DevBox 翻译 — 迷你面板调用链与降级分支</title>
+  <desc>从全局快捷键到面板、引擎、结果与历史的调用顺序；下方是三种必须显式处理的失败/降级路径。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#6E7683"/>
+    </marker>
+    <marker id="arrowdim" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#4A5058"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1040" height="380" fill="#0E0F12"/>
+
+  <g font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">
+    <text x="40" y="40" font-size="12" font-weight="600" fill="#ECEEF2">快捷键 → 面板 → 引擎 → 复制（主链路）</text>
+
+    <!-- 节点 -->
+    <g>
+      <rect x="40" y="64" width="150" height="62" rx="8" fill="#1E1E1E" stroke="#3A3A3A"/>
+      <text x="56" y="88" font-size="12" font-weight="600" fill="#ECEEF2">Ctrl+Alt+T</text>
+      <text x="56" y="108" font-size="10" fill="#8A93A0">系统级全局注册</text>
+    </g>
+    <g>
+      <rect x="220" y="64" width="160" height="62" rx="8" fill="#1E1E1E" stroke="#3A3A3A"/>
+      <text x="236" y="88" font-size="12" font-weight="600" fill="#ECEEF2">唤出迷你面板</text>
+      <text x="236" y="108" font-size="10" fill="#8A93A0">置顶 · 无边框 · 可拖动</text>
+    </g>
+    <g>
+      <rect x="410" y="64" width="160" height="62" rx="8" fill="#1E1E1E" stroke="#3A3A3A"/>
+      <text x="426" y="88" font-size="12" font-weight="600" fill="#ECEEF2">读剪贴板预填</text>
+      <text x="426" y="108" font-size="10" fill="#8A93A0">≤2000 字符，防空回填</text>
+    </g>
+    <g>
+      <rect x="600" y="64" width="180" height="62" rx="8" fill="#1E1E1E" stroke="#3A3A3A"/>
+      <text x="616" y="88" font-size="12" font-weight="600" fill="#ECEEF2">引擎调度</text>
+      <text x="616" y="108" font-size="10" fill="#8A93A0">阿里云 / 腾讯云 / DeepL</text>
+    </g>
+    <g>
+      <rect x="810" y="64" width="190" height="62" rx="8" fill="#1E1E1E" stroke="#3A3A3A"/>
+      <text x="826" y="88" font-size="12" font-weight="600" fill="#ECEEF2">结果 · Enter 复制并收起</text>
+      <text x="826" y="108" font-size="10" fill="#8A93A0">复制完写回剪贴板</text>
+    </g>
+
+    <!-- 主链路箭头 -->
+    <g stroke="#6E7683" stroke-width="1.2" fill="none" marker-end="url(#arrow)">
+      <path d="M190 95 H216"/>
+      <path d="M380 95 H406"/>
+      <path d="M570 95 H596"/>
+      <path d="M780 95 H806"/>
+    </g>
+
+    <text x="40" y="164" font-size="12" font-weight="600" fill="#ECEEF2">必须显式处理的三条分支</text>
+
+    <!-- 分支 1：快捷键占用（对应节点 1） -->
+    <rect x="40" y="180" width="170" height="72" rx="8" fill="#1A1712" stroke="#4A3E24" stroke-dasharray="4 3"/>
+    <text x="56" y="204" font-size="11" fill="#FBBF24">快捷键被其它程序占用</text>
+    <text x="56" y="222" font-size="10" fill="#8A93A0">注册失败只提示一次，</text>
+    <text x="56" y="238" font-size="10" fill="#8A93A0">托盘菜单仍可打开面板</text>
+
+    <!-- 分支 2：未配置/鉴权失败（对应节点 3） -->
+    <rect x="400" y="180" width="180" height="72" rx="8" fill="#1A1712" stroke="#4A3E24" stroke-dasharray="4 3"/>
+    <text x="416" y="204" font-size="11" fill="#FBBF24">未配置 / 鉴权失败</text>
+    <text x="416" y="222" font-size="10" fill="#8A93A0">引导到凭证弹窗，</text>
+    <text x="416" y="238" font-size="10" fill="#8A93A0">引擎原文错误留在行内</text>
+
+    <!-- 分支 3：超长文本（对应节点 4） -->
+    <rect x="600" y="180" width="190" height="72" rx="8" fill="#1A1712" stroke="#4A3E24" stroke-dasharray="4 3"/>
+    <text x="616" y="204" font-size="11" fill="#FBBF24">超长文本（文献/日志）</text>
+    <text x="616" y="222" font-size="10" fill="#8A93A0">按段落切 ≤4000 字/片，</text>
+    <text x="616" y="238" font-size="10" fill="#8A93A0">顺序请求后按序拼接</text>
+
+    <g stroke="#4A5058" stroke-width="1" fill="none" stroke-dasharray="3 3" marker-end="url(#arrowdim)">
+      <path d="M125 126 V176"/>
+      <path d="M490 126 V176"/>
+      <path d="M690 126 V176"/>
+    </g>
+
+    <!-- 底部：历史与共享状态 -->
+    <rect x="40" y="276" width="960" height="76" rx="8" fill="#181818" stroke="#333333"/>
+    <text x="58" y="300" font-size="11" fill="#ECEEF2">历史：成功的翻译（页面与面板）都追加一条：时间 · 引擎 · 语向 · 源文 · 译文 · 耗时；上限 200 条，可一键清空，不参与 WebDAV 备份。</text>
+    <text x="58" y="322" font-size="11" fill="#ECEEF2">共享状态：主页面与迷你面板共用同一个 Service（配置 / 引擎 / 历史），各自只持有自己的输入框与译文；任一窗口改动都触发两个窗口重绘。</text>
+    <text x="58" y="344" font-size="10" fill="#8A93A0">变量取名不走历史：它是「翻一次 + 本地变换」，产物是标识符候选，回看价值低。</text>
+  </g>
+</svg>

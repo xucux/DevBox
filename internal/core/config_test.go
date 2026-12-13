@@ -282,3 +282,146 @@ func TestNormalizeUpdateProxy(t *testing.T) {
 		}
 	}
 }
+
+// 翻译偏好的默认值：热键开启、面板尺寸与两条布尔开关「缺省即开启」。
+func TestTranslateDefaults(t *testing.T) {
+	def := Default().Translate
+	if def.Engine != TranslateEngineAliyun || def.SourceLang != "auto" || def.TargetLang != "zh" {
+		t.Fatalf("翻译默认值不对: %+v", def)
+	}
+	if def.HistoryMax != 200 || def.Hotkey != DefaultTranslateHotkey || !def.HotkeyEnabled {
+		t.Fatalf("历史/热键默认值不对: %+v", def)
+	}
+	if def.Panel.Width != 420 || def.Panel.Height != 250 || def.Panel.Opacity != 0.96 {
+		t.Fatalf("面板尺寸/透明度默认值不对: %+v", def.Panel)
+	}
+	if !def.Panel.AlwaysOnTop || !def.Panel.PasteClipboard {
+		t.Fatalf("面板开关应为缺省即开启: %+v", def.Panel)
+	}
+}
+
+// 旧配置文件没有 translate 段时，连布尔开关一起取默认。
+func TestApplyDefaultsFillsTranslateForOldConfig(t *testing.T) {
+	cfg := &Config{}
+	applyDefaults(cfg)
+	if cfg.Translate.Hotkey != DefaultTranslateHotkey || !cfg.Translate.HotkeyEnabled {
+		t.Fatalf("旧配置未补默认热键: %+v", cfg.Translate)
+	}
+	if !cfg.Translate.Panel.AlwaysOnTop || !cfg.Translate.Panel.PasteClipboard {
+		t.Fatalf("旧配置未补默认面板开关: %+v", cfg.Translate.Panel)
+	}
+
+	// 用户显式关掉热键与置顶后，再次 applyDefaults 不能被悄悄打开。
+	cfg2 := &Config{Translate: TranslateConfig{
+		Engine:        TranslateEngineAliyun,
+		Hotkey:        DefaultTranslateHotkey,
+		HotkeyEnabled: false,
+		Panel:         TranslatePanelCfg{Width: 420, Height: 250, Opacity: 0.96},
+	}}
+	applyDefaults(cfg2)
+	if cfg2.Translate.HotkeyEnabled {
+		t.Fatal("用户关掉的热键被重新打开了")
+	}
+	if cfg2.Translate.Panel.AlwaysOnTop {
+		t.Fatal("用户关掉的置顶被重新打开了")
+	}
+}
+
+// 引擎条目归一化：未知 ID 丢弃、重复去重、地域/套餐夹到合法值。
+func TestTranslateConfigNormalize(t *testing.T) {
+	in := TranslateConfig{
+		Engine:     "DEEPL",
+		SourceLang: " JP ",
+		TargetLang: "zh-TW",
+		HistoryMax: 2,
+		Hotkey:     " Ctrl+Alt+T ",
+		Engines: []TranslateEngine{
+			{ID: "aliyun"},
+			{ID: "ALIYUN"},                        // 重复（大小写不同）
+			{ID: "tencent", Region: "ap-nowhere"}, // 地域非法
+			{ID: "deepl", Plan: "enterprise"},     // 套餐非法
+			{ID: "baidu"},                         // 未知引擎
+		},
+	}
+	got := in.WithDefaults()
+	if got.Engine != TranslateEngineDeepL {
+		t.Fatalf("引擎标识未小写归一化: %q", got.Engine)
+	}
+	if got.SourceLang != "jp" || got.TargetLang != "zh-tw" {
+		t.Fatalf("语向应去空白并小写，但不校验取值（交给 langmap）: %+v", got)
+	}
+	if got.HistoryMax != 200 {
+		t.Fatalf("越界历史上限未夹住: %d", got.HistoryMax)
+	}
+	if got.Hotkey != DefaultTranslateHotkey {
+		t.Fatalf("热键未归一化: %q", got.Hotkey)
+	}
+	if len(got.Engines) != 3 {
+		t.Fatalf("引擎条目数 %d，期望 3（去重 + 丢未知）: %+v", len(got.Engines), got.Engines)
+	}
+	for _, e := range got.Engines {
+		if e.KeyRef != e.ID {
+			t.Fatalf("KeyRef 应默认等于 ID: %+v", e)
+		}
+		if e.ID == TranslateEngineTencent && e.Region != TranslateRegionGuangzhou {
+			t.Fatalf("非法地域未回落广州: %q", e.Region)
+		}
+		if e.ID == TranslateEngineDeepL && e.Plan != "" {
+			t.Fatalf("非法套餐应清空（按 :fx 自动判定）: %q", e.Plan)
+		}
+		if e.ID == TranslateEngineAliyun && (e.Region != "" || e.Plan != "") {
+			t.Fatalf("阿里云不该带地域/套餐: %+v", e)
+		}
+	}
+}
+
+// 选中的引擎被删掉后回落到第一个已启用的条目。
+func TestTranslateConfigFallsBackToEnabledEngine(t *testing.T) {
+	in := TranslateConfig{
+		Engine: TranslateEngineDeepL,
+		Engines: []TranslateEngine{
+			{ID: "aliyun", Enabled: false},
+			{ID: "tencent", Enabled: true},
+		},
+	}
+	got := in.WithDefaults()
+	if got.Engine != TranslateEngineTencent {
+		t.Fatalf("未回落到已启用引擎: %q", got.Engine)
+	}
+}
+
+// 翻译偏好要能往返；密钥不落进 JSON（这里用 KeyRef 断言）。
+func TestTranslateSurvivesReload(t *testing.T) {
+	p := testPaths(t)
+	cfg := Default()
+	cfg.Translate.Engine = TranslateEngineTencent
+	cfg.Translate.TargetLang = "en"
+	cfg.Translate.Engines = []TranslateEngine{
+		{ID: "aliyun", Enabled: true, KeyRef: "aliyun"},
+		{ID: "tencent", Enabled: true, KeyRef: "tencent", Region: TranslateRegionShanghai},
+	}
+	cfg.Translate.Panel.HasPos = true
+	cfg.Translate.Panel.X = 800
+	cfg.Translate.Panel.Y = 120
+	if err := Save(p, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	loaded, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := loaded.Translate
+	if got.Engine != TranslateEngineTencent || got.TargetLang != "en" {
+		t.Fatalf("翻译偏好未往返: %+v", got)
+	}
+	if len(got.Engines) != 2 || got.Engines[1].Region != TranslateRegionShanghai {
+		t.Fatalf("引擎条目未往返: %+v", got.Engines)
+	}
+	if !got.Panel.HasPos || got.Panel.X != 800 || got.Panel.Y != 120 {
+		t.Fatalf("面板位置未往返: %+v", got.Panel)
+	}
+	if !got.HotkeyEnabled || got.Hotkey != DefaultTranslateHotkey {
+		t.Fatalf("热键默认值未保留: %+v", got)
+	}
+}

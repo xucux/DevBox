@@ -1,0 +1,266 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="760" viewBox="0 0 1180 760">
+  <title>DevBox 翻译页 — 变量取名子页</title>
+  <desc>把中文描述经翻译引擎转成英文短语，再按 Java 约定生成 camelCase / PascalCase / snake_case 等候选标识符。</desc>
+
+  <rect x="0" y="0" width="1180" height="760" fill="#080808"/>
+  <rect x="0.5" y="0.5" width="1179" height="759" fill="none" stroke="#363636"/>
+
+  <g font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">
+    <text x="16" y="21" font-size="12" fill="#8A93A0">DevBox</text>
+    <g stroke="#8A93A0" stroke-width="1.2" fill="none">
+      <path d="M1084 16 H1096"/>
+      <rect x="1108" y="11.5" width="11" height="11" rx="1.5"/>
+      <path d="M1132 12 L1142 22 M1142 12 L1132 22"/>
+    </g>
+    <path d="M0 32 H1180" stroke="#363636"/>
+
+    <!-- 侧栏（与主界面一致，翻译选中） -->
+    <g font-size="11" fill="#8A93A0">
+      <text x="16" y="76">日常</text>
+      <text x="16" y="232">系统</text>
+      <text x="16" y="388">开发</text>
+      <text x="16" y="612">其他</text>
+    </g>
+    <g>
+      <g fill="none" stroke="#8A93A0" stroke-width="1.2">
+        <rect x="18" y="91" width="12" height="14" rx="2"/>
+        <path d="M22 96 H28 M22 100 H28"/>
+        <path d="M18 123 H30 V135 L26 138 H18 Z"/>
+        <path d="M18 155 H30 V164 H22 L18 168 Z"/>
+        <circle cx="24" cy="197" r="4"/>
+        <path d="M16 189 A10 10 0 0 1 16 205 M32 189 A10 10 0 0 0 32 205"/>
+      </g>
+      <g font-size="13" fill="#8A93A0">
+        <text x="42" y="103">笔记</text>
+        <text x="42" y="135">便签</text>
+        <text x="42" y="167">剪贴板</text>
+        <text x="42" y="199">局域网聊天</text>
+      </g>
+    </g>
+    <g>
+      <g fill="none" stroke="#8A93A0" stroke-width="1.2">
+        <path d="M16 258 L20 253 L24 262 L28 249 L32 262"/>
+        <circle cx="24" cy="285" r="6"/>
+        <path d="M18 285 H30 M24 279 A9 6 0 0 0 24 291 A9 6 0 0 1 24 279"/>
+        <rect x="17" y="311" width="14" height="12" rx="2"/>
+        <path d="M20 315 L23 317.5 L20 320"/>
+        <circle cx="24" cy="349" r="6"/>
+        <path d="M24 349 V345 M24 349 L27 351"/>
+      </g>
+      <g font-size="13" fill="#8A93A0">
+        <text x="42" y="263">进程与端口</text>
+        <text x="42" y="295">端口与路由</text>
+        <text x="42" y="327">环境变量</text>
+        <text x="42" y="359">定时关机</text>
+      </g>
+    </g>
+    <g>
+      <g fill="none" stroke="#8A93A0" stroke-width="1.2">
+        <circle cx="20" cy="412" r="3"/>
+        <circle cx="28" cy="404" r="3"/>
+        <circle cx="28" cy="420" r="3"/>
+        <path d="M20 412 H24 A4 4 0 0 0 24 404 H25 M24 412 H25"/>
+        <path d="M17 443 H31 M17 452 H31 M24 443 V452"/>
+        <path d="M17 475 H31 V484 H21 L17 488 Z"/>
+        <circle cx="26" cy="507" r="3"/>
+        <path d="M26 510 V515 A3 3 0 0 1 23 518 H19"/>
+      </g>
+      <g font-size="13" fill="#8A93A0">
+        <text x="42" y="419">Git 与 SSH</text>
+        <text x="42" y="451">速查手册</text>
+        <text x="42" y="483">AI 助手</text>
+      </g>
+      <rect x="8" y="490" width="184" height="28" rx="5.5" fill="#282828"/>
+      <g font-size="10" fill="#ECEEF2">
+        <text x="16" y="509">A</text>
+        <text x="26" y="509">文</text>
+      </g>
+      <text x="42" y="509" font-size="13" fill="#ECEEF2">翻译</text>
+      <g fill="none" stroke="#8A93A0" stroke-width="1.2">
+        <rect x="19" y="539" width="5" height="5" rx="1"/>
+        <rect x="26" y="539" width="5" height="5" rx="1"/>
+        <rect x="19" y="546" width="5" height="5" rx="1"/>
+        <rect x="26" y="546" width="5" height="5" rx="1"/>
+        <path d="M19 574 V568 H27 V574 M23 568 V564 M29 574 V570"/>
+      </g>
+      <g font-size="13" fill="#8A93A0">
+        <text x="42" y="547">工具箱</text>
+        <text x="42" y="579">MCP 测试台</text>
+      </g>
+    </g>
+    <g>
+      <g fill="none" stroke="#8A93A0" stroke-width="1.2">
+        <path d="M24 620 L26.5 626 L33 626.5 L28 630.5 L29.5 637 L24 633.5 L18.5 637 L20 630.5 L15 626.5 L21.5 626 Z"/>
+        <rect x="16" y="652" width="16" height="5" rx="1.5"/>
+        <path d="M16 659 H32 V671 H16 Z"/>
+      </g>
+      <g font-size="13" fill="#8A93A0">
+        <text x="42" y="635">推荐软件</text>
+        <text x="42" y="667">备份</text>
+      </g>
+    </g>
+    <path d="M8 700 H192" stroke="#363636" stroke-width="0.8"/>
+    <g fill="none" stroke="#8A93A0" stroke-width="1.2">
+      <path d="M17 721 H31 M17 726 H31 M17 731 H31"/>
+      <circle cx="21" cy="721" r="1.8" fill="#8A93A0"/>
+      <circle cx="28" cy="726" r="1.8" fill="#8A93A0"/>
+      <circle cx="23" cy="731" r="1.8" fill="#8A93A0"/>
+    </g>
+    <text x="42" y="729" font-size="13" fill="#8A93A0">设置</text>
+  </g>
+
+  <path d="M200 32 V760" stroke="#363636"/>
+  <rect x="201" y="32" width="979" height="728" fill="#141414"/>
+
+  <g font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">
+    <text x="217" y="64" font-size="18" font-weight="600" fill="#ECEEF2">翻译</text>
+    <text x="217" y="82" font-size="11" fill="#8A93A0">变量取名 · 中文描述经引擎译成英文短语，再按 Java 约定产出候选标识符（只建议，不写代码）</text>
+
+    <rect x="772" y="44" width="148" height="30" rx="6" fill="#1E1E1E" stroke="#363636"/>
+    <circle cx="788" cy="59" r="3" fill="#4ADE80"/>
+    <text x="798" y="63" font-size="12" fill="#ECEEF2">阿里云翻译</text>
+    <path d="M900 56 L904 61 L908 56" stroke="#8A93A0" stroke-width="1.3" fill="none"/>
+
+    <rect x="928" y="44" width="30" height="30" rx="6" fill="#1E1E1E" stroke="#363636"/>
+    <g stroke="#ECEEF2" stroke-width="1.2" fill="none">
+      <path d="M935 53 H951 M935 59 H951 M935 65 H951"/>
+      <circle cx="939" cy="53" r="2" fill="#ECEEF2"/>
+      <circle cx="947" cy="59" r="2" fill="#ECEEF2"/>
+      <circle cx="941" cy="65" r="2" fill="#ECEEF2"/>
+    </g>
+    <rect x="970" y="44" width="194" height="30" rx="6" fill="#1E1E1E" stroke="#363636"/>
+    <text x="982" y="63" font-size="11" font-family="'JetBrains Mono',Consolas,monospace" fill="#ECEEF2">Ctrl+Alt+T</text>
+    <text x="1056" y="63" font-size="11" fill="#8A93A0">唤出迷你面板</text>
+
+    <!-- 分段控件：变量取名选中 -->
+    <rect x="217" y="92" width="200" height="30" rx="6" fill="#1E1E1E" stroke="#363636"/>
+    <rect x="317" y="94" width="98" height="26" rx="4" fill="#282828"/>
+    <g font-size="12">
+      <text x="268" y="112" text-anchor="middle" fill="#8A93A0">文本翻译</text>
+      <text x="366" y="112" text-anchor="middle" fill="#ECEEF2">变量取名</text>
+    </g>
+    <text x="1164" y="112" text-anchor="end" font-size="11" fill="#8A93A0">单词/短语场景 · 不落历史</text>
+
+    <!-- 描述输入 -->
+    <text x="217" y="158" font-size="11" fill="#8A93A0">描述</text>
+    <text x="929" y="126" text-anchor="end" font-size="10" fill="#8A93A0">中文或英文，尽量是名词短语</text>
+    <rect x="248" y="138" width="576" height="32" rx="6" fill="#1E1E1E" stroke="#363636"/>
+    <text x="262" y="158" font-size="13.5" fill="#ECEEF2">用户登录失败次数</text>
+    <rect x="376" y="146" width="1.5" height="15" fill="#ECEEF2"/>
+    <rect x="836" y="138" width="93" height="32" rx="5.5" fill="#F2F2F2"/>
+    <text x="882" y="158" text-anchor="middle" font-size="12" font-weight="600" fill="#111111">取名</text>
+
+    <!-- 用途 -->
+    <text x="217" y="200" font-size="11" fill="#8A93A0">用途</text>
+    <g font-size="12">
+      <rect x="252" y="180" width="52" height="28" rx="5.5" fill="#282828" stroke="#363636"/>
+      <text x="278" y="199" text-anchor="middle" fill="#ECEEF2">字段</text>
+      <rect x="310" y="180" width="52" height="28" rx="5.5" fill="#1E1E1E" stroke="#363636"/>
+      <text x="336" y="199" text-anchor="middle" fill="#8A93A0">方法</text>
+      <rect x="368" y="180" width="52" height="28" rx="5.5" fill="#1E1E1E" stroke="#363636"/>
+      <text x="394" y="199" text-anchor="middle" fill="#8A93A0">类</text>
+      <rect x="426" y="180" width="52" height="28" rx="5.5" fill="#1E1E1E" stroke="#363636"/>
+      <text x="452" y="199" text-anchor="middle" fill="#8A93A0">常量</text>
+      <rect x="484" y="180" width="56" height="28" rx="5.5" fill="#1E1E1E" stroke="#363636"/>
+      <text x="512" y="199" text-anchor="middle" fill="#8A93A0">表名</text>
+    </g>
+    <!-- 布尔开关（关） -->
+    <rect x="560" y="186" width="28" height="16" rx="8" fill="#282828" stroke="#363636"/>
+    <circle cx="568" cy="194" r="5.5" fill="#8A93A0"/>
+    <text x="598" y="199" font-size="11" fill="#8A93A0">布尔字段（自动加 is / has 前缀）</text>
+
+    <!-- 英文短语 -->
+    <rect x="217" y="228" width="712" height="62" rx="8" fill="#1E1E1E" stroke="#363636"/>
+    <text x="233" y="249" font-size="11" fill="#8A93A0">英文短语</text>
+    <text x="233" y="273" font-size="15" font-family="'JetBrains Mono',Consolas,monospace" fill="#ECEEF2">user login failure count</text>
+    <text x="897" y="273" text-anchor="end" font-size="10" fill="#8A93A0">阿里云 · 通用版 · 38ms</text>
+    <text x="897" y="249" text-anchor="end" font-size="11" fill="#8A93A0">换个译法</text>
+
+    <!-- 结果表 -->
+    <rect x="217" y="302" width="712" height="306" rx="8" fill="#1E1E1E" stroke="#363636"/>
+    <text x="233" y="326" font-size="10" fill="#8A93A0">命名风格</text>
+    <text x="373" y="326" font-size="10" fill="#8A93A0">结果</text>
+    <text x="897" y="326" text-anchor="end" font-size="10" fill="#8A93A0">操作</text>
+    <path d="M233 336 H913" stroke="#363636" stroke-width="0.8"/>
+
+    <g font-size="12" fill="#8A93A0">
+      <text x="233" y="366">camelCase</text>
+      <text x="233" y="410">PascalCase</text>
+      <text x="233" y="454">snake_case</text>
+      <text x="233" y="498">CONSTANT_CASE</text>
+      <text x="233" y="542">kebab-case</text>
+    </g>
+    <g font-size="14" font-family="'JetBrains Mono',Consolas,monospace" fill="#ECEEF2">
+      <text x="373" y="366">userLoginFailCount</text>
+      <text x="373" y="410">UserLoginFailCount</text>
+      <text x="373" y="454">user_login_fail_count</text>
+      <text x="373" y="498">USER_LOGIN_FAIL_COUNT</text>
+      <text x="373" y="542">user-login-fail-count</text>
+    </g>
+    <g fill="#1E1E1E" stroke="#363636">
+      <rect x="833" y="350" width="64" height="24" rx="5"/>
+      <rect x="833" y="394" width="64" height="24" rx="5"/>
+      <rect x="833" y="438" width="64" height="24" rx="5"/>
+      <rect x="833" y="482" width="64" height="24" rx="5"/>
+      <rect x="833" y="526" width="64" height="24" rx="5"/>
+    </g>
+    <g font-size="11" fill="#ECEEF2" text-anchor="middle">
+      <text x="865" y="366">复制</text>
+      <text x="865" y="410">复制</text>
+      <text x="865" y="454">复制</text>
+      <text x="865" y="498">复制</text>
+      <text x="865" y="542">复制</text>
+    </g>
+    <g stroke="#363636" stroke-width="0.8">
+      <path d="M233 380 H913"/>
+      <path d="M233 424 H913"/>
+      <path d="M233 468 H913"/>
+      <path d="M233 512 H913"/>
+    </g>
+
+    <!-- 校验行 -->
+    <circle cx="239" cy="578" r="6" fill="none" stroke="#4ADE80" stroke-width="1.3"/>
+    <path d="M236 578 L238.5 580.5 L242.5 575" fill="none" stroke="#4ADE80" stroke-width="1.3"/>
+    <text x="252" y="582" font-size="11" fill="#3FBF6C">21 个字符 · 4 个词 · 未命中 Java 关键字 · 符合当前用途（字段）</text>
+    <text x="897" y="582" text-anchor="end" font-size="11" fill="#ECEEF2">复制全部</text>
+
+    <!-- 底部提示 -->
+    <text x="217" y="722" font-size="11" fill="#8A93A0">Enter 重新取名 · 点任意一行「复制」 · 小写开头的是字段/变量，大写开头的是类</text>
+    <text x="1164" y="722" text-anchor="end" font-size="11" fill="#8A93A0">不写入代码 · 不落历史</text>
+
+    <!-- 右栏：命名规则 -->
+    <rect x="941" y="176" width="223" height="432" rx="8" fill="#1E1E1E" stroke="#363636"/>
+    <text x="957" y="199" font-size="12" font-weight="600" fill="#ECEEF2">Java 命名约定</text>
+    <path d="M949 211 H1156" stroke="#363636" stroke-width="0.8"/>
+
+    <g font-size="11" fill="#8A93A0">
+      <text x="957" y="234">字段 / 变量</text>
+      <text x="957" y="266">方法</text>
+      <text x="957" y="298">类 / 接口</text>
+      <text x="957" y="330">常量</text>
+      <text x="957" y="362">表 / 列</text>
+      <text x="957" y="394">布尔</text>
+    </g>
+    <g font-size="11" font-family="'JetBrains Mono',Consolas,monospace" fill="#ECEEF2" text-anchor="end">
+      <text x="1150" y="234">userLoginFailCount</text>
+      <text x="1150" y="266">retryWithBackoff</text>
+      <text x="1150" y="298">OrderService</text>
+      <text x="1150" y="330">MAX_RETRY_COUNT</text>
+      <text x="1150" y="362">order_item</text>
+      <text x="1150" y="394">isLoginFailed</text>
+    </g>
+    <path d="M949 410 H1156" stroke="#363636" stroke-width="0.8"/>
+    <text x="957" y="432" font-size="11" fill="#ECEEF2">校验</text>
+    <g font-size="10.5" fill="#8A93A0">
+      <text x="957" y="454">· 命中 53 个 Java 关键字时改名</text>
+      <text x="957" y="474">· 超过 32 字符给黄色提示</text>
+      <text x="957" y="494">· 空格 / 连字符自动归一</text>
+      <text x="957" y="514">· 与 java.lang 类同名给提示</text>
+      <text x="957" y="534">· 复数与词形由引擎给出，</text>
+      <text x="965" y="550">不做本地词形变换</text>
+    </g>
+    <path d="M949 566 H1156" stroke="#363636" stroke-width="0.8"/>
+    <text x="957" y="588" font-size="10.5" fill="#FBBF24">与 JDK 类同名的例子</text>
+    <text x="957" y="606" font-size="10.5" fill="#8A93A0">类 → Class → 建议 Category</text>
+  </g>
+</svg>

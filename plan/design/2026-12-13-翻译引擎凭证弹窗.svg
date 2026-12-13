@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="640" viewBox="0 0 1060 640">
+  <title>DevBox 翻译 — 三个引擎的凭证弹窗</title>
+  <desc>阿里云、腾讯云、DeepL 三个翻译引擎的凭证设置弹窗；密钥进系统密钥链，保存后立即探活。</desc>
+  <defs>
+    <filter id="dlg" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000000" flood-opacity="0.5"/>
+    </filter>
+  </defs>
+
+  <rect x="0" y="0" width="1060" height="640" fill="#0E0F12"/>
+
+  <g font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">
+    <!-- ================= 阿里云 ================= -->
+    <g filter="url(#dlg)">
+      <rect x="24" y="44" width="480" height="220" rx="10" fill="#1E1E1E" stroke="#3A3A3A"/>
+    </g>
+    <rect x="24" y="44" width="480" height="38" rx="10" fill="#242424"/>
+    <rect x="24" y="70" width="480" height="12" fill="#242424"/>
+    <rect x="40" y="56" width="18" height="18" rx="4" fill="#F26B1D"/>
+    <text x="44" y="70" font-size="10" font-weight="700" fill="#FFFFFF">A</text>
+    <text x="68" y="70" font-size="13" font-weight="600" fill="#ECEEF2">阿里云翻译 · 凭证</text>
+    <g stroke="#8A93A0" stroke-width="1.3" fill="none"><path d="M470 58 L480 70 M480 58 L470 70"/></g>
+    <path d="M24 82 H504" stroke="#333333"/>
+
+    <text x="44" y="115" font-size="12" fill="#ECEEF2">AccessKeyId</text>
+    <rect x="156" y="98" width="328" height="32" rx="5.5" fill="#141414" stroke="#363636"/>
+    <text x="168" y="119" font-size="12" font-family="'JetBrains Mono',Consolas,monospace" fill="#ECEEF2">LTAI5tMteh6cXoSJoLLqcfvv</text>
+
+    <text x="44" y="161" font-size="12" fill="#ECEEF2">AccessKeySecret</text>
+    <rect x="156" y="144" width="328" height="32" rx="5.5" fill="#141414" stroke="#363636"/>
+    <text x="168" y="165" font-size="13" fill="#8A93A0">••••••••••••••••••••••••</text>
+    <text x="472" y="165" text-anchor="end" font-size="10" fill="#8A93A0">显示</text>
+
+    <text x="44" y="197" font-size="11" fill="#5B9BFF">打开服务商帮助页</text>
+    <g stroke="#5B9BFF" stroke-width="1.2" fill="none">
+      <path d="M132 189 H140 V197 M134 189 H140 M134 195 L140 189"/>
+    </g>
+
+    <rect x="298" y="204" width="88" height="32" rx="5.5" fill="#1E1E1E" stroke="#363636"/>
+    <text x="342" y="224" text-anchor="middle" font-size="12" fill="#ECEEF2">取消</text>
+    <rect x="396" y="204" width="88" height="32" rx="5.5" fill="#F2F2F2"/>
+    <text x="440" y="224" text-anchor="middle" font-size="12" font-weight="600" fill="#111111">确定</text>
+
+    <text x="24" y="284" font-size="10" fill="#6E7683">阿里云 · OpenAPI alimt 2018-10-12 / TranslateGeneral</text>
+
+    <!-- ================= 腾讯云 ================= -->
+    <g filter="url(#dlg)">
+      <rect x="528" y="44" width="506" height="260" rx="10" fill="#1E1E1E" stroke="#3A3A3A"/>
+    </g>
+    <rect x="528" y="44" width="506" height="38" rx="10" fill="#242424"/>
+    <rect x="528" y="70" width="506" height="12" fill="#242424"/>
+    <rect x="544" y="56" width="18" height="18" rx="4" fill="#1E63FF"/>
+    <text x="548" y="70" font-size="10" font-weight="700" fill="#FFFFFF">T</text>
+    <text x="572" y="70" font-size="13" font-weight="600" fill="#ECEEF2">腾讯云翻译 · 凭证</text>
+    <g stroke="#8A93A0" stroke-width="1.3" fill="none"><path d="M1004 58 L1014 70 M1014 58 L1004 70"/></g>
+    <path d="M528 82 H1034" stroke="#333333"/>
+
+    <text x="548" y="115" font-size="12" fill="#ECEEF2">AccessKeyId</text>
+    <rect x="660" y="98" width="354" height="32" rx="5.5" fill="#141414" stroke="#363636"/>
+    <text x="672" y="119" font-size="11" fill="#6E7683">腾讯云 API 密钥 SecretId</text>
+
+    <text x="548" y="161" font-size="12" fill="#ECEEF2">AccessKeySecret</text>
+    <rect x="660" y="144" width="354" height="32" rx="5.5" fill="#141414" stroke="#363636"/>
+    <text x="672" y="165" font-size="11" fill="#6E7683">对应 SecretKey</text>
+    <text x="1002" y="165" text-anchor="end" font-size="10" fill="#8A93A0">显示</text>
+
+    <text x="548" y="207" font-size="12" fill="#ECEEF2">机器翻译地域</text>
+    <rect x="660" y="190" width="354" height="32" rx="5.5" fill="#141414" stroke="#363636"/>
+    <text x="672" y="211" font-size="12" fill="#ECEEF2">华南地区（广州） / Guangzhou</text>
+    <path d="M990 202 L994 207 L998 202" stroke="#8A93A0" stroke-width="1.3" fill="none"/>
+
+    <text x="548" y="243" font-size="11" fill="#5B9BFF">打开服务商帮助页</text>
+    <g stroke="#5B9BFF" stroke-width="1.2" fill="none">
+      <path d="M636 235 H644 V243 M638 235 H644 M638 241 L644 235"/>
+    </g>
+
+    <rect x="828" y="244" width="88" height="32" rx="5.5" fill="#1E1E1E" stroke="#363636"/>
+    <text x="872" y="264" text-anchor="middle" font-size="12" fill="#ECEEF2">取消</text>
+    <rect x="926" y="244" width="88" height="32" rx="5.5" fill="#F2F2F2"/>
+    <text x="970" y="264" text-anchor="middle" font-size="12" font-weight="600" fill="#111111">确定</text>
+
+    <text x="528" y="324" font-size="10" fill="#6E7683">腾讯云 · TMT 2018-03-21 / TextTranslate；地域默认 ap-guangzhou</text>
+
+    <!-- ================= DeepL ================= -->
+    <g filter="url(#dlg)">
+      <rect x="24" y="300" width="480" height="288" rx="10" fill="#1E1E1E" stroke="#3A3A3A"/>
+    </g>
+    <rect x="24" y="300" width="480" height="38" rx="10" fill="#242424"/>
+    <rect x="24" y="326" width="480" height="12" fill="#242424"/>
+    <rect x="40" y="312" width="18" height="18" rx="4" fill="#0F2B46"/>
+    <text x="45" y="326" font-size="10" font-weight="700" fill="#FFFFFF">D</text>
+    <text x="68" y="326" font-size="13" font-weight="600" fill="#ECEEF2">DeepL 翻译 · 凭证</text>
+    <g stroke="#8A93A0" stroke-width="1.3" fill="none"><path d="M470 314 L480 326 M480 314 L470 326"/></g>
+    <path d="M24 338 H504" stroke="#333333"/>
+
+    <text x="44" y="371" font-size="12" fill="#ECEEF2">认证密钥</text>
+    <rect x="118" y="354" width="366" height="32" rx="5.5" fill="#141414" stroke="#363636"/>
+    <text x="130" y="375" font-size="11" fill="#6E7683">以 :fx 结尾的是 Free 版密钥</text>
+
+    <text x="44" y="406" font-size="11" fill="#8A93A0">请在 DeepL 账户设置中获取认证密钥。</text>
+    <text x="44" y="428" font-size="11" fill="#5B9BFF">打开服务商帮助页</text>
+    <g stroke="#5B9BFF" stroke-width="1.2" fill="none">
+      <path d="M132 420 H140 V428 M134 420 H140 M134 426 L140 420"/>
+    </g>
+
+    <path d="M44 444 H484" stroke="#333333"/>
+
+    <text x="44" y="468" font-size="11" fill="#8A93A0">已翻译</text>
+    <text x="140" y="468" font-size="11" fill="#ECEEF2">1,204,331 字符</text>
+    <text x="44" y="492" font-size="11" fill="#8A93A0">本月配额</text>
+    <text x="140" y="492" font-size="11" fill="#ECEEF2">128,400 / 500,000</text>
+    <rect x="290" y="482" width="194" height="6" rx="3" fill="#282828"/>
+    <rect x="290" y="482" width="50" height="6" rx="3" fill="#4ADE80"/>
+
+    <rect x="298" y="520" width="88" height="32" rx="5.5" fill="#1E1E1E" stroke="#363636"/>
+    <text x="342" y="540" text-anchor="middle" font-size="12" fill="#ECEEF2">取消</text>
+    <rect x="396" y="520" width="88" height="32" rx="5.5" fill="#F2F2F2"/>
+    <text x="440" y="540" text-anchor="middle" font-size="12" font-weight="600" fill="#111111">确定</text>
+
+    <text x="24" y="612" font-size="10" fill="#6E7683">DeepL · POST /v2/translate，鉴权头 DeepL-Auth-Key</text>
+
+    <!-- ================= 共通交互说明 ================= -->
+    <rect x="528" y="340" width="506" height="264" rx="10" fill="#181818" stroke="#333333"/>
+    <text x="548" y="368" font-size="12" font-weight="600" fill="#ECEEF2">三个弹窗共用的交互</text>
+    <path d="M548 378 H1014" stroke="#333333" stroke-width="0.8"/>
+    <g font-size="11" fill="#8A93A0">
+      <text x="548" y="402">· 密钥写系统密钥链，config.json 只留 KeyRef 与“已配置”</text>
+      <text x="548" y="424">· AccessKeySecret / SecretKey 默认打码，右侧可临时显示</text>
+      <text x="548" y="446">· 确定 = 落盘 + 立刻用固定短文本探活，失败原因留在弹窗</text>
+      <text x="548" y="468">· 探活成功后面板与页面顶部出现绿色就绪点与延迟</text>
+      <text x="548" y="490">· 帮助页用系统浏览器打开：vivaapp.OpenURL</text>
+      <text x="548" y="512">· 引擎未配置时：下拉里灰显，选中后直接引导到本弹窗</text>
+    </g>
+    <path d="M548 528 H1014" stroke="#333333" stroke-width="0.8"/>
+    <text x="548" y="552" font-size="11" fill="#FBBF24">错误样例</text>
+    <text x="548" y="570" font-size="11" fill="#8A93A0">「AccessKey 无效，或未开通机器翻译服务」</text>
+    <text x="548" y="588" font-size="11" fill="#8A93A0">「本月免费额度已用完」 —— 腾讯错误码翻译成人话</text>
+  </g>
+</svg>

@@ -141,8 +141,9 @@ type trayDeps struct {
 	Log  *core.Logger
 	// Show/Hide 显隐主窗口；Quit 退出应用。
 	Show, Hide, Quit func()
-	// TogglePanel 显示/收起迷你便签面板。
-	TogglePanel func()
+	// TogglePanel 显示/收起迷你便签面板；ToggleTranslate 显示/收起快速翻译面板。
+	TogglePanel     func()
+	ToggleTranslate func()
 	// Unread 返回局域网未读条数；OpenChat 打开聊天页。
 	Unread   func() int
 	OpenChat func()
@@ -177,6 +178,11 @@ func buildTrayMenu(deps trayDeps, count int, setTooltip func(string)) []app.Menu
 	}
 	if deps.TogglePanel != nil {
 		items = append(items, app.MenuItem{Title: i18n.T("tray.mini"), ID: "tray.mini", OnSelect: deps.TogglePanel})
+	}
+	if deps.ToggleTranslate != nil {
+		items = append(items, app.MenuItem{
+			Title: i18n.T("tray.translate"), ID: "tray.translate", OnSelect: deps.ToggleTranslate,
+		})
 	}
 	// 「检查更新」「开源地址」不随状态变化：前者把主窗口带出来并打开更新弹窗，
 	// 后者交给系统浏览器。两条都带 ID，Linux 托盘的菜单跨构建也能命中同一项。

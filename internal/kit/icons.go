@@ -140,6 +140,16 @@ var (
 	)...)
 	// IconNavAIChat AI 助手：对话气泡。
 	IconNavAIChat = icon(poly(true, 4, 5, 20, 5, 20, 16, 9, 16, 5, 20, 5, 16, 4, 16)...)
+	// IconNavTranslate 翻译：左上一条横线 + A 形，右下一个小 A（Lucide languages 的手写版）。
+	// 两段形状都比「一个字母」更能在 14px 下读出「两种语言互换」。
+	IconNavTranslate = icon(join(
+		line(3, 5, 14, 5),
+		line(7, 3, 8, 3),
+		poly(false, 5, 8, 11, 14),
+		poly(false, 4, 14, 10, 8, 12, 5),
+		line(14, 18, 20, 18),
+		poly(false, 21, 21, 17, 12, 13, 21),
+	)...)
 	// IconNavTools 工具箱：四宫格。
 	IconNavTools = icon(join(
 		poly(true, 4, 4, 11, 4, 11, 11, 4, 11),
