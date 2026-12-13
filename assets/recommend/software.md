@@ -1,6 +1,6 @@
 # 推荐软件
 
-> 内置列表随版本发布；可在「推荐软件」页从远程更新。安装命令以 Windows 为主，Linux 备选写在括号里。
+> 内置列表随版本发布；可在「推荐软件」页从远程更新。条目均为开源仓库，点开地址即可。
 
 ## 开源项目
 
@@ -29,107 +29,12 @@
 - 基于 Tauri 的现代代理客户端，覆盖 Windows、macOS 与 Linux。
 - 地址：[github.com/clash-verge-rev/clash-verge-rev](https://github.com/clash-verge-rev/clash-verge-rev)
 
+### FlClash
+
+- 基于 Flutter 的多平台代理客户端：Windows、macOS、Linux 与 Android 共用一套界面，内置 Mihomo 内核，支持订阅、规则与分流管理。
+- 地址：[github.com/concord-net/FlClash](https://github.com/concord-net/FlClash)
+
 ### FluxDown
 
 - Rust 驱动的多协议下载管理器：HTTP/FTP/BitTorrent 磁力链接、HLS/DASH 流媒体，智能多线程加速与浏览器无缝集成，无广告。
 - 地址：[github.com/zerx-lab/FluxDown](https://github.com/zerx-lab/FluxDown)
-
-## 终端与 Shell
-
-### Windows Terminal
-
-- 多标签、GPU 渲染、可自定义配色。
-- 安装：`winget install --id Microsoft.WindowsTerminal -e`
-
-### PowerShell 7
-
-- 跨平台、并行管道、更好的错误信息。
-- 安装：`winget install --id Microsoft.PowerShell -e`
-
-### Starship
-
-- 跨 shell 的提示符，显示 Git 分支与耗时。
-- 安装：`winget install --id Starship.Starship -e`
-
-## 开发工具
-
-### Visual Studio Code
-
-- 轻量编辑器，插件生态完整。
-- 安装：`winget install --id Microsoft.VisualStudioCode -e`
-
-### Git
-
-- 版本控制；Windows 版自带 Git Bash。
-- 安装：`winget install --id Git.Git -e`
-
-### Go
-
-- 单二进制、内置测试与竞态检测。
-- 安装：`winget install --id GoLang.Go -e`
-
-### Node.js LTS
-
-- 前端与脚本运行时。
-- 安装：`winget install --id OpenJS.NodeJS.LTS -e`
-
-### pnpm
-
-- 节省磁盘的包管理器。
-- 安装：`corepack enable && corepack prepare pnpm@latest --activate`
-
-## 命令行增强
-
-### ripgrep
-
-- 比 grep 快的递归搜索。
-- 安装：`winget install --id BurntSushi.ripgrep.MSVC -e`
-
-### fd
-
-- 友好的 find 替代品。
-- 安装：`winget install --id sharkdp.fd -e`
-
-### jq
-
-- 命令行 JSON 处理。
-- 安装：`winget install --id jqlang.jq -e`
-
-### bat
-
-- 带语法高亮的 cat。
-- 安装：`winget install --id sharkdp.bat -e`
-
-## 系统与网络
-
-### 7-Zip
-
-- 开源压缩工具。
-- 安装：`winget install --id 7zip.7zip -e`
-
-### Wireshark
-
-- 抓包与协议分析。
-- 安装：`winget install --id WiresharkFoundation.Wireshark -e`
-
-### Everything
-
-- 秒级文件名搜索（NTFS 索引）。
-- 安装：`winget install --id voidtools.Everything -e`
-
-## 容器
-
-### Docker Desktop
-
-- 本地容器与 Compose。
-- 安装：`winget install --id Docker.DockerDesktop -e`
-
-### Podman Desktop
-
-- 无守护进程的容器替代方案。
-- 安装：`winget install --id RedHat.Podman-Desktop -e`
-
-## 安全提示
-
-- 从官方源或包管理器安装，避免第三方“绿色版”。
-- 安装前确认发布者与签名；升级后留意权限请求变化。

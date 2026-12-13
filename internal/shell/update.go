@@ -201,6 +201,42 @@ func (s *Shell) updateProxyView(c ui.C) {
 	if s.proxyErr != "" {
 		ui.Text(c, s.proxyErr).FontSize(11).Color(theme.Danger).PadTop(4)
 	}
+
+	// 常见本机代理客户端（Clash 系 7897/7890、SOCKS5 7897）一键填入：
+	// 让用户手打地址与端口是这几行代码唯一要解决的事。
+	// 只用短标签 + Tooltip 放完整地址——设置内容区约 570px，三条完整 URL 会挤成两行。
+	ui.Row(c).FillWidth().Items(ui.Center).Gap(6).PadTop(6).Children(func() {
+		ui.Text(c, i18n.T("settings.update.proxyPresets")).FontSize(11).Muted()
+		for idx, preset := range updateProxyPresets {
+			if ui.Button(c.KeyInt(keyUpdateProxyPreset+idx), preset.Label).Outline().Small().
+				Tooltip(preset.URL).Clicked() {
+				s.applyProxyPreset(preset.URL)
+			}
+		}
+	})
+}
+
+// updateProxyPreset 是一个「快捷填入」项：短标签给按钮，完整地址进输入框与 Tooltip。
+type updateProxyPreset struct {
+	Label string
+	URL   string
+}
+
+// updateProxyPresets 是本机代理客户端最常见的监听地址，顺序按国内使用频率。
+var updateProxyPresets = []updateProxyPreset{
+	{Label: "HTTP :7897", URL: "http://127.0.0.1:7897"},
+	{Label: "HTTP :7890", URL: "http://127.0.0.1:7890"},
+	{Label: "SOCKS5 :7897", URL: "socks5://127.0.0.1:7897"},
+}
+
+// applyProxyPreset 填入一个预设地址并立即生效。
+//
+// 复用 applyProxyText：校验、落盘、清掉旧代理下的检查结果都走同一条链路，
+// 预设值也要过一遍归一化（万一以后有人手改成非法地址）。
+func (s *Shell) applyProxyPreset(url string) {
+	s.proxyMode = "manual"
+	s.proxyURL = url
+	s.applyProxyText()
 }
 
 // initUpdateProxy 把配置里的归一化值还原成界面状态。

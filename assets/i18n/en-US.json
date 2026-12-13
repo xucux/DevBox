@@ -171,6 +171,7 @@
   "settings.update.proxyNone": "No proxy",
   "settings.update.proxyManual": "Custom",
   "settings.update.proxyPlaceholder": "e.g. http://127.0.0.1:7890 or socks5://127.0.0.1:1080",
+  "settings.update.proxyPresets": "Quick fill",
   "update.toast.title": "{app} {version} is available.",
   "update.toast.desc": "It won't interrupt your session — update whenever you're ready.",
   "update.toast.action": "View",

@@ -61,10 +61,12 @@ const (
 	keyUpdateCopyErr = 3713
 	keyUpdateProxy   = 3720
 	keyUpdateProxyOK = 3721
-	keyUpdateSource  = 3730
-	keyUpdateMirror  = 3731
-	keyUpdDlgSource  = 3740
-	keyUpdDlgChannel = 3741
+	// keyUpdateProxyPreset 起是「快捷填入」的几个本机代理地址按钮。
+	keyUpdateProxyPreset = 3722
+	keyUpdateSource      = 3730
+	keyUpdateMirror      = 3731
+	keyUpdDlgSource      = 3740
+	keyUpdDlgChannel     = 3741
 )
 
 // clipEntriesStep 是保留条数每次增减的步长；范围限制在 200–20000。
@@ -81,11 +83,15 @@ func (s *Shell) settings(c ui.C) {
 	}
 	i18n := s.deps.I18n
 
-	// 高度取 520 而不是「刚好装下最短的一页」：分类里内容最多的是「更新」，
-	// 462 时它的最后一项会贴到滚动区边缘、看起来像被裁掉。上限由窗口最小高度决定——
-	// 框架把弹窗表面夹在「窗口高 - 32」以内（ui/dialog_paint.go），560 的最小窗口给出 528，
-	// 520 仍留 20 的遮罩，再高就会被夹住、内容反而被压。
-	ui.Modal(c, &s.settingsOpen, i18n.T("settings.title"), ui.ModalSpec{Width: 720, Height: 520},
+	// 高度按窗口给，而不是写死 520：分类里内容最多的是「更新」，自定义代理展开后
+	// 内容约 483 高，520 的弹窗装不下，会把「代理地址」输入框与快捷填入切到折叠线以下
+	// （选了「自定义」却看不到输入框）。上限 640，下限 520；窗口不够时框架会把表面
+	// 夹在「窗口高 - 32」以内（ui/dialog_paint.go），滚动区照旧兜底。
+	height := float32(520)
+	if bounds := c.Bounds(); bounds.Height > 0 {
+		height = min(max(bounds.Height-32, 520), 640)
+	}
+	ui.Modal(c, &s.settingsOpen, i18n.T("settings.title"), ui.ModalSpec{Width: 720, Height: height},
 		func() { s.settingsBody(c) },
 		func() {
 			if ui.Button(c, i18n.T("settings.done")).Clicked() {
@@ -107,8 +113,9 @@ func (s *Shell) settingsBody(c ui.C) {
 			s.settingsNav(c, theme)
 		})
 		ui.Divider(c)
-		// 内容可能比弹窗高（将来的分类会有更多项），右侧自己滚动。
-		ui.Scroll(c).Grow(1).FillHeight().Children(func() {
+		// 内容可能比弹窗高（「更新」页展开自定义代理就会超），右侧自己滚动；
+		// 给出滚动条，小窗口下用户才知道下面还有控件。
+		ui.Scroll(c).Grow(1).FillHeight().Scrollbars().Children(func() {
 			ui.Column(c).Grow(1).Pad(14).Gap(12).Children(func() {
 				switch s.settingsTab {
 				case tabGeneral:

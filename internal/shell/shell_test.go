@@ -321,6 +321,49 @@ func TestUpdateSourceMirrorSettings(t *testing.T) {
 	}
 }
 
+// 「自定义代理」下的快捷填入按钮：点一下就把常见的本机地址写进配置。
+//
+// 三个地址都是国内代理客户端的默认监听（Clash 系 7897/7890、SOCKS5 7897）；
+// 校验/落盘复用 applyProxyText，所以这里只断言回调拿到的归一化值。
+func TestUpdateProxyQuickFill(t *testing.T) {
+	var applied []string
+	_, driver, _ := openWith(t, func(deps *shell.Deps) {
+		deps.OnUpdateProxy = func(value string) { applied = append(applied, value) }
+	})
+	click(t, driver, "设置")
+	click(t, driver, "更新")
+	// 默认「跟随系统」：没有输入框，也就不该有快捷按钮。
+	if shows(driver, "快速填入") {
+		t.Fatal("跟随系统时不该出现快捷填入")
+	}
+	click(t, driver, "自定义")
+	// 切到自定义后地址输入框与快捷按钮必须**直接可见**：弹窗高度按窗口算，
+	// 520 时它们会被折叠到滚动区以下（用户点了自定义却看不到输入框）。
+	if !shows(driver, "快速填入") {
+		t.Fatal("自定义模式缺少「快速填入」")
+	}
+	if !shows(driver, "127.0.0.1:7890 或 socks5") {
+		t.Fatal("自定义模式缺少代理地址输入框")
+	}
+	for _, want := range []string{"HTTP :7897", "HTTP :7890", "SOCKS5 :7897"} {
+		if !hasHit(driver, want) {
+			t.Fatalf("缺少快捷填入按钮 %q", want)
+		}
+	}
+
+	click(t, driver, "HTTP :7897")
+	click(t, driver, "SOCKS5 :7897")
+	want := []string{"http://127.0.0.1:7897", "socks5://127.0.0.1:7897"}
+	if len(applied) != len(want) {
+		t.Fatalf("OnUpdateProxy 调用 %d 次，期望 %d 次: %v", len(applied), len(want), applied)
+	}
+	for idx := range want {
+		if applied[idx] != want[idx] {
+			t.Fatalf("第 %d 次填入落盘 %q，期望 %q", idx+1, applied[idx], want[idx])
+		}
+	}
+}
+
 // 设置页手动检查更新应直接打开更新弹窗，而不是只点亮顶栏图标。
 func TestManualCheckOpensDialog(t *testing.T) {
 	release := &updatecore.Release{

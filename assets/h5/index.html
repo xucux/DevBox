@@ -66,6 +66,7 @@
             <strong>{{ activeConv ? (activeConv.title || '会话') : 'DevBox' }}</strong>
             <span>{{ activeConv ? kindLabel(activeConv.kind) : '选择左侧会话' }}</span>
           </div>
+          <button class="head-copy" :disabled="!messages.length" title="把当前会话的消息复制成纯文本" @click="copyAllMessages">复制全部</button>
           <div class="status" :class="connectionClass">
             <span class="dot"></span>{{ statusText }}
           </div>
@@ -79,6 +80,7 @@
               <div class="msg-meta" v-if="msg.kind !== 'system'">
                 <span>{{ msg.own ? '我' : (msg.fromNick || '匿名') }}</span>
                 <span>{{ clock(msg.ts) }}</span>
+                <button class="msg-copy" title="复制这条消息" @click.stop="copyMessage(msg)">复制</button>
               </div>
               <div v-if="msg.kind === 'system'" class="sys-text">{{ msg.text }}</div>
               <div v-else-if="msg.revoked" class="text file-muted">消息已撤回</div>

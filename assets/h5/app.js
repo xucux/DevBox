@@ -241,6 +241,78 @@ const app = createApp({
       toastTimer = setTimeout(() => (toast.value = ''), 3200);
     }
 
+    // ---------- 复制 ----------
+    // 局域网是 http:// 开头，不是安全上下文：安卓 Chrome 里 navigator.clipboard 常常
+    // 是 undefined，iOS 又要求必须在用户手势里同步执行。所以先试 Clipboard API，
+    // 失败（或不存在）再退回 textarea + execCommand 这条老路。
+    function legacyCopy(text) {
+      try {
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.setAttribute('readonly', 'readonly');
+        area.style.position = 'fixed';
+        area.style.top = '-1000px';
+        area.style.left = '0';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        area.setSelectionRange(0, text.length);
+        const ok = document.execCommand('copy');
+        document.body.removeChild(area);
+        return ok;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function copyText(value, okText) {
+      const text = String(value == null ? '' : value);
+      if (!text) return;
+      const done = (ok) => showToast(ok ? okText || '已复制' : '复制失败，请长按文字选择后复制');
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(
+          () => done(true),
+          () => done(legacyCopy(text))
+        );
+        return;
+      }
+      done(legacyCopy(text));
+    }
+
+    // plainText 与桌面端 copyMessage 一致：文本消息取原文（含表情标记），
+    // 文件/图片消息退化成「类型 + 名称」。
+    function plainText(msg) {
+      if (msg.kind === 'system') return msg.text || '';
+      if (msg.revoked) return '消息已撤回';
+      if (msg.kind === 'dice') return '骰子 ' + (msg.text || '') + ' 点';
+      if (msg.file) {
+        const name = msg.file.name || '文件';
+        if (msg.kind === 'image') return '[图片] ' + name;
+        const size = humanSize(msg.file.size);
+        return '[文件] ' + name + (size ? ' (' + size + ')' : '');
+      }
+      return msg.text || '';
+    }
+
+    function copyMessage(msg) {
+      copyText(plainText(msg), '已复制这条消息');
+    }
+
+    // copyAllMessages 把当前会话拼成「[时间] 昵称：内容」的纯文本，首行带会话名。
+    function copyAllMessages() {
+      if (!messages.value.length) {
+        showToast('还没有可复制的消息');
+        return;
+      }
+      const title = (activeConv.value && (activeConv.value.title || activeConv.value.id)) || '会话';
+      const lines = messages.value.map((msg) => {
+        const who = msg.kind === 'system' ? '系统' : (msg.own ? '我' : (msg.fromNick || '匿名'));
+        const when = clock(msg.ts);
+        return (when ? '[' + when + '] ' : '') + who + '：' + plainText(msg);
+      });
+      copyText(title + '\n' + lines.join('\n'), '已复制 ' + messages.value.length + ' 条消息');
+    }
+
     async function checkHealth() {
       try {
         await axios.get('/api/health', { timeout: 4000 });
@@ -508,6 +580,7 @@ const app = createApp({
       messagesEl, toast, viewer, health, wsState,
       activeConv, connectionClass, statusText, healthText,
       pair, enterChat, selectConversation, sendText, upload,
+      copyMessage, copyAllMessages,
       fileURL, openViewer, shortTime, clock, humanSize, initials, kindLabel,
       emojiOpen, emojiTab, emojiSub, charEmotes, subTabs, currentSub,
       visibleEmojis, visibleStickers, panelEmpty,

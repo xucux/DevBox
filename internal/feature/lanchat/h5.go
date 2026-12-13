@@ -27,20 +27,33 @@ import (
 )
 
 const (
-	h5PairTTL     = 5 * time.Minute
-	h5SessionTTL  = 24 * time.Hour
+	h5PairTTL = 5 * time.Minute
+	// h5SessionTTL 是配对凭证的有效期：固定 30 天，不随使用滑动。
+	// 手机上不必天天重扫码；到期时间在颁发时就定死，用户能预期，也不必为每次请求写盘。
+	h5SessionTTL  = 30 * 24 * time.Hour
 	h5MaxSessions = 6
 	h5MaxUpload   = maxIncomingFileSize
+
+	// 凭证落盘文件（与 lanchat/config.json 同目录）：DevBox 重启后手机仍是已配对状态。
+	// 只存凭证，不参与 WebDAV 备份——它比聊天记录更私密。
+	h5SessionsFileName = "h5_sessions.json"
+	h5SessionsVersion  = 1
 )
 
 // h5Session 是一部已配对的手机。
 type h5Session struct {
-	Token    string
-	Name     string
-	MobileID string
-	Since    time.Time
-	Expires  time.Time
-	LastSeen time.Time
+	Token    string    `json:"token"`
+	Name     string    `json:"name"`
+	MobileID string    `json:"mobileId"`
+	Since    time.Time `json:"since"`
+	Expires  time.Time `json:"expires"`
+	LastSeen time.Time `json:"lastSeen"`
+}
+
+// h5SessionDoc 是 h5_sessions.json 的根结构；带版本号便于以后改结构。
+type h5SessionDoc struct {
+	Version  int          `json:"version"`
+	Sessions []*h5Session `json:"sessions"`
 }
 
 // H5SessionInfo 是给设置页展示的会话摘要。
@@ -79,6 +92,8 @@ type h5Server struct {
 	ip      string
 	port    int
 	key     string
+	// sessionsPath 是凭证落盘路径；测试或没有数据目录时为空，退化成纯内存会话。
+	sessionsPath string
 
 	server   *http.Server
 	listener net.Listener
@@ -114,6 +129,9 @@ func newH5Server(feature *Feature, cfg H5Config) *h5Server {
 		stopCh:   make(chan struct{}),
 		upgrader: websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }},
 	}
+	if feature != nil && strings.TrimSpace(feature.deps.Paths.Root) != "" {
+		server.sessionsPath = filepath.Join(Dir(feature.deps.Paths.Root), h5SessionsFileName)
+	}
 	return server
 }
 
@@ -135,6 +153,8 @@ func (s *h5Server) Start() error {
 	s.port = actual
 	s.listener = listener
 	s.url = fmt.Sprintf("http://%s/", net.JoinHostPort(s.ip, strconv.Itoa(actual)))
+	// 先恢复上一轮落盘的凭证，再换新配对码：已配对的手机不受重启影响。
+	s.loadSessions()
 	s.rotatePair()
 	go s.pruneLoop()
 
@@ -184,6 +204,8 @@ func (s *h5Server) Stop() {
 			conns = append(conns, conn)
 		}
 		s.conns = map[*h5Conn]string{}
+		// 内存会话随服务一起清掉，但**不删**落盘凭证：关掉手机互联再打开，
+		// 已配对的手机仍是已配对状态（30 天内都算数）。
 		s.sessions = map[string]*h5Session{}
 		s.mu.Unlock()
 		for _, conn := range conns {
@@ -236,6 +258,59 @@ func (s *h5Server) QRBitmap() *gfx.Bitmap {
 	return s.qrBitmap
 }
 
+// loadSessions 读回落盘的配对凭证，丢掉已过期的条目。
+//
+// 文件缺失、损坏、版本不认识都当作「没有凭证」：这只会让手机重新配对一次，
+// 绝不能因此让手机互联服务起不来。
+func (s *h5Server) loadSessions() {
+	if s.sessionsPath == "" {
+		return
+	}
+	data, err := os.ReadFile(s.sessionsPath)
+	if err != nil {
+		return
+	}
+	var doc h5SessionDoc
+	if err := json.Unmarshal(data, &doc); err != nil || doc.Version != h5SessionsVersion {
+		return
+	}
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, session := range doc.Sessions {
+		if session == nil || session.Token == "" || now.After(session.Expires) {
+			continue
+		}
+		s.sessions[session.Token] = session
+	}
+}
+
+// persistSessionsLocked 把全部凭证整份重写到磁盘；调用方必须持有 s.mu。
+//
+// 只有「凭证集合变了」（新配对、断开、过期清理）时才调用：LastSeen 顺带落盘，
+// 但不为每次请求写盘。先写临时文件再 rename，避免写一半断电留下半个 JSON。
+func (s *h5Server) persistSessionsLocked() {
+	if s.sessionsPath == "" {
+		return
+	}
+	doc := h5SessionDoc{Version: h5SessionsVersion, Sessions: make([]*h5Session, 0, len(s.sessions))}
+	for _, session := range s.sessions {
+		doc.Sessions = append(doc.Sessions, session)
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(s.sessionsPath), 0o755); err != nil {
+		return
+	}
+	target := s.sessionsPath + ".tmp"
+	if err := os.WriteFile(target, data, 0o600); err != nil {
+		return
+	}
+	_ = os.Rename(target, s.sessionsPath)
+}
+
 func (s *h5Server) rotatePair() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -272,6 +347,7 @@ func (s *h5Server) RefreshPair() {
 func (s *h5Server) DropSession(token string) {
 	s.mu.Lock()
 	delete(s.sessions, token)
+	s.persistSessionsLocked()
 	var closeConns []*h5Conn
 	for conn, connToken := range s.conns {
 		if connToken == token {
@@ -295,10 +371,16 @@ func (s *h5Server) pruneLoop() {
 		case <-ticker.C:
 			now := time.Now()
 			s.mu.Lock()
+			removed := false
 			for token, session := range s.sessions {
 				if now.After(session.Expires) {
 					delete(s.sessions, token)
+					removed = true
 				}
+			}
+			if removed {
+				// 过期条目也要从文件里删掉，否则凭证文件会永久保留死令牌。
+				s.persistSessionsLocked()
 			}
 			s.mu.Unlock()
 		}
@@ -404,6 +486,8 @@ func (s *h5Server) handlePair(w http.ResponseWriter, r *http.Request) {
 	}
 	s.sessions[token] = session
 	s.rotatePairLocked()
+	// 新凭证立刻落盘：重启后手机不用重新扫码。
+	s.persistSessionsLocked()
 	s.mu.Unlock()
 
 	s.feature.ensureDeviceConversation()

@@ -8,6 +8,8 @@ import (
 	"mime/multipart"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -193,6 +195,93 @@ func TestH5PairingChatAndFile(t *testing.T) {
 		t.Fatalf("port was not released: %v", err)
 	}
 	_ = listener.Close()
+}
+
+// TestH5SessionPersistsAcrossRestart 覆盖「配对凭证固定 30 天 + 落盘」：
+// 同一数据目录重启服务后手机不必重新配对；过期凭证在读回时被丢掉。
+func TestH5SessionPersistsAcrossRestart(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Enabled = true
+	cfg.TCPPort = freeTCPPort(t)
+	cfg.UDPPort = freeUDPPort(t)
+	feature, _, _ := newFileTestFeature(t, "h5-persist-machine", cfg)
+
+	start := func() *h5Server {
+		t.Helper()
+		server := newH5Server(feature, H5Config{IP: "127.0.0.1", Port: 0})
+		if err := server.Start(); err != nil {
+			t.Fatal(err)
+		}
+		return server
+	}
+
+	server := start()
+	info := server.Info()
+	body := fmt.Sprintf(`{"code":"%s","name":"持久手机"}`, info.Code)
+	resp, err := http.Post(info.URL+"api/pair", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		data, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		t.Fatalf("pair status = %d: %s", resp.StatusCode, data)
+	}
+	var paired struct {
+		Session string `json:"session"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&paired); err != nil {
+		_ = resp.Body.Close()
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+
+	server.mu.Lock()
+	session := server.sessions[paired.Session]
+	server.mu.Unlock()
+	if session == nil {
+		t.Fatal("配对后没有会话")
+	}
+	if got := session.Expires.Sub(session.Since); got != 30*24*time.Hour {
+		t.Fatalf("凭证有效期 = %v，应为 30 天", got)
+	}
+	sessionsPath := filepath.Join(Dir(feature.deps.Paths.Root), h5SessionsFileName)
+	if _, err := os.Stat(sessionsPath); err != nil {
+		t.Fatalf("凭证没有落盘: %v", err)
+	}
+	server.Stop()
+
+	// 「重启」：同一数据目录重新起服务，未过期的凭证仍然能通过鉴权。
+	rebooted := start()
+	check := func(server *h5Server) int {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, server.Info().URL+"api/conversations", nil)
+		req.Header.Set("Authorization", "Bearer "+paired.Session)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		return res.StatusCode
+	}
+	if status := check(rebooted); status != http.StatusOK {
+		t.Fatalf("重启后凭证不可用，status = %d", status)
+	}
+
+	// 把凭证改到过去：重启后应当被丢掉，接口回到 401。
+	rebooted.mu.Lock()
+	if live := rebooted.sessions[paired.Session]; live != nil {
+		live.Expires = time.Now().Add(-time.Minute)
+	}
+	rebooted.persistSessionsLocked()
+	rebooted.mu.Unlock()
+	rebooted.Stop()
+
+	expired := start()
+	defer expired.Stop()
+	if status := check(expired); status != http.StatusUnauthorized {
+		t.Fatalf("过期凭证重启后仍可用，status = %d", status)
+	}
 }
 
 func fetchH5Messages(t *testing.T, get func(string) *http.Response, convID string) []h5Message {

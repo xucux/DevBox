@@ -171,6 +171,7 @@
   "settings.update.proxyNone": "不使用代理",
   "settings.update.proxyManual": "自定义",
   "settings.update.proxyPlaceholder": "如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080",
+  "settings.update.proxyPresets": "快速填入",
   "update.toast.title": "{app} {version} 可更新。",
   "update.toast.desc": "不会打断当前会话，准备好时再更新即可。",
   "update.toast.action": "查看",
