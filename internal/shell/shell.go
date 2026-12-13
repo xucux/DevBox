@@ -106,7 +106,7 @@ type Lifetime interface {
 //
 // 主窗口必须用 WindowCustomTitlebar 并把这个高度传给 app.Config，
 // 否则框架按钮与页面标题栏会错位。
-const TitlebarHeight = 40
+const TitlebarHeight = 32
 
 // ChatSettingsOpener 是局域网聊天页暴露给标题栏的「打开设置」入口。
 type ChatSettingsOpener interface {

@@ -950,12 +950,16 @@ func (s *Shell) updateTitlebarButton(c ui.C) {
 	}
 	theme := c.Theme()
 	label := s.deps.I18n.T("titlebar.updateAvailable")
-	ui.Stack(c).Width(30).Height(TitlebarHeight).Children(func() {
+	// 容器取控件高度（与相邻图标按钮同为 32×32），不跟标题栏高度绑定：
+	// Stack 的子元素按起始边摆放，容器一旦比按钮高，按钮就会贴在顶部、与右侧居中
+	// 的几个图标错位。与按钮同尺寸后由外层 Row 的 Items(Center) 一起居中。
+	side := theme.Metrics.ControlHeight
+	ui.Stack(c).Size(side, side).Children(func() {
 		if ui.Button(c, label).Icon(kit.IconActionUpdate).Color(theme.Success).
 			Ghost().IconOnly().Tooltip(label).Clicked() {
 			s.openUpdateDialog()
 		}
-		ui.Row(c).Size(7, 7).Radius(3.5).Background(theme.Success).Absolute().Top(3).Left(20)
+		ui.Row(c).Size(7, 7).Radius(3.5).Background(theme.Success).Absolute().Top(3).Right(4)
 	})
 }
 
