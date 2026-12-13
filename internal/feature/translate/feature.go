@@ -92,6 +92,8 @@ type Feature struct {
 	namingPurpose Purpose
 	namingBool    bool
 
+	// 引擎列表弹窗（三个服务商都能从这里配）。
+	engineOpen bool
 	// 凭证弹窗。
 	credOpen     bool
 	credEngine   EngineID

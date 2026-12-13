@@ -272,10 +272,35 @@ func TestHistoryRowFillsSourceAndResult(t *testing.T) {
 	}
 }
 
+// 引擎列表：三个服务商都列出来，未配置的也能点进去配（原先只有当前引擎能配）。
+func TestEngineDialogListsAllEngines(t *testing.T) {
+	f, driver := newFeature(t)
+	click(t, driver, "引擎与凭证")
+	for _, want := range []string{"翻译引擎", "阿里云翻译", "腾讯云翻译", "DeepL 翻译"} {
+		if !hasText(driver, want) {
+			t.Fatalf("引擎列表里看不到 %q", want)
+		}
+	}
+	if f.engineConfigured(EngineDeepL) {
+		t.Fatal("用例前提是 DeepL 还没配过")
+	}
+	click(t, driver, "DeepL 翻译")
+	if !f.credOpen || f.credEngine != EngineDeepL {
+		t.Fatalf("点 DeepL 应打开它的凭证弹窗: open=%v engine=%q", f.credOpen, f.credEngine)
+	}
+	if f.engineOpen {
+		t.Fatal("列表应让位给凭证弹窗，不该两层叠着")
+	}
+	if !hasText(driver, "DeepL 翻译 · 凭证") {
+		t.Fatal("DeepL 凭证弹窗没打开")
+	}
+}
+
 // 凭证弹窗按引擎切换字段：阿里云是两个 AK 字段。
 func TestCredentialDialogOpens(t *testing.T) {
 	_, driver := newFeature(t)
-	click(t, driver, "引擎凭证")
+	click(t, driver, "引擎与凭证")
+	click(t, driver, "阿里云翻译")
 	if !hasText(driver, "阿里云翻译 · 凭证") {
 		t.Fatal("凭证弹窗没打开")
 	}
@@ -290,7 +315,10 @@ func TestCredentialDialogOpens(t *testing.T) {
 // 字段没填完时保存只提示，不写密钥链。
 func TestSaveCredentialRequiresFields(t *testing.T) {
 	f, driver := newFeature(t)
-	click(t, driver, "引擎凭证")
+	f.openCredential(EngineAliyun)
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
 	f.credForm.accessKeyID = ""
 	f.credForm.accessKeySecret = ""
 	if err := driver.Paint(); err != nil {

@@ -32,6 +32,78 @@ type credentialForm struct {
 	region          string // 腾讯云地域码
 }
 
+// openEngineDialog 打开「引擎与凭证」列表：三个服务商都列出来，点哪行配哪个。
+func (f *Feature) openEngineDialog() {
+	// 两个弹窗不叠在一起：列表让位给凭证。
+	f.credOpen = false
+	f.engineOpen = true
+	f.invalidate()
+}
+
+// engineDialog 是引擎列表：每行一个服务商，带配置状态与「使用中」标记。
+//
+// 为什么需要它：凭证入口原先只认「当前引擎」（默认阿里云），另外两家在配置里
+// 没有 enabled 条目就永远进不了下拉，也就永远配不上。
+func (f *Feature) engineDialog(c ui.C) {
+	if !f.engineOpen {
+		return
+	}
+	i18n := f.deps.I18n
+	ui.Modal(c, &f.engineOpen, i18n.T("translate.engine.dialogTitle"),
+		ui.ModalSpec{Description: i18n.T("translate.engine.dialogBody"), Width: 460},
+		func() {
+			ui.Column(c).FillWidth().Gap(2).Children(func() {
+				cur := f.engineID()
+				for i, id := range EngineIDs() {
+					f.engineRow(c, i, id, cur)
+				}
+				ui.Text(c, i18n.T("translate.engine.dialogHint")).FontSize(10).Muted().PadTop(6)
+			})
+		},
+		func() {
+			if ui.Button(c, i18n.T("common.close")).Ghost().Clicked() {
+				f.engineOpen = false
+			}
+		})
+}
+
+// engineRow 是一个服务商：状态点 + 名称 +（使用中）+ 右端状态与「配置」。
+//
+// 整行可点：点它就是给这家配凭证（已配置的等于改凭证），
+// 行标签用引擎名而不是「配置」，既读得懂也不会三行重名。
+func (f *Feature) engineRow(c ui.C, index int, id EngineID, current EngineID) {
+	i18n := f.deps.I18n
+	theme := c.Theme()
+	cc := c.KeyInt(index)
+	ready := f.engineConfigured(id)
+	row := ui.Row(cc).FillWidth().PadX(10).PadY(9).Radius(6).Gap(8).Items(ui.Center).
+		Hit(ui.ID(cc), EngineLabel(i18n, id)).
+		Hover(ui.Look{}.Background(theme.Hover))
+	clicked := row.Clicked()
+	row.Children(func() {
+		dot := theme.MutedForeground
+		if ready {
+			dot = theme.Success
+		}
+		ui.Row(cc).Size(7, 7).Radius(3.5).Background(dot)
+		ui.Text(cc, EngineLabel(i18n, id)).FontSize(12)
+		if id == current {
+			ui.Text(cc, i18n.T("translate.engine.inUse")).FontSize(9).Color(theme.Primary)
+		}
+		ui.Spacer(cc)
+		status := i18n.T("translate.engine.missing")
+		if ready {
+			status = i18n.T("translate.engine.ready")
+		}
+		ui.Text(cc, status).FontSize(10).Muted()
+		ui.Text(cc, i18n.T("translate.engine.configureAction")).FontSize(10).Color(theme.Primary)
+	})
+	if clicked {
+		f.engineOpen = false
+		f.openCredential(id)
+	}
+}
+
 // openCredential 打开某个引擎的凭证弹窗。
 func (f *Feature) openCredential(id EngineID) {
 	id = NormalizeEngineID(string(id))

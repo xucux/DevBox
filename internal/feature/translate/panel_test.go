@@ -42,6 +42,7 @@ type panelFixture struct {
 	queue  *postQueue
 	clip   string
 	closed int
+	opened int
 }
 
 func newPanelFixture(t *testing.T) *panelFixture {
@@ -67,6 +68,7 @@ func newPanelFixture(t *testing.T) *panelFixture {
 		I18n: i18n, Svc: svc, Cfg: cfg, Opacity: 0.96,
 		SaveConfig:     func() error { return nil },
 		OnClose:        func() { f.closed++ },
+		OnOpenMain:     func() { f.opened++ },
 		OnSaved:        func() {},
 		Invalidate:     func() {},
 		Post:           f.queue.post,
@@ -203,6 +205,100 @@ func TestPanelRenders(t *testing.T) {
 		if !found {
 			t.Fatalf("面板上看不到 %q", text)
 		}
+	}
+}
+
+// openPanelDriver 用 420×250 无头窗口画一次面板。
+func openPanelDriver(t *testing.T, p *Panel) *app.Driver {
+	t.Helper()
+	theme := kit.Build(kit.ThemeMono, true)
+	page := ui.NewPage(ui.PageConfig{
+		View:  func(c ui.C) { ui.Column(c).Width(420).FillHeight().Children(func() { p.View(c) }) },
+		Theme: &theme,
+	})
+	driver, err := app.NewDriver(ui.Configure(page, app.Config{Title: "panel", Width: 420, Height: 250}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(driver.Close)
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	return driver
+}
+
+// 标题行：展开与关闭是挨在一起的两颗图标按钮，底部动作行里不再有「展开」。
+func TestPanelHeaderIcons(t *testing.T) {
+	f := newPanelFixture(t)
+	driver := openPanelDriver(t, f.panel)
+
+	var expand, closeHit *struct{ X, Y float32 }
+	for _, hit := range driver.Snapshot().Hits {
+		b := hit.Bounds
+		switch hit.Label {
+		case "展开":
+			expand = &struct{ X, Y float32 }{b.X, b.Y}
+		case "关闭":
+			closeHit = &struct{ X, Y float32 }{b.X, b.Y}
+		}
+	}
+	if expand == nil || closeHit == nil {
+		t.Fatalf("标题行缺少图标按钮: 展开=%v 关闭=%v", expand != nil, closeHit != nil)
+	}
+	if expand.Y != closeHit.Y || expand.X >= closeHit.X {
+		t.Fatalf("展开与关闭应在同一行、展开在左: 展开=(%.0f,%.0f) 关闭=(%.0f,%.0f)",
+			expand.X, expand.Y, closeHit.X, closeHit.Y)
+	}
+
+	click(t, driver, "展开")
+	if f.opened != 1 {
+		t.Fatalf("点展开应回到主页面，实际 %d 次", f.opened)
+	}
+	click(t, driver, "关闭")
+	if f.closed != 1 {
+		t.Fatalf("点关闭应收起面板，实际 %d 次", f.closed)
+	}
+}
+
+// 输入框右端的翻译图标：点一下直接翻一次，并且不收起面板。
+func TestPanelTranslateIconFiresRequest(t *testing.T) {
+	f := newPanelFixture(t)
+	p := f.panel
+	p.src = "hello"
+	driver := openPanelDriver(t, p)
+
+	click(t, driver, "翻译")
+	f.queue.drainAll(t)
+	if p.dst != "【hello】" {
+		t.Fatalf("点图标没有翻译: %q", p.dst)
+	}
+	if f.closed != 0 {
+		t.Fatal("图标只负责翻译，不该复制并收起")
+	}
+}
+
+// 快捷键提示在标题行（输入框之上），底部不再单独占一行。
+func TestPanelHintSitsInHeader(t *testing.T) {
+	f := newPanelFixture(t)
+	driver := openPanelDriver(t, f.panel)
+
+	hintY, inputY, hits := float32(-1), float32(-1), 0
+	for _, label := range driver.Snapshot().Labels {
+		if strings.Contains(label.Value, "Enter 翻译") {
+			hintY = label.Bounds.Y
+			hits++
+		}
+	}
+	for _, hit := range driver.Snapshot().Hits {
+		if hit.Label == "原文" {
+			inputY = hit.Bounds.Y
+		}
+	}
+	if hits != 1 || hintY < 0 {
+		t.Fatalf("提示文案应只出现一次: 次数=%d", hits)
+	}
+	if inputY < 0 || hintY >= inputY {
+		t.Fatalf("提示应在输入框上方: hint=%.0f input=%.0f", hintY, inputY)
 	}
 }
 

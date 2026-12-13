@@ -189,7 +189,10 @@ func (p *Panel) View(c ui.C) {
 	ui.Toasts(c, &p.toaster)
 }
 
-// titleRow 是「可拖动的标题行」：标记 + 标题 + 状态 + 关闭。
+// titleRow 是「可拖动的标题行」：标记 + 标题 + 快捷键提示 + （展开、关闭）两颗图标。
+//
+// 提示从底部挪到这里：底部那一行省下来给译文区。展开与关闭用图标并排放在右端，
+// 不再一个在标题行、一个在底部动作行。
 func (p *Panel) titleRow(c ui.C) {
 	i18n := p.deps.I18n
 	ui.Row(c).FillWidth().Gap(6).Items(ui.Center).MovesWindow().Children(func() {
@@ -197,14 +200,21 @@ func (p *Panel) titleRow(c ui.C) {
 			ui.Text(c, i18n.T("translate.panel.mark")).FontSize(8).Muted()
 		})
 		ui.Text(c, i18n.T("translate.title")).FontSize(12).Bold()
-		ui.Spacer(c)
+		ui.Text(c, i18n.T("translate.panel.hint")).FontSize(9).Muted().Ellipsis().Grow(1)
 		switch {
 		case p.progress != "":
 			ui.Text(c, p.progress).FontSize(9).Muted()
 		case p.meta != "":
 			ui.Text(c, p.meta).FontSize(9).Muted()
 		}
-		if ui.Button(c, i18n.T("common.close")).Ghost().Small().Clicked() {
+		if p.deps.OnOpenMain != nil {
+			if ui.Button(c, i18n.T("translate.panel.expand")).Icon(kit.IconActionExpand).Ghost().Small().IconOnly().
+				Tooltip(i18n.T("translate.panel.expand")).Clicked() {
+				p.deps.OnOpenMain()
+			}
+		}
+		if ui.Button(c, i18n.T("common.close")).Icon(kit.IconActionClose).Ghost().Small().IconOnly().
+			Tooltip(i18n.T("common.close")).Clicked() {
 			if p.deps.OnClose != nil {
 				p.deps.OnClose()
 			}
@@ -212,11 +222,13 @@ func (p *Panel) titleRow(c ui.C) {
 	})
 }
 
-// inputRow 是单行输入：Enter 翻译 / 再按 Enter 复制。
+// inputRow 是单行输入：Enter 翻译 / 再按 Enter 复制；右端的图标 = 立刻翻一次。
 func (p *Panel) inputRow(c ui.C) {
 	i18n := p.deps.I18n
 	field := ui.TextField(c, &p.src, i18n.T("translate.label.source"),
 		i18n.T("translate.panel.placeholder")).FillWidth()
+	// 输入框自带的 Action 在框内右端：比在框外挂一个按钮更贴「在这里翻」的直觉。
+	translateClicked := field.Action(kit.IconNavTranslate, i18n.T("translate.btn.translate")).ActionClicked()
 	if p.focusValue == "" {
 		p.bumpFocus()
 	}
@@ -226,6 +238,10 @@ func (p *Panel) inputRow(c ui.C) {
 	}
 	if field.Submitted() {
 		p.onEnter()
+	}
+	if translateClicked {
+		// 图标只负责「翻一次」，不复用 Enter 的第二段（复制并收起）。
+		p.translate()
 	}
 }
 
@@ -243,7 +259,7 @@ func (p *Panel) resultArea(c ui.C) {
 	})
 }
 
-// footer 是引擎、目标语种与两个动作。
+// footer 是引擎、目标语种与复制（展开在标题行）。
 func (p *Panel) footer(c ui.C) {
 	i18n := p.deps.I18n
 	ui.Row(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
@@ -262,14 +278,7 @@ func (p *Panel) footer(c ui.C) {
 				p.copyResult(false)
 			}
 		}
-		if p.deps.OnOpenMain != nil {
-			if ui.Button(c, i18n.T("translate.panel.expand")).Ghost().Small().Clicked() {
-				p.deps.OnOpenMain()
-			}
-		}
 	})
-	// 一行提示：面板只有 250 高，节省一行空间比多一句说明重要。
-	ui.Text(c, i18n.T("translate.panel.hint")).FontSize(9).Muted().Ellipsis()
 }
 
 // syncChoices 对齐引擎与目标语种下拉（与主页面同一套规则）。

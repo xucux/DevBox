@@ -276,6 +276,13 @@ var (
 	IconActionClose = icon(join(
 		line(6, 6, 18, 18), line(18, 6, 6, 18),
 	)...)
+	// IconActionExpand 展开：四角朝外的两个箭头（Lucide maximize-2 的手写版）。
+	IconActionExpand = icon(join(
+		poly(false, 15, 3, 21, 3, 21, 9),
+		line(21, 3, 14, 10),
+		poly(false, 9, 21, 3, 21, 3, 15),
+		line(3, 21, 10, 14),
+	)...)
 	// IconActionUpdate 更新：圆圈 + 向下箭头。
 	IconActionUpdate = icon(join(
 		circle(12, 12, 9),

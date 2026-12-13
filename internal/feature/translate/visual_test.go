@@ -130,6 +130,30 @@ func TestRenderCredentialDialog(t *testing.T) {
 	saveShot(t, session, "translate-cred.png")
 }
 
+// TestRenderEngineDialog 渲染「引擎与凭证」列表：已配置 / 未配置 / 使用中一眼可分。
+func TestRenderEngineDialog(t *testing.T) {
+	f, session := seedFeaturePrepared(t, 1180, 760, func(f *Feature) {
+		// 只留阿里云已配置：腾讯与 DeepL 的「未配置」状态才有信息量。
+		f.deps.Cfg.Translate.Engines = []core.TranslateEngine{
+			{ID: core.TranslateEngineAliyun, Enabled: true, KeyRef: "aliyun"},
+		}
+		f.engineOpen = true
+	})
+	_ = f
+	for i := 0; i < 4; i++ {
+		if err := session.Frame(); err != nil {
+			t.Fatal(err)
+		}
+		if err := session.Wait(80 * time.Millisecond); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !session.HasText("翻译引擎") {
+		t.Fatal("引擎列表没画出来")
+	}
+	saveShot(t, session, "translate-engines.png")
+}
+
 // TestRenderTranslatePanel 渲染 420×250 的迷你面板（有译文的状态）。
 func TestRenderTranslatePanel(t *testing.T) {
 	f, _ := seedFeature(t, 1180, 760)

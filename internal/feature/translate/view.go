@@ -30,6 +30,7 @@ func (f *Feature) View(c ui.C) {
 	})
 
 	f.clearDialog(c)
+	f.engineDialog(c)
 	f.credentialDialog(c)
 	ui.Toasts(c, &f.toaster)
 }
@@ -53,9 +54,9 @@ func (f *Feature) header(c ui.C) {
 		if ui.Select(c, &f.engineChoice, f.engineLabels, nil).Width(160).Changed() {
 			f.selectEngine(f.engineChoice)
 		}
-		if ui.Button(c, i18n.T("translate.cred.open")).Icon(kit.IconNavSettings).Ghost().IconOnly().
-			Tooltip(i18n.T("translate.cred.open")).Clicked() {
-			f.openCredential(f.engineID())
+		if ui.Button(c, i18n.T("translate.engine.manage")).Icon(kit.IconNavSettings).Ghost().IconOnly().
+			Tooltip(i18n.T("translate.engine.manage")).Clicked() {
+			f.openEngineDialog()
 		}
 	})
 }
@@ -317,14 +318,15 @@ func (f *Feature) clearDialog(c ui.C) {
 // selectEngine 处理引擎下拉的选择。
 func (f *Feature) selectEngine(choice string) {
 	i18n := f.deps.I18n
-	// 选到「配置引擎…」：打开弹窗，并把下拉复位到当前引擎。
+	// 选到「配置引擎…」：打开引擎列表（三个服务商都能选），并把下拉复位到当前引擎。
 	if choice == i18n.T("translate.engine.configure") {
-		f.openCredential(f.engineID())
+		f.openEngineDialog()
 		f.engineChoice = EngineLabel(i18n, f.engineID())
 		return
 	}
 	if choice == i18n.T("translate.engine.notReady") {
-		f.engineChoice = choice
+		// 一个引擎都没配时下拉里只有这个占位项：点它也该有反应（去配一个）。
+		f.openEngineDialog()
 		return
 	}
 	idx := indexOf(f.engineLabels, choice)
