@@ -37,12 +37,12 @@ const app = createApp({
     let catalogLoading = false;
     const emojiMap = new Map();
     const stickerMap = new Map();
-    const charEmotes = [
-      ':)', ':D', ';)', ':P', ':(', ":'(",
-      '^_^', '>_<', 'T_T', 'QAQ', 'Orz', '囧',
-      '(´･ω･`)', '(°∀°)ﾉ', '(￣▽￣)', '(ಡωಡ)', '(=^･ω･^=)', '(๑•̀ㅂ•́)و✧',
-      '(╯°□°）╯︵┻━┻', '┬─┬ ノ( ゜-゜ノ)', '(ﾉ◕ヮ◕)ﾉ*:･ﾟ✧', '♪(´▽｀)', '(๑•́ ₃ •̀๑)', '(´；ω；｀)',
-    ];
+    // 颜文字与桌面端共用 assets/emoji/kaomoji.json：分区键对应下面的中文标签。
+    const charGroups = ref([]);
+    const charEmoteLabels = {
+      freq: '常用', happy: '开心', sad: '难过', angry: '生气', surprise: '惊讶',
+      helpless: '无奈', animal: '动物', action: '动作', other: '其他',
+    };
     const categoryLabels = { face: '人脸', gesture: '手势', animal: '动物', blessing: '祝福', other: '其他' };
 
     function readRecent(key) {
@@ -72,12 +72,14 @@ const app = createApp({
       if (catalogLoading || emojiList.value.length) return;
       catalogLoading = true;
       try {
-        const [emojiRes, stickerRes] = await Promise.all([
+        const [emojiRes, stickerRes, charRes] = await Promise.all([
           axios.get('/emoji/manifest.json', { timeout: 15000 }),
           axios.get('/sticker/manifest.json', { timeout: 15000 }),
+          axios.get('/emoji/kaomoji.json', { timeout: 15000 }),
         ]);
         emojiList.value = (emojiRes.data && emojiRes.data.emojis) || [];
         stickerList.value = (stickerRes.data && stickerRes.data.stickers) || [];
+        charGroups.value = (charRes.data && charRes.data.groups) || [];
         buildCatalogMaps();
       } catch (_) {
         showToast('表情资源加载失败');
@@ -148,6 +150,7 @@ const app = createApp({
     }
 
     const subTabs = computed(() => {
+      if (emojiTab.value === 'char') return charGroups.value.map((group) => group.key);
       if (emojiTab.value === 'emoji') return [...new Set(emojiList.value.map((item) => item.category))];
       if (emojiTab.value === 'sticker') return [...new Set(stickerList.value.map((item) => item.pack))];
       return [];
@@ -160,17 +163,22 @@ const app = createApp({
       if (emojiTab.value === 'recent') return recentEmoji.value.map((name) => emojiMap.get(name)).filter(Boolean);
       return emojiList.value.filter((item) => item.category === currentSub.value);
     });
+    const visibleChars = computed(() => {
+      const group = charGroups.value.find((item) => item.key === currentSub.value);
+      return group ? group.items : [];
+    });
     const visibleStickers = computed(() => {
       if (emojiTab.value === 'recent') return recentSticker.value.map((id) => stickerMap.get(id)).filter(Boolean);
       return stickerList.value.filter((item) => item.pack === currentSub.value);
     });
     const panelEmpty = computed(() => {
-      if (emojiTab.value === 'char') return false;
+      if (emojiTab.value === 'char') return !visibleChars.value.length;
       if (emojiTab.value === 'emoji' || emojiTab.value === 'recent') return !visibleEmojis.value.length;
       return !visibleStickers.value.length;
     });
 
     function subLabel(sub) {
+      if (emojiTab.value === 'char') return charEmoteLabels[sub] || sub;
       if (emojiTab.value === 'sticker') return sub.toUpperCase();
       return categoryLabels[sub] || sub;
     }
@@ -582,7 +590,7 @@ const app = createApp({
       pair, enterChat, selectConversation, sendText, upload,
       copyMessage, copyAllMessages,
       fileURL, openViewer, shortTime, clock, humanSize, initials, kindLabel,
-      emojiOpen, emojiTab, emojiSub, charEmotes, subTabs, currentSub,
+      emojiOpen, emojiTab, emojiSub, visibleChars, subTabs, currentSub,
       visibleEmojis, visibleStickers, panelEmpty,
       segments, subLabel, toggleEmojiPanel, pickEmoji, pickChar, sendSticker,
       emojiSrc, stickerSrc,

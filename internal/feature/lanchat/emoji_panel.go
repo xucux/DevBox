@@ -1,9 +1,13 @@
 package lanchat
 
 import (
+	"encoding/json"
 	"strconv"
+	"sync"
 
 	"github.com/vivaui/viva/ui"
+
+	"github.com/xucux/devbox/assets"
 )
 
 // 表情面板的一级分类。
@@ -22,12 +26,68 @@ const (
 	stickerCellSize  = 84
 )
 
-// charEmotes 是「字符表情」内置库：纯文本，点击后插入输入框，不做任何自动转换。
-var charEmotes = []string{
-	":)", ":D", ";)", ":P", ":(", ":'(",
-	"^_^", ">_<", "T_T", "QAQ", "Orz", "囧",
-	"(´･ω･`)", "(°∀°)ﾉ", "(￣▽￣)", "(ಡωಡ)", "(=^･ω･^=)", "(๑•̀ㅂ•́)و✧",
-	"(╯°□°）╯︵┻━┻", "┬─┬ ノ( ゜-゜ノ)", "(ﾉ◕ヮ◕)ﾉ*:･ﾟ✧", "♪(´▽｀)", "(๑•́ ₃ •̀๑)", "(´；ω；｀)",
+// emoteGroup 是「颜文字」的一个分区：Key 对应 i18n 的 lanchat.emoji.emote.*。
+type emoteGroup struct {
+	Key   string   `json:"key"`
+	Items []string `json:"items"`
+}
+
+// charEmoteManifest 是 assets/emoji/kaomoji.json 的根结构；H5 也从同一份文件取。
+type charEmoteManifest struct {
+	Version int          `json:"version"`
+	Groups  []emoteGroup `json:"groups"`
+}
+
+var (
+	emoteOnce   sync.Once
+	emoteGroups []emoteGroup
+)
+
+// loadEmotes 只读一次内嵌颜文字库；文件缺失或解析失败时保持空表，面板只是没有条目。
+//
+// 数据放在 assets/emoji/ 下，是为了让 H5 能从 /emoji/kaomoji.json 直接取到同一份，
+// 桌面端与手机端不必各维护一套条目。
+func loadEmotes() {
+	emoteOnce.Do(func() {
+		raw, err := assets.Emoji.ReadFile("emoji/kaomoji.json")
+		if err != nil {
+			return
+		}
+		var doc charEmoteManifest
+		if json.Unmarshal(raw, &doc) != nil {
+			return
+		}
+		for _, group := range doc.Groups {
+			if group.Key == "" || len(group.Items) == 0 {
+				continue
+			}
+			emoteGroups = append(emoteGroups, group)
+		}
+	})
+}
+
+// emoteCategories 返回颜文字分区顺序（二级分类条用）。
+func emoteCategories() []string {
+	loadEmotes()
+	out := make([]string, 0, len(emoteGroups))
+	for _, group := range emoteGroups {
+		out = append(out, group.Key)
+	}
+	return out
+}
+
+// emotesOf 返回某个分区的条目；未知分区回落到第一个分区，与 emoji/表情包同一套路。
+func emotesOf(key string) []string {
+	loadEmotes()
+	for _, group := range emoteGroups {
+		if group.Key == key {
+			return group.Items
+		}
+	}
+	if len(emoteGroups) == 0 {
+		return nil
+	}
+	return emoteGroups[0].Items
 }
 
 // emojiTabs 返回一级分类 ID（文案走 i18n 的 lanchat.emoji.tab.*）。
@@ -84,12 +144,14 @@ func (f *Feature) emojiTabRow(c ui.C) {
 	})
 }
 
-// emojiSubTabRow 是二级分类：emoji 按类别，表情包按分包。
+// emojiSubTabRow 是二级分类：颜文字按语义分区，emoji 按类别，表情包按分包。
 func (f *Feature) emojiSubTabRow(c ui.C) {
 	i18n := f.deps.I18n
 	theme := c.Theme()
 	var subs []string
 	switch f.emojiTab {
+	case emojiTabChar:
+		subs = emoteCategories()
 	case emojiTabEmoji:
 		subs = emojiCategories()
 	case emojiTabSticker:
@@ -107,11 +169,14 @@ func (f *Feature) emojiSubTabRow(c ui.C) {
 	ui.Grid(c, 64).Gap(4).Items(ui.Center).Children(func() {
 		for _, sub := range subs {
 			label := i18n.T("lanchat.emoji.cat." + sub)
-			if f.emojiTab == emojiTabSticker {
+			switch f.emojiTab {
+			case emojiTabChar:
+				label = i18n.T("lanchat.emoji.emote." + sub)
+			case emojiTabSticker:
 				label = i18n.Tf("lanchat.emoji.pack", "id", sub)
 			}
 			selected := current == sub
-			cc := c.Key("lanchat.emojiSub." + sub)
+			cc := c.Key("lanchat.emojiSub." + f.emojiTab + "." + sub)
 			chip := ui.Row(cc).PadX(8).PadY(3).Radius(6).Items(ui.Center).
 				Hit(ui.ID(cc), label).Hover(ui.Look{}.Background(theme.Hover))
 			if selected {
@@ -132,7 +197,11 @@ func (f *Feature) emojiSubTabRow(c ui.C) {
 func (f *Feature) emojiBody(c ui.C) {
 	switch f.emojiTab {
 	case emojiTabChar:
-		f.charGrid(c)
+		key := f.emojiSub
+		if !containsString(emoteCategories(), key) {
+			key = firstString(emoteCategories())
+		}
+		f.charGrid(c, key, emotesOf(key))
 	case emojiTabEmoji:
 		category := f.emojiSub
 		if !containsString(emojiCategories(), category) {
@@ -182,13 +251,20 @@ func (f *Feature) recentBody(c ui.C) {
 	}
 }
 
-// charGrid 展示字符表情：点一下把文本追加到输入框。
-func (f *Feature) charGrid(c ui.C) {
+// charGrid 展示一个分区里的颜文字：点一下把文本追加到输入框。
+//
+// 条目 Key 带上分区名：换分区后同一个下标对应的是另一条内容，Key 不带分区会让
+// 焦点与点击落在上一分区的条目上。
+func (f *Feature) charGrid(c ui.C, key string, list []string) {
+	if len(list) == 0 {
+		return
+	}
 	theme := c.Theme()
-	// 字符表情长短不一：格子按最长的一条留足宽度，避免被裁掉。
-	ui.Grid(c, 112).Gap(4).Items(ui.Center).Children(func() {
-		for i, text := range charEmotes {
-			cc := c.Key("lanchat.char." + strconv.Itoa(i))
+	// 颜文字长短差很多（从 `:)` 到 `(￣ε(#￣)☆╰╮o(￣▽￣///)`）：用自动换行的 Flow，
+	// 格子按内容宽度排，不用固定宽度网格，长条目也不会被裁掉。
+	ui.Flow(c).FillWidth().Gap(4).LineGap(4).Items(ui.Center).Children(func() {
+		for i, text := range list {
+			cc := c.Key("lanchat.char." + key + "." + strconv.Itoa(i))
 			chip := ui.Row(cc).PadX(8).PadY(4).Radius(6).Items(ui.Center).
 				Hit(ui.ID(cc), text).Hover(ui.Look{}.Background(theme.Hover))
 			if chip.Clicked() {

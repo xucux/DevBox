@@ -633,7 +633,8 @@ func TestRenderRichMessages(t *testing.T) {
 	}{
 		{emojiTabSticker, "p01", "lanchat-panel-sticker.png"},
 		{emojiTabEmoji, "face", "lanchat-panel-emoji.png"},
-		{emojiTabChar, "", "lanchat-panel-char.png"},
+		{emojiTabChar, "freq", "lanchat-panel-char.png"},
+		{emojiTabChar, "happy", "lanchat-panel-char-happy.png"},
 	} {
 		feature.emojiTab = tc.tab
 		feature.emojiSub = tc.sub
@@ -645,6 +646,30 @@ func TestRenderRichMessages(t *testing.T) {
 		}
 		shot(t, panel, tc.png)
 	}
+
+	// 签名 emoji 选择器同理：弹层不绘制，单独渲染内容区。
+	sigPage := ui.NewPage(ui.PageConfig{
+		View: func(c ui.C) {
+			ui.Column(c).FillWidth().Pad(12).Children(func() { feature.signatureEmojiBody(c) })
+		},
+		Theme: &theme,
+	})
+	sigCfg := ui.Configure(sigPage, app.Config{Title: "lanchat-signature", Width: 400, Height: 400})
+	sig, err := headless.Open(sigCfg, nil, headless.Options{Scale: 1})
+	if err != nil {
+		t.Fatalf("签名选择器会话打开失败: %v", err)
+	}
+	t.Cleanup(sig.Close)
+	if err := sig.Wait(200 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if err := sig.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if err := sig.Expect("layout", "clean"); err != nil {
+		t.Errorf("签名 emoji 选择器布局不干净: %v", err)
+	}
+	shot(t, sig, "lanchat-signature-emoji.png")
 }
 
 // wideImage 写一张 900×600 的测试图，用来验证图片消息在气泡里被限制最大宽度。

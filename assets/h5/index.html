@@ -118,7 +118,7 @@
           <div v-if="emojiOpen" class="emoji-panel">
             <div class="emoji-tabs">
               <button :class="{ active: emojiTab === 'recent' }" @click="emojiTab = 'recent'">最近</button>
-              <button :class="{ active: emojiTab === 'char' }" @click="emojiTab = 'char'">字符</button>
+              <button :class="{ active: emojiTab === 'char' }" @click="emojiTab = 'char'">颜文字</button>
               <button :class="{ active: emojiTab === 'emoji' }" @click="emojiTab = 'emoji'">表情</button>
               <button :class="{ active: emojiTab === 'sticker' }" @click="emojiTab = 'sticker'">表情包</button>
             </div>
@@ -127,7 +127,7 @@
             </div>
             <div class="emoji-grid" :class="{ sticker: emojiTab === 'sticker' || (emojiTab === 'recent' && visibleStickers.length) }">
               <template v-if="emojiTab === 'char'">
-                <button v-for="(item, idx) in charEmotes" :key="idx" class="char" @click="pickChar(item)">{{ item }}</button>
+                <button v-for="(item, idx) in visibleChars" :key="idx" class="char" @click="pickChar(item)">{{ item }}</button>
               </template>
               <template v-else>
                 <button v-for="item in visibleEmojis" :key="item.name" class="cell" @click="pickEmoji(item.name)">

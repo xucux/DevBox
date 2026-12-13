@@ -14,6 +14,12 @@ import (
 // 发一个图片名字过去毫无意义。
 const signatureMaxRunes = 10
 
+// sigEmojiCell 是选择器里一个 emoji 格子的边长。
+//
+// 取值要盖住 emoji 字形的实际绘制范围：18 号字下多数字体的 emoji 进位接近两倍
+// 字号，30 的格子会被撑出去（布局检查会报 spill），44 才能稳稳放下。
+const sigEmojiCell = 44
+
 // 变体选择符与零宽连接符不单独占一个字：`❤️` 是 U+2764 + U+FE0F，
 // 按 rune 数算会莫名其妙吃掉两格。
 const (
@@ -35,38 +41,79 @@ func signatureLength(text string) int {
 
 // signatureEmojiGroups 是选择器里的标准 emoji，按语义分组（组名走 i18n）。
 //
-// 只收「基本多文种平面之外 + 少量符号」的常见 emoji：不用组合序列（ZWJ、肤色、
-// 旗帜）——首字符判断只看第一个 rune，组合序列在别的字体里容易被拆开。
+// 收的是 Unicode 常用**单码位** emoji：不用组合序列（ZWJ、肤色、旗帜）——首字符
+// 判断只看第一个 rune，组合序列在别的字体里容易被拆开。带变体选择符的（☀️ / ❤️ /
+// ✌️）照收，signatureLength 与 signatureLead 都已按「一个字符」处理它们。
 var signatureEmojiGroups = []struct {
 	Key   string
 	Glyph []string
 }{
 	{"smile", []string{
-		"😀", "😄", "😁", "😆", "🙂", "😉", "😊", "😍", "😘", "😜",
-		"🤔", "😴", "😎", "🥳", "🤩", "😇", "🙃", "😌",
+		"😀", "😃", "😄", "😁", "😆", "😅", "😂", "🤣", "🙂", "🙃",
+		"😉", "😊", "😇", "🥰", "😍", "🤩", "😘", "😗", "😚", "😙",
+		"😋", "😛", "😜", "🤪", "😝", "🤗", "🤭", "🤫", "🤔", "🤐",
+		"😐", "😑", "😶", "😏", "😒", "🙄", "😬", "😌", "😔", "😪",
+		"🤤", "😴", "😷", "🤒", "🤕", "🤢", "🤮", "🥵", "🥶", "😵",
+		"🤯", "🤠", "🥳", "😎", "🤓", "🧐", "😕", "😟", "🙁", "☹️",
+		"😮", "😯", "😲", "😳", "🥺", "😦", "😧", "😨", "😰", "😥",
+		"😢", "😭", "😱", "😖", "😣", "😞", "😓", "😩", "😫", "🥱",
+		"😤", "😡", "😠", "🤬", "😈", "👿", "💀", "💩", "🤡", "👻",
+		"👽", "🤖", "😺", "😸", "😹", "😻", "😼", "😽", "🙀", "😿",
+		"😾",
 	}},
 	{"gesture", []string{
-		"👍", "👎", "👌", "✌️", "🤝", "👏", "🙌", "🙏", "💪", "👋",
+		"👋", "🤚", "🖐️", "✋", "🖖", "👌", "🤌", "🤏", "✌️", "🤞",
+		"🤟", "🤘", "🤙", "👈", "👉", "👆", "🖕", "👇", "☝️", "👍",
+		"👎", "✊", "👊", "🤛", "🤜", "👏", "🙌", "👐", "🤲", "🤝",
+		"🙏", "💪", "🦾", "✍️", "💅", "🤳",
 	}},
 	{"heart", []string{
-		"❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍", "💖", "💗", "💞", "💘",
+		"❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍", "🤎", "💔",
+		"❣️", "💕", "💞", "💓", "💗", "💖", "💘", "💝", "💟", "♥️",
 	}},
 	{"mark", []string{
-		"✨", "🔥", "⚡", "🌟", "⭐", "🌈", "☀️", "🌙", "🍀", "🎉", "🎈", "🎯",
-		"🚀", "💡", "📌", "✅", "❗", "❓", "🔔", "🎵",
+		"✨", "🔥", "⚡", "🌟", "⭐", "🌈", "☀️", "⛅", "☁️", "🌧️",
+		"❄️", "⛄", "🌊", "🍀", "🎉", "🎊", "🎈", "🎁", "🏆", "🥇",
+		"🎯", "🚀", "💡", "📌", "📍", "✅", "☑️", "✔️", "❌", "❎",
+		"❗", "❓", "⚠️", "🔔", "🔕", "🎵", "🎶", "💯", "💤", "💬",
+	}},
+	{"animal", []string{
+		"🐶", "🐱", "🐭", "🐹", "🐰", "🦊", "🐻", "🐼", "🐨", "🐯",
+		"🦁", "🐮", "🐷", "🐸", "🐵", "🐔", "🐧", "🐦", "🐤", "🦄",
+		"🐝", "🦋", "🐢", "🐍", "🐙", "🦀", "🐬", "🐳", "🐠", "🐟",
+		"🦉", "🐲", "🌵", "🌲", "🌻", "🌹", "🍁",
+	}},
+	{"food", []string{
+		"🍎", "🍊", "🍋", "🍉", "🍇", "🍓", "🫐", "🍒", "🍑", "🥭",
+		"🍍", "🥝", "🍅", "🥑", "🥦", "🌽", "🍞", "🧀", "🍗", "🍔",
+		"🍟", "🍕", "🍜", "🍚", "🍣", "🍰", "🎂", "🍭", "🍬", "🍫",
+		"☕", "🍵", "🧋", "🍺", "🍻", "🥂",
+	}},
+	{"activity", []string{
+		"⚽", "🏀", "🏈", "⚾", "🎾", "🏐", "🎱", "🏓", "🏸", "🥊",
+		"🎮", "🕹️", "🎲", "🎸", "🎹", "🎤", "🎧", "🎬", "📷", "✈️",
+		"🏖️", "⛰️", "🌋", "🏕️", "🎢",
+	}},
+	{"object", []string{
+		"⌚", "📱", "💻", "⌨️", "🖱️", "🖥️", "🖨️", "📦", "📫", "📮",
+		"📝", "📖", "📚", "✏️", "✒️", "🔧", "🔨", "⚙️", "🔑", "🔒",
+		"🔓", "💰", "💳", "🧲", "⚗️", "🧪", "🔬", "🔭", "🛒", "🎁",
 	}},
 }
 
 // isStandardEmoji 报告一个 rune 是否属于常见的 emoji 区段。
 //
 // 覆盖：表情与人物（1F300–1FAFF）、杂项符号与装饰符（2600–27BF，含 ❤ ✨ ✅）、
-// 麻将/扑克/区域指示符（1F000–1F0FF、1F1E6–1F1FF）、箭头星形补充（2B00–2BFF）。
+// 技术符号里的钟表/键盘（2300–23FF，⌚ ⌨ 就在这一段）、麻将/扑克/区域指示符
+// （1F000–1F0FF、1F1E6–1F1FF）、箭头星形补充（2B00–2BFF）。
 // 变体选择符 FE0F 不单独算 emoji：它跟着前一个字符走。
 func isStandardEmoji(r rune) bool {
 	switch {
 	case r >= 0x1F300 && r <= 0x1FAFF:
 		return true
 	case r >= 0x2600 && r <= 0x27BF:
+		return true
+	case r >= 0x2300 && r <= 0x23FF:
 		return true
 	case r >= 0x1F000 && r <= 0x1F0FF:
 		return true
@@ -182,15 +229,25 @@ func (f *Feature) signatureEmojiPanel(c ui.C, anchor ui.Box) {
 	if f.deps.I18n == nil {
 		return
 	}
+	ui.Popover(c, anchor, &f.sigOpen, ui.PopoverSpec{Width: 352, Align: ui.Start, Padding: 8}, func() {
+		f.signatureEmojiBody(c)
+	})
+}
+
+// signatureEmojiBody 是选择器的内容：固定高度的滚动区 + 分组网格。
+// 单独拆出来是为了能在视觉测试里脱离弹层单独渲染（弹层在小窗口会被夹到屏幕外）。
+func (f *Feature) signatureEmojiBody(c ui.C) {
 	theme := c.Theme()
-	ui.Popover(c, anchor, &f.sigOpen, ui.PopoverSpec{Width: 332, Align: ui.Start, Padding: 8}, func() {
+	ui.Scroll(c).Height(320).Scrollbars().Children(func() {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
 			for _, group := range signatureEmojiGroups {
 				ui.Text(c, f.deps.I18n.T("lanchat.signature.group."+group.Key)).FontSize(10).Muted()
-				ui.Grid(c, 32).Gap(2).Children(func() {
+				// 用 Flow 而不是 Grid：Grid 会把格子拉成等宽，emoji 字形的进位比
+				// 格子略宽时会被判为溢出；Flow 里每个格子就是 sigEmojiCell 的固定方块。
+				ui.Flow(c).FillWidth().Gap(2).LineGap(2).Items(ui.Center).Children(func() {
 					for _, glyph := range group.Glyph {
 						cc := c.Key("lanchat.sigEmoji." + glyph)
-						box := ui.Column(cc).Size(30, 30).Radius(6).Items(ui.Center).Justify(ui.Center).
+						box := ui.Column(cc).Size(sigEmojiCell, sigEmojiCell).Radius(6).Items(ui.Center).Justify(ui.Center).
 							Hit(ui.ID(cc), glyph).Hover(ui.Look{}.Background(theme.Hover))
 						clicked := box.Clicked()
 						box.Children(func() {

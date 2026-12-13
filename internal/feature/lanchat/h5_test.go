@@ -343,6 +343,17 @@ func TestH5EmojiAndStickerAssets(t *testing.T) {
 		t.Fatalf("sticker manifest status=%d count=%d", stickerResp.StatusCode, len(stickerDoc.Stickers))
 	}
 
+	// 颜文字库与桌面端共用一份：H5 也从这个路径取，分区不能为空。
+	charResp := get("emoji/kaomoji.json")
+	var charDoc charEmoteManifest
+	if err := json.NewDecoder(charResp.Body).Decode(&charDoc); err != nil {
+		t.Fatal(err)
+	}
+	_ = charResp.Body.Close()
+	if charResp.StatusCode != http.StatusOK || len(charDoc.Groups) < 6 {
+		t.Fatalf("kaomoji status=%d groups=%d", charResp.StatusCode, len(charDoc.Groups))
+	}
+
 	// 图片本体：emoji 是 PNG，表情包是 JPEG。
 	emojiImg := get("emoji/" + emojiDoc.Emojis[0].File)
 	_ = emojiImg.Body.Close()
