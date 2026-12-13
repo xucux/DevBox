@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.1.16",
+      "date": "2026-12-13",
+      "title": "翻译功能、多引擎配置与迷你便签双列改版",
+      "title_en": "Translation, multi-engine setup, and a two-column sticky panel",
+      "notes": "## 本次更新\n\n### 新增：翻译\n\n- 内置阿里云、腾讯云、DeepL 三个翻译引擎，可分别保存各自的凭证；超长文本自动分片翻译后拼接。\n- 新增 `Ctrl+Alt+T` 全局快捷键，随时唤出迷你翻译面板，支持文本翻译与变量取名。\n- 新增翻译历史：本地存储，可查看与一键清空。\n- 侧边栏新增翻译入口，配套导航图标、配置与密钥管理。\n\n### 优化：翻译面板\n\n- 新增「引擎与凭证」列表弹窗，修复原先只能配置阿里云的问题，三家引擎都能在这里切换与填写凭证。\n- 快捷键提示移到标题行，输入框右侧新增翻译按钮，展开 / 关闭图标位置调整，面板更紧凑。\n\n### 迷你便签面板\n\n- 改为双列固定尺寸格子：默认宽度下同时可见两条，便签再多也能一屏扫过，面板拖宽后自动变宽。\n- 新建、打开主窗口、收起三颗图标收到标题行，底部原来那行文字按钮取消，空间全留给便签。\n- 颜色条与复制按钮收进右侧极窄竖列，正文直接贴在纸面上（无卡片底色与边框），可编辑高度固定，长文本在格子里自己滚动。\n- 新增悬浮滚动条，便签条数超出可视区时可以拖动与感知。",
+      "notes_en": "## What's new\n\n### Added: translation\n\n- Built-in Alibaba Cloud, Tencent Cloud, and DeepL engines, each with its own saved credentials; very long text is split into chunks and stitched back together.\n- A `Ctrl+Alt+T` global shortcut opens a mini translation panel for translating text or naming variables.\n- Translation history is stored locally, with view and one-click clear.\n- A translation entry in the sidebar, with its own icon, configuration, and secret management.\n\n### Improved: translation panel\n\n- A new Engines and credentials dialog fixes the previous Alibaba-only setup: all three engines can be switched and configured there.\n- The shortcut hint moved to the title row, a translate button now sits at the right of the input, and the expand / close icons were repositioned for a tighter panel.\n\n### Mini sticky panel\n\n- Now a two-column grid of fixed-size cells: two notes are visible at the default width, the panel widens with the window, and a full set of notes can be scanned at once.\n- New, open main window, and collapse became three icons in the title row, removing the bottom text-button row so the space belongs to the notes.\n- The color bar and copy button moved into a narrow right rail, and the text sits directly on the paper (no card fill or border) with a fixed editing height and its own scrolling for long notes.\n- A hover scrollbar makes extra notes reachable and visible."
+    },
+    {
       "version": "0.1.15",
       "date": "2026-12-13",
       "title": "导航与外观焕新、聊天界面优化与颜文字扩充",
