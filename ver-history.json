@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.1.15",
+      "date": "2026-12-13",
+      "title": "导航与外观焕新、聊天界面优化与颜文字扩充",
+      "title_en": "Refreshed navigation and appearance, chat UI polish, and kaomoji",
+      "notes": "## 本次更新\n\n### 界面与外观\n\n- 主导航支持收起为图标栏：收起后只显示图标与悬停提示，标题栏补上当前模块名，小窗口能腾出更多内容宽度。\n- 外观设置重做：配色改为预览卡片，直接展示侧栏、内容区、卡片与按钮的实际效果，选中项带勾标识；明暗模式与配色说明分开放置。\n- 自绘标题栏高度回到 32，导航、设置与内容区重新对齐。\n\n### 笔记\n\n- 编辑与预览共用同一张纸面底色，分屏模式收窄页边距，正文可用宽度更大。\n\n### 工具箱\n\n- 工具首页新增搜索：按工具名、说明、分组或稳定 ID 过滤，中文界面也能搜英文 ID（如 regex）。\n\n### 局域网聊天\n\n- 会话列表与在线状态合并进聊天导航，聊天页不再重复显示服务器与在线人数。\n- 消息按时间分组展示（五分钟间隔或跨日分组），单条消息的准确时间放进操作按钮提示。\n- 会话列表补上头像与滚动位置记忆；联系人、文件卡片、群公告与输入区排版调整。\n- 修复建群时取消勾选的好友仍被加入、移除待发送附件时越界的问题。\n\n### 表情与签名\n\n- 「字符」分类改名为「颜文字」，按常用 / 开心 / 难过 / 生气 / 惊讶 / 无奈 / 动物 / 动作 / 其他 9 个分区展示，内置扩充到 214 条；桌面端与手机 H5 共用同一份数据。\n- 个性签名的 emoji 选择器从 4 组 60 个扩到 8 组 321 个标准 emoji，并支持滚动翻组。\n\n### 修复\n\n- 修复顶栏更新入口比相邻图标高 4px、点击区域压住聊天设置的问题。\n- 修复停止自动检查更新后仍可能多跑一轮检查的问题。",
+      "notes_en": "## What's new\n\n### Interface and appearance\n\n- The main navigation collapses into an icon rail: icons with tooltips only, the current module name moves to the title bar, and narrow windows get more room for content.\n- Reworked appearance settings: palettes appear as preview cards showing the sidebar, content area, cards, and buttons, with a check on the selected one; light/dark mode and palette hints are split apart.\n- The custom title bar is back to 32 px, realigning navigation, settings, and content.\n\n### Notes\n\n- Editing and preview share the same paper surface, and split mode narrows the page margins for a wider body.\n\n### Toolbox\n\n- The toolbox home gains search by tool name, description, group, or stable ID, so a Chinese UI can still match English IDs such as regex.\n\n### LAN chat\n\n- The conversation list merges chat navigation and presence; the chat page no longer repeats server and online counts.\n- Messages are grouped by time (five-minute gaps or a new day), with each message's exact time in its action tooltip.\n- The conversation list gains avatars and scroll position memory; contacts, file cards, group notices, and the composer were adjusted.\n- Fixed a friend staying selected after being unchecked when creating a group, and an out-of-range removal of a pending attachment.\n\n### Emoji and signatures\n\n- The Text category is now Kaomoji, organized into 9 sections (common, happy, sad, angry, surprised, helpless, animals, actions, misc) with 214 entries; desktop and mobile H5 share the same data.\n- The signature emoji picker grows from 4 groups of 60 to 8 groups of 321 standard emoji, with a scrolling layout.\n\n### Fixed\n\n- The title-bar update entry no longer sits 4 px above its neighbors or overlaps the chat settings hit area.\n- Stopping the automatic update check no longer lets one extra round run."
+    },
+    {
       "version": "0.1.14",
       "date": "2026-12-13",
       "title": "H5 配对持久化、消息复制与代理便捷设置",
