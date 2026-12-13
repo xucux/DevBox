@@ -83,6 +83,10 @@ DevBox/
 10. **`ui.Button` 的文字居中，`Justify(ui.Start)` 对它不生效**。侧栏导航、列表行这类「左对齐 + 选中高亮」的条目用
     `Row + Hit(ui.ID(cc), label) + Hover(ui.Look{}) + Background + Clicked()`，行必须 `c.KeyInt(...)`；
     代价是不进 Tab 焦点链，与 keymap 一起补。
+    同理，**`Button` 的尺寸有下限**：`Small().IconOnly()` 与 `XSmall().IconOnly()` 实测都是 32×32，
+    塞进比它窄的槽位（便签面板那条 16px 的动作列）会横向溢出盖住正文——这种地方用
+    `Row().Size(12,16).Hit(...)` + `ui.Icon(...).Size(11,11)` 自绘，别硬塞按钮
+    （`sticky/panel.go` 的 `cell`）。
 11. **逐像素透明窗口（`Config.Transparent`）的根容器必须自带底色**，alpha 由自己的透明度设置驱动。
     只给子元素画半透明底色会导致「内边距/间隙永远透明，100% 也不不透明」——`fixdoc/2026-12-06-迷你面板透明度无法到100.md`。
 12. **`WindowCustomTitlebar` 在 Windows/Linux 上由框架自绘「最小化/最大化/关闭」三颗按钮，无法关闭绘制**；
