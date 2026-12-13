@@ -26,20 +26,21 @@ const (
 	tabAbout                         // 关于
 )
 
-// settingsTabs 是左侧分类列表：标题键 + 图标位置（暂只用文字，保持一致的行高）。
+// settingsTabs 是左侧分类列表：与主导航复用行样式。
 var settingsTabs = []struct {
 	Tab      settingsTab
 	TitleKey string
+	Icon     gfx.Icon
 }{
-	{tabAppearance, "settings.tab.appearance"},
-	{tabGeneral, "settings.tab.general"},
-	{tabClipboard, "settings.tab.clipboard"},
-	{tabLanguage, "settings.tab.language"},
-	{tabUpdate, "settings.tab.update"},
-	{tabAbout, "settings.tab.about"},
+	{tabAppearance, "settings.tab.appearance", kit.IconToolPalette},
+	{tabGeneral, "settings.tab.general", kit.IconNavSettings},
+	{tabClipboard, "settings.tab.clipboard", kit.IconNavClipboard},
+	{tabLanguage, "settings.tab.language", kit.IconNavNet},
+	{tabUpdate, "settings.tab.update", kit.IconActionUpdate},
+	{tabAbout, "settings.tab.about", kit.IconInfo},
 }
 
-// 组件 Key 号段：导航 0..n、侧栏临时控件 1000、设置入口 2000、弹窗内 3000 起。
+// 组件 Key 号段：主导航按业务 ID 命名，设置入口 2000、弹窗内 3000 起。
 // 各段留足空量，新增导航项不会和弹窗里的控件抢名字。
 const (
 	keySettingsEntry = 2000
@@ -102,21 +103,22 @@ func (s *Shell) settings(c ui.C) {
 }
 
 // settingsBody 是弹窗的左右布局：左分类、右参数。
-//
-// 左侧宽度写死 112：分类文案只有 2~3 个字（3 字 + 两侧 10 内边距约 59），
-// 112 已足够且把宽度都让给右侧参数区；分类项多到折行时靠右侧滚动兜底。
 func (s *Shell) settingsBody(c ui.C) {
-	theme := c.Theme()
-
-	ui.Row(c).Fill().Gap(0).Children(func() {
-		ui.Column(c).Width(112).FillHeight().Pad(6).Gap(2).Children(func() {
-			s.settingsNav(c, theme)
+	ui.Row(c).Fill().Children(func() {
+		ui.Column(c).Width(148).Shrink(0).FillHeight().PadRight(10).Gap(3).
+			FocusGroup(ui.FocusVertical).Children(func() {
+			for idx, tab := range settingsTabs {
+				if s.navItem(c.KeyInt(keySettingsTab+idx), tab.Icon, tab.TitleKey, tab.Tab == s.settingsTab, false, 0) {
+					s.settingsTab = tab.Tab
+					s.invalidate()
+				}
+			}
 		})
 		ui.Divider(c)
 		// 内容可能比弹窗高（「更新」页展开自定义代理就会超），右侧自己滚动；
 		// 给出滚动条，小窗口下用户才知道下面还有控件。
-		ui.Scroll(c).Grow(1).FillHeight().Scrollbars().Children(func() {
-			ui.Column(c).Grow(1).Pad(14).Gap(12).Children(func() {
+		ui.Scroll(c.KeyInt(int(s.settingsTab))).Grow(1).Basis(0).FillHeight().Scrollbars().Children(func() {
+			ui.Column(c).FillWidth().PadLeft(20).PadRight(8).PadY(8).Gap(14).Children(func() {
 				switch s.settingsTab {
 				case tabGeneral:
 					s.generalPane(c)
@@ -136,63 +138,73 @@ func (s *Shell) settingsBody(c ui.C) {
 	})
 }
 
-// settingsNav 声明左侧分类。与侧栏导航同一套做法（Row + Hit，见 AGENTS 铁律 10）：
-// Button 的文字居中，分类项要左对齐 + 选中高亮。
-func (s *Shell) settingsNav(c ui.C, theme *gfx.Theme) {
-	i18n := s.deps.I18n
-	for idx, tab := range settingsTabs {
-		cc := c.KeyInt(keySettingsTab + idx)
-		label := i18n.T(tab.TitleKey)
-		selected := tab.Tab == s.settingsTab
-
-		row := ui.Row(cc).FillWidth().PadX(10).PadY(8).Radius(6).
-			Hit(ui.ID(cc), label).
-			Hover(ui.Look{}.Background(theme.Hover))
-		if selected {
-			row = row.Background(theme.Secondary)
-		}
-		if row.Clicked() {
-			s.settingsTab = tab.Tab
-			s.invalidate()
-		}
-		row.Children(func() {
-			text := ui.Text(cc, label).FontSize(13)
-			if selected {
-				text = text.Bold()
-			}
-		})
-	}
-}
-
-// appearancePane 是「外观」分类：配色列表 + 明暗模式。
+// appearancePane 预览窗口沿用与实际界面相同的色板和明暗模式。
 func (s *Shell) appearancePane(c ui.C) {
 	i18n := s.deps.I18n
-
-	ui.Text(c, i18n.T("shell.palette")).FontSize(12)
-	ui.Column(c).FillWidth().Gap(3).Children(func() {
-		for idx, id := range kit.ThemeIDs() {
-			s.paletteRow(c, idx, id)
-		}
-	})
-	ui.Text(c, i18n.T("settings.paletteHint")).FontSize(11).Muted()
-
-	// 明暗与配色是两个维度，放在一行里：左侧名称、右侧分段控件，读起来是「一项设置」。
+	ui.Text(c, i18n.T("settings.mode")).FontSize(15).Bold()
 	choices := make([]string, 0, len(kit.Modes()))
 	for _, m := range kit.Modes() {
 		choices = append(choices, string(m))
 	}
-	ui.Row(c).FillWidth().Items(ui.Center).Gap(12).PadTop(6).Children(func() {
-		ui.Text(c, i18n.T("settings.mode")).FontSize(12)
-		ui.Spacer(c)
-		// 分段控件把选中值写回 mode，Changed 只在这一帧为真；写回后立即落盘。
-		mode := string(s.mode)
-		if ui.Choice(c, &mode, choices, func(v string) string {
-			return i18n.T(kit.Mode(v).NameKey())
-		}).Width(280).Changed() {
-			s.setMode(kit.NormalizeMode(mode))
+	mode := string(s.mode)
+	if ui.Choice(c, &mode, choices, func(v string) string {
+		return i18n.T(kit.Mode(v).NameKey())
+	}).FillWidth().Changed() {
+		s.setMode(kit.NormalizeMode(mode))
+	}
+	ui.Wrap(c, i18n.T("settings.modeHint")).FontSize(12).Muted()
+	ui.Divider(c)
+	ui.Text(c, i18n.T("shell.palette")).FontSize(15).Bold()
+	ui.Row(c).FillWidth().Gap(8).FocusGroup(ui.FocusHorizontal).Children(func() {
+		for idx, id := range kit.ThemeIDs() {
+			s.palettePreview(c.KeyInt(keyPaletteRow+idx), id)
 		}
 	})
-	ui.Text(c, i18n.T("settings.modeHint")).FontSize(11).Muted()
+	ui.Wrap(c, i18n.T("settings.paletteHint")).FontSize(12).Muted()
+}
+
+// palettePreview 展示侧栏、内容、卡片和操作按钮，选中态额外用勾标识。
+func (s *Shell) palettePreview(c ui.C, id kit.ThemeID) {
+	t := c.Theme()
+	dark := s.Dark()
+	p := kit.Build(id, dark)
+	selected := s.themeID == id
+	label := s.deps.I18n.T(kit.ThemeNameKey(id))
+	border, bg := t.Border, t.Card
+	if selected {
+		border, bg = t.Primary, t.Secondary
+	}
+	tile := ui.Column(c).Grow(1).Basis(0).Radius(9).Border(1, border).Background(bg).
+		Pad(6).Gap(8).Items(ui.Center).
+		HitWith(ui.ID(c), label, gfx.HitOptions{Role: gfx.RoleRadio, Checked: selected, Cursor: gfx.PointerCursorHand}).
+		Hover(ui.Look{}.Border(t.Primary)).Focus(ui.Look{}.Ring(2, t.Ring))
+	if tile.Clicked() {
+		s.setTheme(id)
+	}
+	tile.Children(func() {
+		ui.Row(c).FillWidth().Height(66).Radius(5).Background(kit.SidebarSurface(id, dark)).
+			Border(1, p.Border).Pad(5).Gap(5).Children(func() {
+			ui.Column(c).Width(15).Gap(5).PadTop(3).Children(func() {
+				ui.Row(c).FillWidth().Height(5).Radius(2).Background(p.Primary)
+				ui.Row(c).FillWidth().Height(3).Radius(1.5).Background(p.Border)
+				ui.Row(c).Width(10).Height(3).Radius(1.5).Background(p.Border)
+			})
+			ui.Column(c).Grow(1).FillHeight().Background(kit.PageSurface(id, dark)).Radius(3).
+				Pad(4).Gap(4).Children(func() {
+				ui.Row(c).Width(20).Height(3).Radius(1.5).Background(p.Foreground)
+				ui.Row(c).FillWidth().Grow(1).Radius(3).Background(p.Card).Border(1, p.Border)
+				ui.Row(c).Width(16).Height(6).Radius(2).Background(p.Primary)
+			})
+		})
+		ui.Row(c).Gap(3).Items(ui.Center).Children(func() {
+			if selected {
+				ui.Icon(c, kit.IconActionCheck).Size(13, 13).Color(kit.EnsureContrast(t.Primary, 4.5, t.Secondary))
+				ui.Text(c, label).FontSize(12).Bold()
+			} else {
+				ui.Text(c, label).FontSize(12)
+			}
+		})
+	})
 }
 
 // generalPane 是「通用」分类：开机自启等启动行为。
@@ -286,29 +298,12 @@ func (s *Shell) applyAutoStart(previous bool) {
 	s.invalidate()
 }
 
-// paletteRow 是配色方案的一行：左边一组色块预览，右边名称，选中时行尾一个主色圆点。
-//
-// 色块取该方案在当前明暗下的背景/卡片/主色/选中态：只看一个主色块看不出表面色染了多少，
-// 四个一起看才能判断这套配色在弹窗、选中行、文本选中上是什么效果。
-func (s *Shell) paletteRow(c ui.C, idx int, id kit.ThemeID) {
-	preview := kit.Build(id, s.Dark())
-	leading := func(cc ui.C) {
-		ui.Row(cc).Gap(3).Items(ui.Center).Children(func() {
-			for _, swatch := range []gfx.Color{preview.Background, preview.Card, preview.Primary, preview.Selection} {
-				ui.Row(cc).Size(14, 14).Radius(4).Background(swatch).Border(1, preview.Border)
-			}
-		})
-	}
-	s.choiceRow(c, c.KeyInt(keyPaletteRow+idx), s.deps.I18n.T(kit.ThemeNameKey(id)),
-		id == s.themeID, leading, func() { s.setTheme(id) })
-}
-
 // choiceRow 画一行「单选」：整行可点、悬停有底色、选中是底色 + 行尾主色圆点。
 //
 // 选中态不用描边：描边看起来像输入框，而黑白方案的主色接近前景色，描边也糊在一起；
-// 圆点用主色，任何配色下都读得出「选的是这一项」。可选项的图标由 leading 画在最左。
-func (s *Shell) choiceRow(c ui.C, cc ui.C, label string, selected bool, leading func(ui.C), onClick func()) {
-	theme := c.Theme()
+// 圆点用主色，任何配色下都读得出「选的是这一项」。
+func (s *Shell) choiceRow(cc ui.C, label string, selected bool, onClick func()) {
+	theme := cc.Theme()
 
 	row := ui.Row(cc).FillWidth().PadX(10).PadY(7).Radius(7).Gap(10).Items(ui.Center).
 		Hit(ui.ID(cc), label).
@@ -320,9 +315,6 @@ func (s *Shell) choiceRow(c ui.C, cc ui.C, label string, selected bool, leading 
 		onClick()
 	}
 	row.Children(func() {
-		if leading != nil {
-			leading(cc)
-		}
 		text := ui.Text(cc, label).FontSize(13)
 		if selected {
 			text = text.Bold()
@@ -342,7 +334,7 @@ func (s *Shell) languagePane(c ui.C) {
 	ui.Column(c).FillWidth().Gap(3).Children(func() {
 		for idx, lang := range kit.Langs() {
 			cc := c.KeyInt(keyLangRow + idx)
-			s.choiceRow(c, cc, nativeLangName(lang), lang == i18n.Lang(), nil,
+			s.choiceRow(cc, nativeLangName(lang), lang == i18n.Lang(),
 				func() { s.setLang(lang) })
 		}
 	})

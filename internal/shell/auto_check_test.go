@@ -217,10 +217,6 @@ func TestAutoCheckSurvivesPanic(t *testing.T) {
 	if shows(driver, "更新失败") {
 		t.Fatal("自动检查崩溃不该在设置页留红字")
 	}
-	// 手动检查仍然可用（updateBusy 没有被卡住）。
-	if err := driver.Click(0, 0); err != nil {
-		t.Fatal(err)
-	}
 	up.mode.Store(0)
 	// 先停静默循环再手动检查：两者共用 updateBusy（静默检查在途时手动检查会被直接丢掉），
 	// 20ms 一轮的循环不停，这一下多半撞在「正在检查」上，测出来就成了「手动检查没反应」

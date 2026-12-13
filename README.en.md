@@ -40,7 +40,7 @@ All data stays local: no accounts, no cloud sync. WebDAV backup is opt-in and on
 
 | Feature | What it does |
 |---|---|
-| **Notes** | Markdown stored as plain files, edit/preview views, one-click copy on code blocks, local image references |
+| **Notes** | Organize Markdown files in folders, search titles and content, edit and preview side by side, and copy code blocks with one click. |
 | **Sticky notes** | Desktop notes with pin and "convert to note"; paired with a **mini panel** (per-pixel transparent window) whose opacity is adjustable, position is draggable and remembered |
 | **Clipboard** | History auto-classified as text / link / path / JSON / image / file; double-click to preview (with image zoom); "Send to…" hands content to a toolbox tool; honors the OS "do not record" flag and can skip suspected secrets |
 | **LAN chat** | Auto-discovers peers on the same subnet: direct and group chats, file and image transfer, emoji and sticker packs, offline message delivery; a built-in mobile H5 page joins via QR code; plus a Dou Dizhu easter egg |
@@ -61,14 +61,14 @@ All data stays local: no accounts, no cloud sync. WebDAV backup is opt-in and on
 | **Git & SSH** | Grouped `gitconfig` editing (identity / behavior / network), SSH key generation and ssh-agent management, key comments rendered as badges, read-only private key viewer; `ssh config` edited block by block, order preserved, only the edited block is rewritten, with GitHub / GitLab / Gitee / Bitbucket templates |
 | **Cheatsheet** | Linux / Windows / Docker / Git commands stored as JSON and updatable with the app; search, favorites, copy-only (never executes) |
 | **AI assistant** | OpenAI-compatible providers (SSE or plain HTTP), chat, quick translate with an editable prompt, provider config import/export |
-| **Toolbox** | 17 fully local tools: encoding conversion, hex viewer, JSON/YAML, regex tester, UUID, JWT decode and HS256 signing, RSA encrypt/decrypt, QR codes, password generator, calculator, base conversion, Base64 ⇄ image, image editor, color picker and palettes, cron parser, ADB devices and OEM telemetry checkup |
+| **Toolbox** | Search 22 tools for encoding, JSON, regex, key generation, images, ADB and more. Use `Ctrl+F` (`⌘F` on macOS) to search names, descriptions and groups. Press Enter to open a single match. cURL requests and remote port checks use the network. |
 
 ### Extras
 
 - **Recommended software**: a Markdown-backed app list that can refresh from a remote URL.
 - **Backup**: WebDAV upload / restore with a fixed allowlist and a new / overwrite / skip preview before restoring.
 - **Desktop integration**: system tray, single-instance lock, launch at login (off by default), global `Ctrl+Alt+N` for the mini panel.
-- **UI**: Chinese and English, light and dark mode, five palettes (mono / mint / DeepSeek / Claude / NVIDIA) — all driven by theme tokens, no hard-coded colors in pages.
+- **Interface** supports English and Chinese. Use the button next to DevBox in the title bar to collapse or expand navigation. Preview five palettes in Settings → Appearance and choose Light, Dark or System.
 
 ---
 
@@ -80,7 +80,7 @@ All data stays local: no accounts, no cloud sync. WebDAV backup is opt-in and on
     <td width="50%"><img src="docs/screenshots/clipboard.png" width="440" alt="Clipboard · type detection and preview"><br><sub><b>Clipboard · type detection and preview</b></sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/screenshots/lanchat.png" width="440" alt="LAN chat · replies, files, emoji"><br><sub><b>LAN chat · replies, files, emoji</b></sub></td>
+    <td width="50%"><img src="docs/screenshots/lanchat.png" width="440" alt="LAN chat · conversations, replies, files"><br><sub><b>LAN chat · conversations, replies, files</b></sub></td>
     <td width="50%"><img src="docs/screenshots/process.png" width="440" alt="Processes · list and file locks"><br><sub><b>Processes · list and file locks</b></sub></td>
   </tr>
   <tr>
@@ -89,7 +89,7 @@ All data stays local: no accounts, no cloud sync. WebDAV backup is opt-in and on
   </tr>
   <tr>
     <td width="50%"><img src="docs/screenshots/git-ssh.png" width="440" alt="Git & SSH"><br><sub><b>Git & SSH</b></sub></td>
-    <td width="50%"><img src="docs/screenshots/tools.png" width="440" alt="Toolbox · 17 local tools"><br><sub><b>Toolbox · 17 local tools</b></sub></td>
+    <td width="50%"><img src="docs/screenshots/tools.png" width="440" alt="Toolbox · 22 tools"><br><sub><b>Toolbox · 22 tools</b></sub></td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/screenshots/manual.png" width="440" alt="Command cheatsheet"><br><sub><b>Command cheatsheet</b></sub></td>

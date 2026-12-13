@@ -6,9 +6,78 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/headless"
+	"github.com/vivaui/viva/ui"
+
 	"github.com/xucux/devbox/internal/core"
 	"github.com/xucux/devbox/internal/kit"
 )
+
+// 按最小窗口扣除主导航后的内容宽度，验证键盘输入、搜索行命中和长标题下的工具栏。
+func TestCompactNotesWorkspace(t *testing.T) {
+	for _, lang := range kit.Langs() {
+		t.Run(string(lang), func(t *testing.T) {
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			store, err := NewStore(t.TempDir())
+			must(err)
+			i18n, err := kit.NewI18n(lang)
+			must(err)
+			cfg := core.Default()
+			f := New(Deps{Store: store, I18n: i18n, Cfg: cfg})
+			theme := kit.Build(kit.ThemeDeepSeek, lang == kit.LangZH)
+			page := ui.NewPage(ui.PageConfig{Theme: &theme, View: f.View})
+			s, err := headless.Open(ui.Configure(page, app.Config{Width: 707, Height: 519}), nil, headless.Options{Strict: true})
+			must(err)
+			t.Cleanup(s.Close)
+			if !s.HasText(i18n.T("notes.empty")) || s.HasText(i18n.T("notes.saved")) {
+				t.Fatal("空目录只提示创建或导入笔记")
+			}
+			must(s.ClickLabel(i18n.T("notes.newNote")))
+			if f.active == "" {
+				t.Fatal("空态按钮没有创建笔记")
+			}
+
+			const rel = "docs/API reference with a long file name to check the toolbar width.md"
+			must(store.Write(rel, "# API\n\nRelease checklist"))
+			f.OnShow()
+			must(s.Frame())
+			must(s.ClickLabel(i18n.T("notes.search")))
+			must(s.Type("unmatched"))
+			if !s.HasText(i18n.T("notes.noMatch")) {
+				t.Fatal("无匹配时缺少提示")
+			}
+			must(s.ClickLabel(i18n.T("notes.clearSearch")))
+			if f.query != "" || !s.HasText("docs") {
+				t.Fatal("清空搜索后应恢复目录树")
+			}
+			must(s.Type("checklist"))
+			hit, ok := s.Hit("API")
+			if !ok || !s.HasText("release") {
+				t.Fatal("清空后应能继续输入并搜索正文")
+			}
+			// 点击命中摘要的位置，验证摘要和标题共用一个命中区域。
+			b := hit.Bounds
+			must(s.Click(b.X+b.Width/2, b.Y+b.Height-12))
+			if f.active != rel {
+				t.Fatal("点击摘要未打开对应笔记")
+			}
+			if preview, ok := s.Hit(i18n.T("notes.modePreview")); !ok || preview.Bounds.X+preview.Bounds.Width > 707 {
+				t.Fatal("长文件名挤出了工具栏的预览按钮")
+			}
+			must(s.ClickLabel(i18n.T("notes.modeSplit")))
+			must(s.ClickLabel(i18n.T("notes.modePreview")))
+			if cfg.Notes.View != "preview" || f.active != rel {
+				t.Fatal("窄窗下切换模式应保留活动笔记并保存视图偏好")
+			}
+		})
+	}
+}
 
 // 全文搜索：正文命中（标题不含关键词）也要过滤出来，且摘要行带上命中上下文。
 func TestFilteredContentSearch(t *testing.T) {

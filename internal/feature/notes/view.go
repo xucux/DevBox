@@ -183,7 +183,7 @@ func (f *Feature) View(c ui.C) {
 			ui.Divider(c)
 		}
 
-		ui.Column(c).Grow(1).FillHeight().Children(func() {
+		ui.Column(c).Grow(1).Basis(0).FillHeight().Background(theme.Card).Children(func() {
 			f.header(c)
 			ui.Divider(c)
 
@@ -209,19 +209,15 @@ func (f *Feature) View(c ui.C) {
 			} else if f.viewMode == viewSplit {
 				// 分屏：左右各半，中间一条分隔线。预览复用 previewView，
 				// 它内部的 Scroll 在 Column（纵轴）里正好撑满剩余高度。
-				ui.Row(c).Grow(1).FillHeight().Children(func() {
-					ui.Column(c).Grow(1).FillHeight().PadX(14).PadY(20).Children(func() {
-						ui.TextArea(c, &f.draft, "", i18n.T("notes.placeholder")).FillWidth().Grow(1)
-					})
+				ui.Row(c).Grow(1).FillWidth().Children(func() {
+					ui.Column(c).Grow(1).Basis(0).FillHeight().Children(func() { f.editor(c) })
 					ui.Divider(c)
-					ui.Column(c).Grow(1).FillHeight().Children(func() {
+					ui.Column(c).Grow(1).Basis(0).FillHeight().Children(func() {
 						f.previewView(c)
 					})
 				})
 			} else {
-				ui.Column(c).Grow(1).FillWidth().PadX(28).PadY(20).Children(func() {
-					ui.TextArea(c, &f.draft, "", i18n.T("notes.placeholder")).FillWidth().Grow(1)
-				})
+				f.editor(c)
 			}
 		})
 	})
@@ -242,6 +238,21 @@ func (f *Feature) View(c ui.C) {
 	f.persistViewPrefs()
 }
 
+// 编辑与预览共用同一张纸面，分屏时收窄页边距，留出更多正文宽度。
+func (f *Feature) documentInset() float32 {
+	if f.viewMode == viewSplit {
+		return 16
+	}
+	return 28
+}
+
+func (f *Feature) editor(c ui.C) {
+	i18n, theme := f.deps.I18n, c.Theme()
+	ui.TextArea(c, &f.draft, i18n.T("notes.body"), i18n.T("notes.placeholder")).
+		FillWidth().Grow(1).PadX(f.documentInset()).PadY(22).FontSize(15).
+		Background(theme.Card).Radius(0).Border(0, theme.Card).Shadow(gfx.ShadowNone)
+}
+
 // list 声明左侧目录树。
 //
 // 排布参考 motty：顶部是「标题 + 条数 + 工具按钮」一行，搜索框独占一行，
@@ -251,10 +262,16 @@ func (f *Feature) list(c ui.C) {
 	i18n := f.deps.I18n
 	theme := c.Theme()
 
-	ui.Column(c).Width(288).FillHeight().Pad(12).Gap(8).Background(theme.Card).Children(func() {
-		ui.Row(c).FillWidth().Items(ui.Center).Gap(6).Children(func() {
-			ui.Text(c, i18n.T("notes.title")).FontSize(15).Bold()
-			ui.Text(c, strconv.Itoa(len(f.notes))).FontSize(11).Muted()
+	width := float32(280)
+	if c.Bounds().Width < 1040 {
+		width = 248
+	}
+	ui.Column(c).Width(width).Shrink(0).FillHeight().PadX(12).PadBottom(12).Children(func() {
+		ui.Row(c).FillWidth().Height(56).Items(ui.Center).Gap(4).Children(func() {
+			ui.Text(c, i18n.T("notes.title")).FontSize(16).Bold()
+			ui.Row(c).PadX(6).Radius(6).Background(theme.Card).Children(func() {
+				ui.Text(c, strconv.Itoa(len(f.notes))).FontSize(11).Muted()
+			})
 			ui.Spacer(c)
 			importLabel := i18n.T("notes.import")
 			if ui.Button(c, importLabel).Icon(kit.IconActionImport).Ghost().Small().IconOnly().
@@ -278,21 +295,29 @@ func (f *Feature) list(c ui.C) {
 			}
 		})
 
-		ui.TextField(c, &f.query, "", i18n.T("notes.search")).FillWidth()
-
-		if len(f.notes) == 0 && strings.TrimSpace(f.query) == "" && len(f.deps.Store.Groups()) == 0 {
-			ui.Column(c).Grow(1).FillWidth().PadTop(24).Gap(6).Items(ui.Center).Children(func() {
-				ui.Icon(c, kit.IconEmptyInbox).Size(28, 28).Color(theme.MutedForeground)
-				ui.Text(c, i18n.T("notes.empty")).FontSize(12).Muted()
-			})
-			return
+		search := i18n.T("notes.search")
+		previous := f.query
+		field := ui.TextField(c, &f.query, search, search).FillWidth().Icon(kit.IconActionSearch).FontSize(13)
+		if f.query != "" && field.Action(kit.IconActionClose, i18n.T("notes.clearSearch")).ActionClicked() {
+			f.query = ""
 		}
 
-		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
+		results := ui.Scroll(c).Grow(1).FillWidth().PadTop(10).Gap(2).FocusGroup(ui.FocusVertical)
+		if previous != f.query {
+			results.ScrollState().ScrollTo(0)
+		}
+		results.Children(func() {
 			q := strings.TrimSpace(strings.ToLower(f.query))
 			if q != "" {
 				// 搜索态：平铺过滤结果，树折叠不再参与。
 				visible := f.filtered()
+				if len(visible) == 0 {
+					ui.Column(c).FillWidth().PadTop(28).Gap(8).Items(ui.Center).Children(func() {
+						ui.Icon(c, kit.IconActionSearch).Size(24, 24).Color(theme.MutedForeground)
+						ui.Text(c, i18n.T("notes.noMatch")).FontSize(13).Muted()
+					})
+					return
+				}
 				counts := f.groupCounts(visible)
 				lastGroup := "\x00"
 				for idx, note := range visible {
@@ -303,9 +328,10 @@ func (f *Feature) list(c ui.C) {
 							label = i18n.T("notes.rootGroup")
 						}
 						gc := c.Key("search.group." + strconv.Itoa(idx))
-						ui.Row(gc).FillWidth().PadTop(10).PadBottom(2).Gap(6).Items(ui.Center).Children(func() {
-							ui.Text(gc, label).FontSize(10).Muted()
-							ui.Text(gc, strconv.Itoa(counts[note.Group])).FontSize(10).Muted()
+						ui.Row(gc).FillWidth().PadX(8).PadY(4).Gap(6).Items(ui.Center).Children(func() {
+							ui.Icon(gc, kit.IconActionFolderOpen).Size(15, 15).Color(theme.MutedForeground)
+							ui.Text(gc, label).FontSize(12).Muted().Grow(1).Basis(0).Ellipsis().EllipsisTooltip(true)
+							ui.Text(gc, strconv.Itoa(counts[note.Group])).FontSize(11).Muted()
 						})
 					}
 					// 正文命中的行在标题下补一行灰色摘要；标题/路径已命中的不再重复展示。
@@ -321,9 +347,9 @@ func (f *Feature) list(c ui.C) {
 			}
 
 			// 目录树态：目录行 + 展开的笔记行。
-			for idx, entry := range f.buildTree() {
+			for _, entry := range f.buildTree() {
 				if entry.folder {
-					f.folderRow(c, idx, entry)
+					f.folderRow(c, entry)
 				} else {
 					f.noteRow(c, entry.note, entry.depth, "")
 				}
@@ -404,17 +430,21 @@ func (f *Feature) folderCount(group string) int {
 	return count
 }
 
+// 限制深层目录的缩进，窄窗下仍给标题和日期留出空间。
+func treeIndent(depth int) float32 { return float32(14*min(depth, 5) + 6) }
+
 // folderRow 声明目录行：chevron + 文件夹图标 + 名称 + 笔记数；点击折叠/展开，
 // 右键出操作菜单。空目录也显示（新建后立即可见）。
-func (f *Feature) folderRow(c ui.C, idx int, entry treeEntry) {
+func (f *Feature) folderRow(c ui.C, entry treeEntry) {
 	i18n := f.deps.I18n
 	theme := c.Theme()
 
 	expanded := f.treeExpanded[entry.path]
 	cc := c.Key("notes.tree.f." + entry.path)
-	row := ui.Row(cc).FillWidth().PadY(6).PadRight(8).PadLeft(float32(14*entry.depth+6)).Radius(6).
+	row := ui.Row(cc).FillWidth().PadY(7).PadRight(8).PadLeft(treeIndent(entry.depth)).Radius(8).
 		Gap(6).Items(ui.Center).
-		Hit(ui.ID(cc), entry.label).
+		HitWith(ui.ID(cc), entry.label, gfx.HitOptions{Role: gfx.RoleButton, Cursor: gfx.PointerCursorHand}).
+		Focus(ui.Look{}.Ring(1, theme.Ring)).
 		Hover(ui.Look{}.Background(theme.Hover))
 	if row.Clicked() {
 		if expanded {
@@ -428,14 +458,14 @@ func (f *Feature) folderRow(c ui.C, idx int, entry treeEntry) {
 		if expanded {
 			chevron = kit.IconChevronDown
 		}
-		ui.Icon(cc, chevron).Size(13, 13).Color(theme.MutedForeground)
+		ui.Icon(cc, chevron).Size(12, 12).Color(theme.MutedForeground)
 		folderIcon := kit.IconActionFolder
 		if expanded {
 			folderIcon = kit.IconActionFolderOpen
 		}
-		ui.Icon(cc, folderIcon).Size(15, 15).Color(theme.MutedForeground)
-		ui.Text(cc, entry.label).FontSize(13).Grow(1).Ellipsis()
-		ui.Text(cc, strconv.Itoa(f.folderCount(entry.path))).FontSize(10).Muted()
+		ui.Icon(cc, folderIcon).Size(16, 16).Color(theme.MutedForeground)
+		ui.Text(cc, entry.label).FontSize(13).Grow(1).Basis(0).Ellipsis().EllipsisTooltip(true)
+		ui.Text(cc, strconv.Itoa(f.folderCount(entry.path))).FontSize(11).Muted()
 	})
 	ui.ContextMenu(c, row, func(menu *ui.MenuItems) {
 		if menu.Item(i18n.T("notes.newSubGroup")).Icon(kit.IconActionFolderPlus).Clicked() {
@@ -462,45 +492,52 @@ func (f *Feature) noteRow(c ui.C, note Note, depth int, snippet string) {
 
 	cc := c.Key("notes.tree.n." + note.Rel)
 	selected := note.Rel == f.active
-	ui.Column(cc).FillWidth().Gap(2).Children(func() {
-		row := ui.Row(cc).FillWidth().PadY(6).PadRight(8).PadLeft(float32(14*depth+6)).Radius(6).
-			Gap(8).Items(ui.Center).
-			Hit(ui.ID(cc), note.Title).
-			Hover(ui.Look{}.Background(theme.Hover))
+	row := ui.Row(cc).FillWidth().PadY(8).PadRight(8).PadLeft(treeIndent(depth)+18).Radius(8).
+		Gap(6).Items(ui.Center).
+		HitWith(ui.ID(cc), note.Title, gfx.HitOptions{Role: gfx.RoleButton, Cursor: gfx.PointerCursorHand, Selected: selected}).
+		Focus(ui.Look{}.Ring(1, theme.Ring))
+	icon, meta := theme.MutedForeground, theme.MutedForeground
+	if selected {
+		row = row.Background(theme.Secondary)
+		icon = kit.EnsureContrast(theme.Primary, 4.5, theme.Secondary)
+		meta = kit.EnsureContrast(meta, 4.5, theme.Secondary)
+	} else {
+		row = row.Hover(ui.Look{}.Background(theme.Hover))
+	}
+	if row.Clicked() {
+		f.open(note.Rel)
+	}
+	row.Children(func() {
 		if selected {
-			row = row.Background(theme.Secondary)
+			ui.Row(cc).Absolute().Left(3).Top(9).Size(3, 18).Radius(1.5).Background(icon)
 		}
-		if row.Clicked() {
-			f.open(note.Rel)
-		}
-		row.Children(func() {
-			// 选中行左侧的主色竖条：列表宽、行多时，靠底色分辨选中态不够快。
-			// 未选中时画一条全透明竖条占位，避免选中/未选中之间文字横向跳动。
-			bar := gfx.Color{}
-			if selected {
-				bar = theme.Primary
-			}
-			ui.Row(cc).Width(3).Height(16).Radius(1.5).Background(bar)
-			ui.Icon(cc, kit.IconActionFile).Size(15, 15).Color(theme.MutedForeground)
-			ui.Text(cc, note.Title).FontSize(13).Grow(1).Ellipsis()
-			ui.Text(cc, noteTimeLabel(i18n, note.ModTime)).FontSize(10).Muted()
-		})
-		if snippet != "" {
-			ui.Text(cc, snippet).FontSize(11).Muted().Ellipsis().PadRight(8)
-		}
-		ui.ContextMenu(c, row, func(menu *ui.MenuItems) {
-			if menu.Item(i18n.T("notes.rename")).Icon(kit.IconActionFile).Clicked() {
-				f.active = note.Rel
-				f.openRenameDialog()
-			}
-			if menu.Item(i18n.T("notes.moveNote")).Icon(kit.IconActionFolderUp).Clicked() {
-				f.openMoveDialog(true, note.Rel)
-			}
-			menu.Separator()
-			if menu.Item(i18n.T("notes.deleteNote")).Icon(kit.IconActionTrash).Destructive().Clicked() {
-				f.openConfirmDelete(true, note.Rel)
+		ui.Icon(cc, kit.IconActionFile).Size(16, 16).Color(icon)
+		// 摘要属于同一命中区，鼠标点到正文片段也能打开笔记。
+		ui.Column(cc).Grow(1).Basis(0).Gap(2).Children(func() {
+			ui.Row(cc).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+				title := ui.Text(cc, note.Title).FontSize(13).Grow(1).Basis(0).Ellipsis().EllipsisTooltip(true)
+				if selected {
+					title.Bold().Color(icon)
+				}
+				ui.Text(cc, noteTimeLabel(i18n, note.ModTime)).FontSize(11).Color(meta)
+			})
+			if snippet != "" {
+				ui.Text(cc, snippet).FontSize(12).Color(meta).Ellipsis().EllipsisTooltip(true)
 			}
 		})
+	})
+	ui.ContextMenu(c, row, func(menu *ui.MenuItems) {
+		if menu.Item(i18n.T("notes.rename")).Icon(kit.IconActionRename).Clicked() {
+			f.active = note.Rel
+			f.openRenameDialog()
+		}
+		if menu.Item(i18n.T("notes.moveNote")).Icon(kit.IconActionFolderUp).Clicked() {
+			f.openMoveDialog(true, note.Rel)
+		}
+		menu.Separator()
+		if menu.Item(i18n.T("notes.deleteNote")).Icon(kit.IconActionTrash).Destructive().Clicked() {
+			f.openConfirmDelete(true, note.Rel)
+		}
 	})
 }
 
@@ -513,53 +550,53 @@ func (f *Feature) groupCounts(notes []Note) map[string]int {
 	return counts
 }
 
-// header 是内容区顶部：目录栏开关 / 分组文件名 / 保存状态 / 导出、重命名 / 三态视图切换。
+// header 是内容区顶部：目录栏开关 / 分组文件名 / 保存状态 / 重命名、导出 / 三态视图切换。
 func (f *Feature) header(c ui.C) {
 	i18n := f.deps.I18n
 	theme := c.Theme()
 
-	ui.Row(c).FillWidth().PadX(20).PadY(10).Gap(8).Items(ui.Center).Children(func() {
+	ui.Row(c).FillWidth().Height(56).PadX(14).Gap(6).Items(ui.Center).Children(func() {
 		listLabel := i18n.T("notes.hideList")
 		if f.listHidden {
 			listLabel = i18n.T("notes.showList")
 		}
-		if ui.Button(c, listLabel).Icon(kit.IconActionSidebar).Ghost().Small().IconOnly().
+		if ui.Button(c, listLabel).Icon(kit.IconActionSidebar).Ghost().IconOnly().Color(theme.MutedForeground).
 			Tooltip(listLabel).Clicked() {
 			f.toggleList()
 		}
 
-		ui.Column(c).Grow(1).Gap(1).Children(func() {
+		// 文件名和路径只使用工具栏剩余空间，避免长标题挤走模式按钮。
+		ui.Column(c).Grow(1).Width(0).Children(func() {
 			group, name := splitRel(f.active)
 			if group != "" {
-				ui.Text(c, group).FontSize(10).Muted().Ellipsis()
+				ui.Text(c, group).FontSize(11).Muted().Ellipsis().EllipsisTooltip(true)
 			}
 			title := name
 			if title == "" {
 				title = i18n.T("notes.title")
 			}
-			ui.Text(c, title).FontSize(14).Bold().Ellipsis()
+			ui.Text(c, title).FontSize(15).Bold().Ellipsis().EllipsisTooltip(true)
 		})
-		// 状态用圆点 + 文案：把「已保存」缩成一颗绿点，顶栏才不会喧宾夺主。
-		ui.Row(c).Size(6, 6).Radius(3).Background(f.statusColor(theme))
-		ui.Text(c, f.statusText()).FontSize(11).Muted()
 		if f.active != "" {
-			exportLabel := i18n.T("notes.export")
-			if ui.Button(c, exportLabel).Icon(kit.IconActionExport).Ghost().Small().IconOnly().
-				Tooltip(exportLabel).Clicked() {
-				f.exportCurrent()
-			}
+			ui.Row(c).Size(6, 6).Radius(3).Background(f.statusColor(theme))
+			ui.Text(c, f.statusText()).FontSize(12).Muted().PadRight(4)
 			renameLabel := i18n.T("notes.rename")
-			if ui.Button(c, renameLabel).Icon(kit.IconActionPencil).Ghost().Small().IconOnly().
+			if ui.Button(c, renameLabel).Icon(kit.IconActionRename).Ghost().IconOnly().Color(theme.MutedForeground).
 				Tooltip(renameLabel).Clicked() {
 				f.openRenameDialog()
+			}
+			exportLabel := i18n.T("notes.export")
+			if ui.Button(c, exportLabel).Icon(kit.IconActionExport).Ghost().IconOnly().Color(theme.MutedForeground).
+				Tooltip(exportLabel).Clicked() {
+				f.exportCurrent()
 			}
 			f.modeSwitch(c)
 		}
 	})
 }
 
-// modeSwitch 是「编辑 | 分屏 | 预览」的图标分段：三颗图标按钮，选中态
-// 用 Secondary 底 + 主色图标标记。ui.Choice 只支持文字标签，图标分段自绘。
+// modeSwitch 是「编辑 | 分屏 | 预览」的图标分段。
+// 选中项用纸面底色和主色图标。按钮保留键盘焦点，悬停显示对应模式名称。
 func (f *Feature) modeSwitch(c ui.C) {
 	i18n := f.deps.I18n
 	theme := c.Theme()
@@ -573,32 +610,19 @@ func (f *Feature) modeSwitch(c ui.C) {
 		{viewSplit, kit.IconActionSplit, i18n.T("notes.modeSplit")},
 		{viewPreview, kit.IconActionPreview, i18n.T("notes.modePreview")},
 	}
-	ui.Row(c).Gap(2).Children(func() {
+	ui.Row(c).Pad(3).Gap(2).Radius(9).Background(theme.Muted).Children(func() {
 		for _, m := range modes {
-			selected := f.viewMode == m.mode
-			mc := c.Key("notes.mode." + m.label)
-			color := theme.MutedForeground
-			if selected {
-				color = theme.Primary
-			}
-			// Items 只对齐交叉轴（Row 的竖轴），横向要 Center() 才会把 15px 的图标
-			// 摆在 30px 按钮正中，否则图标贴左、右侧留一大块空底。
-			btn := ui.Row(mc).Size(30, 26).Radius(6).Center().
-				Hit(ui.ID(mc), m.label)
-			// 悬停底色只给未选中的按钮：Look 按字段叠加，Hover 的底色会把选中态的
-			// Secondary 整片盖掉，鼠标停在当前模式上时看起来就像没选中。
-			if selected {
-				btn = btn.Background(theme.Secondary)
+			mc := c.Key("notes.mode." + viewName(m.mode))
+			btn := ui.Button(mc, m.label).Ghost().Icon(m.icon).IconOnly().Size(32, 28).Radius(6).Tooltip(m.label)
+			if f.viewMode == m.mode {
+				btn.Background(theme.Card).Shadow(gfx.ShadowXS).Color(kit.EnsureContrast(theme.Primary, 4.5, theme.Card))
 			} else {
-				btn = btn.Hover(ui.Look{}.Background(theme.Hover))
+				btn.Color(theme.MutedForeground)
 			}
 			if btn.Clicked() {
 				f.viewMode = m.mode
 				f.clearSelection()
 			}
-			btn.Children(func() {
-				ui.Icon(mc, m.icon).Size(15, 15).Color(color)
-			})
 		}
 	})
 }
@@ -619,12 +643,20 @@ func (f *Feature) statusColor(theme *gfx.Theme) gfx.Color {
 func (f *Feature) emptyState(c ui.C) {
 	i18n := f.deps.I18n
 	theme := c.Theme()
-	ui.Column(c).Grow(1).FillWidth().Items(ui.Center).Gap(10).Children(func() {
-		ui.Icon(c, kit.IconNavNotes).Size(36, 36).Color(theme.MutedForeground)
-		ui.Text(c, i18n.T("notes.empty")).FontSize(13).Muted()
-		if ui.Button(c, i18n.T("notes.new")).Icon(kit.IconActionFile).Small().Clicked() {
-			f.create()
-		}
+	ui.Column(c).Grow(1).FillWidth().Center().Gap(8).Children(func() {
+		ui.Row(c).Size(56, 56).Center().Radius(16).Background(theme.Secondary).Children(func() {
+			ui.Icon(c, kit.IconNavNotes).Size(30, 30).Color(kit.EnsureContrast(theme.Primary, 3, theme.Secondary))
+		})
+		ui.Text(c, i18n.T("notes.empty")).FontSize(18).Bold().PadTop(6)
+		ui.Text(c, i18n.T("notes.emptyHint")).FontSize(13).Muted()
+		ui.Row(c).Gap(10).PadTop(10).Children(func() {
+			if ui.Button(c, i18n.T("notes.newNote")).Icon(kit.IconActionPlus).Clicked() {
+				f.create()
+			}
+			if ui.Button(c, i18n.T("notes.importFiles")).Icon(kit.IconActionImport).Outline().Clicked() {
+				f.startImport()
+			}
+		})
 	})
 }
 
@@ -638,7 +670,7 @@ func splitRel(rel string) (string, string) {
 }
 
 // noteTimeLabel 把修改时间压成列表里的短标签：今天给时分，昨天给「昨天」，
-// 更早给月日，跨年给年月日。列表宽 288，时间列最多占 64px。
+// 更早给月日，跨年给年月日。
 func noteTimeLabel(i18n *kit.I18n, t time.Time) string {
 	if t.IsZero() {
 		return ""

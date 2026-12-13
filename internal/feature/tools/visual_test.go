@@ -10,10 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/headless"
-	"github.com/vivaui/viva/ui"
 
 	"github.com/xucux/devbox/internal/kit"
 )
@@ -26,7 +24,7 @@ func TestRenderToolsHome(t *testing.T) {
 	}
 	feature := New(Deps{I18n: i18n})
 	// 首页要高一点才能把「网络工具」分组也拍进文档截图。
-	renderToolsSize(t, feature, "tools-home.png", 1020, "编码工具箱", "计算器", "网络工具")
+	renderToolsSize(t, feature, "tools-home.png", 828, "编码工具箱", "计算器", "网络工具", "颜色工具")
 }
 
 // TestRenderEncodingBase64 截编码工具箱的 Base64 标签：输入与结果都在。
@@ -384,17 +382,7 @@ func writeToolsShot(t *testing.T, session *headless.Session, name string) {
 // openToolsSessionHeight 打开一页工具箱的同款无头会话（1040 宽、指定高）。
 func openToolsSessionHeight(t *testing.T, feature *Feature, height int) *headless.Session {
 	t.Helper()
-	theme := kit.Build(kit.ThemeDeepSeek, true)
-	page := ui.NewPage(ui.PageConfig{
-		View:  func(c ui.C) { ui.Column(c).Width(1040).FillHeight().Children(func() { feature.View(c) }) },
-		Theme: &theme,
-	})
-	cfgUI := ui.Configure(page, app.Config{Title: "tools", Width: 1040, Height: height})
-	session, err := headless.Open(cfgUI, nil, headless.Options{Scale: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(session.Close)
+	session := openToolPage(t, feature, kit.ThemeDeepSeek, true, 1040, height)
 	if err := session.Wait(350 * time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
@@ -418,4 +406,23 @@ func renderToolsSize(t *testing.T, feature *Feature, name string, height int, wa
 		}
 	}
 	writeToolsShot(t, session, name)
+}
+
+// TestRenderToolSearch 检查最小宽度的英文文本、筛选与空结果页。
+func TestRenderToolSearch(t *testing.T) {
+	f := newTestFeature(t)
+	f.deps.I18n.SetLang(kit.LangEN)
+	session := openToolPage(t, f, kit.ThemeMint, false, 690, 520)
+	writeToolsShot(t, session, "tools-compact.png")
+	if err := session.ClickLabel("Search tools and descriptions"); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Type("Base64"); err != nil {
+		t.Fatal(err)
+	}
+	writeToolsShot(t, session, "tools-filter.png")
+	if err := session.Type("-missing"); err != nil {
+		t.Fatal(err)
+	}
+	writeToolsShot(t, session, "tools-missing.png")
 }

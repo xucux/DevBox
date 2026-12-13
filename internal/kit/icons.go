@@ -300,6 +300,13 @@ var (
 		line(10, 12, 21, 12),
 		poly(false, 17, 8, 21, 12, 17, 16),
 	)...)
+	// IconActionAnnouncement 群公告。
+	IconActionAnnouncement = icon(join(
+		poly(true, 3, 9, 8, 9, 19, 4, 19, 18, 8, 14, 3, 14),
+		poly(false, 5, 14, 7, 20, 10, 20, 9, 15),
+		line(8, 9, 8, 14),
+	)...)
+
 	// IconActionUsers 群成员：两个人。
 	IconActionUsers = icon(join(
 		circle(9, 8, 3),
@@ -487,6 +494,20 @@ var (
 		poly(false, 5, 8, 5, 20, 19, 20, 19, 8),
 		line(10, 12, 14, 12),
 	)...)
+	// IconActionRename 重命名：文件名输入框与插入光标。
+	IconActionRename = icon(join(
+		poly(false, 8, 6, 3, 6, 3, 18, 8, 18),
+		poly(false, 16, 6, 21, 6, 21, 18, 16, 18),
+		line(12, 3, 12, 21), line(9, 3, 15, 3), line(9, 21, 15, 21),
+	)...)
+	// IconNavCollapse 与 IconNavExpand 的箭头指向下一步的移动方向。
+	IconNavCollapse = icon(join(
+		poly(true, 2, 4, 22, 4, 22, 20, 2, 20), line(8, 4, 8, 20), poly(false, 16, 9, 13, 12, 16, 15),
+	)...)
+	IconNavExpand = icon(join(
+		poly(true, 2, 4, 22, 4, 22, 20, 2, 20), line(8, 4, 8, 20), poly(false, 13, 9, 16, 12, 13, 15),
+	)...)
+	IconInfo = icon(join(circle(12, 12, 9), line(12, 11, 12, 16), line(12, 7.5, 12, 7.8))...)
 	// IconActionSidebar 目录栏：panel-left（外框 + 竖分栏）。
 	IconActionSidebar = icon(join(
 		poly(true, 3, 4, 21, 4, 21, 20, 3, 20),

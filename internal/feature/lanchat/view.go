@@ -136,6 +136,8 @@ type Feature struct {
 	conversations []Conversation
 	messages      []Message
 	activeConv    string
+	convList      ui.ListState
+	convAvatars   map[string]string
 	msgList       ui.ListState
 	// input 用 ui.Field 而不是 string：只有拿到 Field 的 Editor 才能读到光标位置，
 	// @ 候选要按光标前的内容判断、并且精确替换掉「@查询串」这一段。
@@ -194,7 +196,7 @@ type Feature struct {
 	sigErr  string
 
 	// 笔记：选择弹窗 + 全文弹窗 + 每篇的 md 渲染缓存。
-	note noteState
+	note          noteState
 	groupCreating bool
 	groupName     string
 	groupPicks    map[string]bool
@@ -461,30 +463,8 @@ func (f *Feature) OpenChatSettings() {
 	f.invalidate()
 }
 
-// TopBar 在内容区顶部展示服务器状态与在线总人数。
-func (f *Feature) TopBar() kit.TopBar {
-	i18n := f.deps.I18n
-	snapshot := f.snapshot()
-	if !snapshot.Running {
-		return kit.TopBar{
-			Title: i18n.T("nav.lanchat"),
-			Meta:  i18n.T("lanchat.header.offline"),
-		}
-	}
-	online := 1 // 自己
-	for _, peer := range snapshot.Peers {
-		if peer.Connected {
-			online++
-		}
-	}
-	return kit.TopBar{
-		Title: i18n.T("nav.lanchat"),
-		Meta: i18n.Tf("lanchat.header.status",
-			"role", f.roleLabel(snapshot.Role),
-			"n", strconv.Itoa(online),
-		),
-	}
-}
+// TopBar 的在线状态已经并入聊天导航。
+func (f *Feature) TopBar() kit.TopBar { return kit.TopBar{Hidden: true} }
 
 // OnShow / OnHide：网络引擎由开关驱动，页面切换不停服；
 // 但要记录页面是否可见，避免切走后新消息被误判为「正在看」而自动已读。
@@ -515,18 +495,10 @@ func (f *Feature) View(c ui.C) {
 	}
 	f.errorBar(c)
 
-	tabs := []int{tabChat, tabContacts, tabGame, tabSettings}
-	ui.Tabs(c, &f.tab, tabs, func(v int) string {
-		switch v {
-		case tabContacts:
-			return f.deps.I18n.T("lanchat.tab.contacts")
-		case tabGame:
-			return f.deps.I18n.T("lanchat.tab.game")
-		case tabSettings:
-			return f.deps.I18n.T("lanchat.tab.settings")
-		}
-		return f.deps.I18n.T("lanchat.tab.chat")
-	}).Line()
+	f.chatNavigation(c)
+	if f.tab != tabContacts {
+		f.friendsDrawn = false
+	}
 
 	// 从别的功能页切回来、或窗口重新显示时，消息已经呈现在眼前，兜底清掉当前会话未读。
 	f.acknowledgeVisibleConversation()
@@ -841,213 +813,173 @@ func (f *Feature) post(fn func()) {
 
 func (f *Feature) chatView(c ui.C) {
 	f.syncDirectTitles()
-	ui.Row(c).FillWidth().FillHeight().Children(func() {
+	ui.Row(c).FillWidth().Grow(1).Basis(0).Children(func() {
 		f.conversationList(c)
 		ui.Divider(c)
 		f.chatPane(c)
 	})
 }
 
-func (f *Feature) conversationList(c ui.C) {
+func (f *Feature) chatPane(c ui.C) {
 	i18n := f.deps.I18n
-	theme := c.Theme()
-	ui.Column(c).Width(240).FillHeight().Background(theme.Card).Pad(8).Gap(2).Children(func() {
-		if len(f.conversations) == 0 {
-			ui.Text(c, i18n.T("lanchat.chat.emptyConversations")).FontSize(11).Muted()
+	ui.Column(c).Grow(1).Basis(0).FillHeight().Children(func() {
+		if f.chat == nil {
+			f.chatPlaceholder(c, i18n.T("lanchat.chat.dbUnavailable"), false)
 			return
 		}
-		for _, conv := range f.conversations {
-			cc := c.Key("lanchat.conv." + conv.ID)
-			selected := conv.ID == f.activeConv
-			title := f.convDisplayTitle(conv)
-			row := ui.Row(cc).FillWidth().PadX(8).PadY(7).Radius(6).Gap(6).
-				Hit(ui.ID(cc), title).Hover(ui.Look{}.Background(theme.Hover))
-			if selected {
-				row = row.Background(theme.Secondary)
+		if f.activeConv == "" {
+			hint := i18n.T("lanchat.chat.pick")
+			if len(f.conversations) == 0 {
+				hint = i18n.T("lanchat.contacts.hint")
 			}
-			if row.Clicked() {
-				f.selectConversation(conv.ID)
-			}
-			row.Children(func() {
-				if strings.HasPrefix(conv.ID, "m:") {
-					f.assistantBadge(cc, 24)
-				} else {
-					f.avatarBadge(cc, DirectPeerID(conv.ID, f.ident.NodeID), title, 24)
-				}
-				ui.Column(cc).Grow(1).Gap(2).Children(func() {
-					ui.Row(cc).FillWidth().Children(func() {
-						ui.Text(cc, title).FontSize(12).Bold().Grow(1).Ellipsis()
-						// 有 @我 未读时角标换成 @：数字只说明「有新消息」，
-						// 这个会话是真的在叫我，值得一个不同的记号。
-						if conv.Mentions > 0 {
-							ui.Badge(cc, "@").Destructive()
-						} else if conv.Unread > 0 {
-							ui.Badge(cc, unreadLabel(conv.Unread)).Destructive()
-						}
-					})
-					if conv.LastText != "" {
-						ui.Text(cc, conv.LastText).FontSize(10).Muted().Ellipsis()
-					}
-				})
+			f.chatPlaceholder(c, hint, true)
+			return
+		}
+		if group, ok := f.groupForConv(f.activeConv); ok {
+			f.groupHeader(c, group)
+		} else {
+			f.directHeader(c)
+		}
+		ui.Divider(c)
+		if len(f.messages) == 0 {
+			f.chatPlaceholder(c, i18n.T("lanchat.chat.noMessages"), false)
+		} else {
+			ui.Column(c).FillWidth().Grow(1).Basis(0).PadY(6).Children(func() {
+				f.messageList(c)
 			})
+		}
+		ui.Divider(c)
+		f.composer(c)
+	})
+}
+
+func (f *Feature) messageList(c ui.C) {
+	// 弹层锚点只在本次绘制内有效：局部变量避开跨帧保存 Box 的限制。
+	var menuAnchor ui.Box
+	// Scrollbars 是悬停式滚动条：平时隐藏，指针浮上来或视图滚动时才出现。
+	// Follow(true) 让新消息只在「本来就贴底」时自动跟随：手动翻历史时
+	// 用户的位置优先，不被新消息拽回底部；滚回底部后恢复跟随。
+	// 注意：TextSelectionArea 不能包在 ui.List 外面——列表的行是在列表自己的
+	// Draw 回调里声明的（虚拟化），绘制时已经不在容器的选择区内，文本收集不到。
+	// 所以选择区放在每个气泡里面，见 bubble()。
+	list := ui.List(c, &f.msgList, len(f.messages), func(row ui.ListRow) {
+		f.messageRow(row, &menuAnchor)
+	}).Grow(1).FillWidth().Scrollbars().Follow(true)
+	// 祝福动画画在消息区之上（不吃指针、不参与布局）：动画按消息列表的矩形
+	// 取中心，而列表的矩形要等布局完成才量得到——DrawOver 拿到的 d.Rect
+	// 正好是它。不要把列表的 ui.Box 存进 model 下一帧再量：Box 只属于声明
+	// 它的那一次绘制，跨帧持有会被 viva vet 判为 kept-context。
+	if f.blessAnimation(c) {
+		list.DrawOver(func(d *ui.DrawContext) {
+			if d.Canvas != nil {
+				f.drawBlessings(d, d.Canvas.Now())
+			}
+		})
+	}
+
+	// 回到底部悬在列表上，翻看历史时不挤占最后一行。
+	if !f.msgList.AtEnd() {
+		jump := f.deps.I18n.T("lanchat.chat.jumpLatest")
+		if ui.Button(c, jump).Icon(kit.IconActionDown).IconOnly().Tooltip(jump).Outline().
+			Absolute().Right(14).Bottom(12).Clicked() {
+			f.msgList.ScrollToEnd()
+		}
+	}
+	if f.menuMsgID != "" && menuAnchor.Valid() {
+		ui.Popover(c, menuAnchor, &f.menuOpen, ui.PopoverSpec{Width: 150, Align: ui.End, Padding: 4}, func() {
+			f.messageMenu(c, f.menuMsg)
+		})
+	}
+}
+
+func (f *Feature) composerTools(c ui.C) {
+	i18n := f.deps.I18n
+	ui.Row(c).FillWidth().Items(ui.Center).Gap(6).Children(func() {
+		emojiButton := chatIconButton(c, kit.IconActionSmile, i18n.T("lanchat.emoji.button"))
+		if f.emojiOpen {
+			emojiButton = emojiButton.Outline()
+		}
+		if emojiButton.Clicked() {
+			f.emojiOpen = !f.emojiOpen
+		}
+		f.emojiPanel(c, emojiButton)
+		imageBtn := chatIconButton(c, kit.IconActionImage, i18n.T("lanchat.file.sendImage"))
+		if f.imageMenuOpen {
+			imageBtn = imageBtn.Outline()
+		}
+		if imageBtn.Clicked() {
+			f.imageMenuOpen = !f.imageMenuOpen
+		}
+		if f.imageMenuOpen {
+			ui.Popover(c, imageBtn, &f.imageMenuOpen, ui.PopoverSpec{Width: 176, Align: ui.Start, Padding: 4}, func() {
+				f.imageSendMenu(c)
+			})
+		}
+		if chatIconButton(c, kit.IconActionFile, i18n.T("lanchat.file.sendFile")).Clicked() {
+			f.pickAndSendFile(c, false, 0)
+		}
+		if chatIconButton(c, kit.IconActionPencil, i18n.T("lanchat.doodle.button")).Clicked() {
+			f.openDoodle()
+		}
+		if f.deps.Notes != nil {
+			noteLabel := i18n.T("lanchat.note.entry")
+			if chatIconButton(c, kit.IconNavNotes, noteLabel).Clicked() {
+				f.openNotePicker()
+			}
+		}
+		if chatIconButton(c, kit.IconActionDice, i18n.T("lanchat.dice.button")).Clicked() {
+			f.sendDice()
 		}
 	})
 }
 
-func (f *Feature) chatPane(c ui.C) {
-	i18n := f.deps.I18n
-	ui.Column(c).Grow(1).FillHeight().Children(func() {
-		if f.chat == nil {
-			ui.Text(c, i18n.T("lanchat.chat.dbUnavailable")).FontSize(12).Muted().Pad(kit.PagePad)
-			return
-		}
-		if f.activeConv == "" {
-			ui.Column(c).Grow(1).FillWidth().Items(ui.Center).Children(func() {
-				ui.Text(c, i18n.T("lanchat.chat.pick")).FontSize(13).Muted().Pad(24)
-			})
-			return
-		}
-
-		title, subtitle := f.chatHeader()
-		if group, ok := f.groupForConv(f.activeConv); ok {
-			f.groupHeader(c, group)
-		} else {
-			peerID := DirectPeerID(f.activeConv, f.ident.NodeID)
-			ui.Row(c).FillWidth().PadX(kit.PagePad).PadY(8).Gap(8).Items(ui.Center).Children(func() {
-				if bitmap := f.avatarBitmap(peerID); bitmap != nil {
-					ui.Image(c, *bitmap).Size(32, 32)
-				}
-				ui.Column(c).Grow(1).Gap(2).Children(func() {
-					ui.Text(c, title).FontSize(14).Bold()
-					ui.Text(c, subtitle).FontSize(10).Muted()
-				})
-				if chatIconButton(c, kit.IconActionSearch, i18n.T("lanchat.search.entry")).Clicked() {
-					f.openChatSearch(f.activeConv)
-				}
-				if chatIconButton(c, kit.IconActionFolder, i18n.T("lanchat.files.entry")).Clicked() {
-					f.openChatFiles(f.activeConv)
-				}
-			})
-		}
-		ui.Divider(c)
-
-		if len(f.messages) == 0 {
-			ui.Column(c).Grow(1).FillWidth().Items(ui.Center).Children(func() {
-				ui.Text(c, i18n.T("lanchat.chat.noMessages")).FontSize(12).Muted().Pad(24)
-			})
-		} else {
-			// 弹层锚点只在本次绘制内有效：局部变量避开跨帧保存 Box 的限制。
-			var menuAnchor ui.Box
-			// Scrollbars 是悬停式滚动条：平时隐藏，指针浮上来或视图滚动时才出现。
-			// Follow(true) 让新消息只在「本来就贴底」时自动跟随：手动翻历史时
-			// 用户的位置优先，不被新消息拽回底部；滚回底部后恢复跟随。
-			// 注意：TextSelectionArea 不能包在 ui.List 外面——列表的行是在列表自己的
-			// Draw 回调里声明的（虚拟化），绘制时已经不在容器的选择区内，文本收集不到。
-			// 所以选择区放在每个气泡里面，见 bubble()。
-			list := ui.List(c, &f.msgList, len(f.messages), func(row ui.ListRow) {
-				f.messageRow(row, &menuAnchor)
-			}).Grow(1).FillWidth().Scrollbars().Follow(true)
-			// 祝福动画画在消息区之上（不吃指针、不参与布局）：动画按消息列表的矩形
-			// 取中心，而列表的矩形要等布局完成才量得到——DrawOver 拿到的 d.Rect
-			// 正好是它。不要把列表的 ui.Box 存进 model 下一帧再量：Box 只属于声明
-			// 它的那一次绘制，跨帧持有会被 viva vet 判为 kept-context。
-			if f.blessAnimation(c) {
-				list.DrawOver(func(d *ui.DrawContext) {
-					if d.Canvas != nil {
-						f.drawBlessings(d, d.Canvas.Now())
-					}
-				})
-			}
-			// 不在底部（正在翻历史）时给一键回到底部；固定高度的操作条避免按钮
-			// 出现/消失时布局跳动。
-			ui.Row(c).FillWidth().Justify(ui.End).Items(ui.Center).Height(30).Children(func() {
-				if !f.msgList.AtEnd() {
-					jump := i18n.T("lanchat.chat.jumpLatest")
-					if ui.Button(c, jump).Icon(kit.IconActionDown).IconOnly().Tooltip(jump).Small().Clicked() {
-						f.msgList.ScrollToEnd()
-					}
-				}
-			})
-			if f.menuMsgID != "" && menuAnchor.Valid() {
-				ui.Popover(c, menuAnchor, &f.menuOpen, ui.PopoverSpec{Width: 150, Align: ui.End, Padding: 4}, func() {
-					f.messageMenu(c, f.menuMsg)
-				})
+func (f *Feature) composer(c ui.C) {
+	i18n, theme := f.deps.I18n, c.Theme()
+	height := min(max(c.Bounds().Height*0.08, 40), 88)
+	mod := "Ctrl"
+	if runtime.GOOS == "darwin" {
+		mod = "⌘"
+	}
+	ui.Column(c).FillWidth().Shrink(0).Background(theme.Card).PadX(kit.PagePad).PadTop(6).PadBottom(10).Gap(4).Children(func() {
+		f.composerTools(c)
+		f.replyBar(c)
+		f.pendingBar(c)
+		// Enter 在 TextArea 里被平台写成换行：识别到只多一个换行就当作 Enter。
+		// before 取上一帧结束时的快照 f.inputSeen——Field 绑定下声明前后读到的是
+		// 同一份编辑器文本，只有跨帧比对才能看出「这一帧多出来的换行」。
+		// 候选框开着时它是「选人」，关着才是「发送」——顺序反了就会「选个人把消息发出去」。
+		before := f.inputSeen
+		area := ui.TextArea(c, &f.input, i18n.T("lanchat.chat.input"), i18n.T("lanchat.chat.placeholder")).
+			FillWidth().Height(height).FontSize(14).PadX(4).PadY(5).OnPaste(f.handlePaste).
+			Background(theme.Card).Border(0, theme.Card).Radius(0).Shadow(gfx.ShadowNone)
+		now := f.inputText()
+		if point, ok := enterSendAt(before, now); ok {
+			if f.mentionOpen {
+				f.pickMentionAt(before, point)
+			} else {
+				f.setInputText(before)
+				f.sendChat()
 			}
 		}
+		f.mentionPanel(c, area)
 
-		ui.Column(c).FillWidth().PadX(kit.PagePad).PadY(10).Gap(8).Background(c.Theme().Muted).Children(func() {
-			f.replyBar(c)
-			f.pendingBar(c)
-			// Enter 在 TextArea 里被平台写成换行：识别到只多一个换行就当作 Enter。
-			// before 取上一帧结束时的快照 f.inputSeen——Field 绑定下声明前后读到的是
-			// 同一份编辑器文本，只有跨帧比对才能看出「这一帧多出来的换行」。
-			// 候选框开着时它是「选人」，关着才是「发送」——顺序反了就会「选个人把消息发出去」。
-			before := f.inputSeen
-			area := ui.TextArea(c, &f.input, i18n.T("lanchat.chat.input"), i18n.T("lanchat.chat.placeholder")).
-				FillWidth().Height(72).OnPaste(f.handlePaste)
-			now := f.inputText()
-			if point, ok := enterSendAt(before, now); ok {
-				if f.mentionOpen {
-					f.pickMentionAt(before, point)
-				} else {
-					f.setInputText(before)
-					f.sendChat()
-				}
+		ui.Row(c).FillWidth().Gap(8).Items(ui.Center).PadLeft(4).Children(func() {
+			ui.Text(c, i18n.Tf("lanchat.chat.keyHint", "mod", mod)).FontSize(11).Muted().Grow(1).Basis(0).Ellipsis()
+			sendLabel := i18n.T("lanchat.chat.send")
+			if ui.Button(c, sendLabel).Icon(kit.IconActionSend).MinWidth(86).Clicked() {
+				f.sendChat()
 			}
-			f.mentionPanel(c, area)
-			ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, f.peerStatusText()).FontSize(10).Muted().Grow(1).Ellipsis()
-				emojiButton := chatIconButton(c, kit.IconActionSmile, i18n.T("lanchat.emoji.button"))
-				if f.emojiOpen {
-					emojiButton = emojiButton.Outline()
-				}
-				if emojiButton.Clicked() {
-					f.emojiOpen = !f.emojiOpen
-				}
-				f.emojiPanel(c, emojiButton)
-				if chatIconButton(c, kit.IconActionDice, i18n.T("lanchat.dice.button")).Clicked() {
-					f.sendDice()
-				}
-				if chatIconButton(c, kit.IconActionFile, i18n.T("lanchat.file.sendFile")).Clicked() {
-					f.pickAndSendFile(c, false, 0)
-				}
-				if chatIconButton(c, kit.IconActionPencil, i18n.T("lanchat.doodle.button")).Clicked() {
-					f.openDoodle()
-				}
-				if f.deps.Notes != nil {
-					noteLabel := i18n.T("lanchat.note.entry")
-					if chatIconButton(c, kit.IconNavNotes, noteLabel).Clicked() {
-						f.openNotePicker()
-					}
-				}
-				imageBtn := chatIconButton(c, kit.IconActionImage, i18n.T("lanchat.file.sendImage"))
-				if f.imageMenuOpen {
-					imageBtn = imageBtn.Outline()
-				}
-				if imageBtn.Clicked() {
-					f.imageMenuOpen = !f.imageMenuOpen
-				}
-				if f.imageMenuOpen {
-					ui.Popover(c, imageBtn, &f.imageMenuOpen, ui.PopoverSpec{Width: 176, Align: ui.End, Padding: 4}, func() {
-						f.imageSendMenu(c)
-					})
-				}
-				sendLabel := i18n.T("lanchat.chat.send")
-				if ui.Button(c, sendLabel).Icon(kit.IconActionSend).IconOnly().Tooltip(sendLabel).Clicked() {
-					f.sendChat()
-				}
-			})
-			// 本帧所有会改输入框的操作（发送清空、表情/贴纸插入、选 @ 候选）都已经跑完，
-			// 这时再记快照，下一帧的 Enter 比对才不会把「刚插入的表情」当成没发出去的换行。
-			f.inputSeen = f.inputText()
 		})
-		if ui.Shortcut(c, ui.Primary, "enter") {
-			// Ctrl+Enter 是真换行：框架把 Primary+Enter 先给快捷键、平台就不插换行了，
-			// 这里自己补一个。快照跟着更新，下一帧别把它当成 Enter 发送。
-			f.insertInputNewline()
-			f.inputSeen = f.inputText()
-		}
+		// 本帧所有会改输入框的操作（发送清空、表情/贴纸插入、选 @ 候选）都已经跑完，
+		// 这时再记快照，下一帧的 Enter 比对才不会把「刚插入的表情」当成没发出去的换行。
+		f.inputSeen = f.inputText()
 	})
+	if ui.Shortcut(c, ui.Primary, "enter") {
+		// Ctrl+Enter 是真换行：框架把 Primary+Enter 先给快捷键、平台就不插换行了，
+		// 这里自己补一个。快照跟着更新，下一帧别把它当成 Enter 发送。
+		f.insertInputNewline()
+		f.inputSeen = f.inputText()
+	}
 }
 
 // imageSendMenu 是图片按钮的菜单：普通图片，或阅后即焚 3/5/10 秒。
@@ -1123,19 +1055,12 @@ func (f *Feature) chatHeader() (title, subtitle string) {
 	if peer.Connected {
 		state = f.deps.I18n.T("lanchat.network.connected")
 	}
-	return title, peer.IP + " · " + f.roleLabel(peer.Role) + " · " + state
-}
-
-func (f *Feature) peerStatusText() string {
-	peerID := DirectPeerID(f.activeConv, f.ident.NodeID)
-	peer, ok := f.peerByID(peerID)
-	if !ok {
-		return f.deps.I18n.T("lanchat.chat.unknownPeer")
+	details := []string{state}
+	if peer.IP != "" && peer.IP != title {
+		details = append(details, peer.IP)
 	}
-	if peer.Connected {
-		return peer.IP
-	}
-	return f.deps.I18n.T("lanchat.chat.offlineHint")
+	details = append(details, f.roleLabel(peer.Role))
+	return title, strings.Join(details, " · ")
 }
 
 func (f *Feature) peerLabel(peer PeerView) string {
@@ -1148,47 +1073,61 @@ func (f *Feature) peerLabel(peer PeerView) string {
 	return peer.Nick
 }
 
+func (f *Feature) headerActions(c ui.C) {
+	i18n := f.deps.I18n
+	if chatIconButton(c, kit.IconActionSearch, i18n.T("lanchat.search.entry")).Clicked() {
+		f.openChatSearch(f.activeConv)
+	}
+	if chatIconButton(c, kit.IconActionFolder, i18n.T("lanchat.files.entry")).Clicked() {
+		f.openChatFiles(f.activeConv)
+	}
+}
+
+func (f *Feature) directHeader(c ui.C) {
+	title, subtitle := f.chatHeader()
+	ui.Row(c).FillWidth().Height(chatHeaderHeight).Shrink(0).Background(c.Theme().Card).
+		PadX(kit.PagePad).Items(ui.Center).Gap(8).Children(func() {
+		f.conversationAvatar(c, Conversation{ID: f.activeConv}, title, 36)
+		ui.Column(c).Grow(1).Basis(0).Gap(3).PadLeft(3).Children(func() {
+			ui.Text(c, title).FillWidth().FontSize(15).Bold().Ellipsis().EllipsisTooltip(true)
+			ui.Text(c, subtitle).FillWidth().FontSize(11).Muted().Ellipsis().EllipsisTooltip(true)
+		})
+		f.headerActions(c)
+	})
+}
+
 func (f *Feature) groupHeader(c ui.C, group Group) {
 	i18n := f.deps.I18n
-	ui.Row(c).FillWidth().PadX(kit.PagePad).PadY(8).Gap(8).Items(ui.Center).Children(func() {
-		if bitmap := f.groupAvatarBitmap(group, 32); bitmap != nil {
-			ui.Image(c, *bitmap).Size(32, 32)
-		}
-		ui.Column(c).Gap(2).Children(func() {
-			ui.Row(c).Items(ui.Center).Gap(6).Children(func() {
-				ui.Text(c, group.Name).FontSize(14).Bold()
-				if group.IsOwner(f.ident.NodeID) {
-					ui.Badge(c, i18n.T("lanchat.group.owner")).Secondary()
-				}
-				if group.Hidden {
-					ui.Badge(c, i18n.T("lanchat.group.hidden")).Secondary()
-				}
-			})
-			ui.Text(c, i18n.Tf("lanchat.group.members", "n", strconv.Itoa(len(group.Members)))).FontSize(10).Muted()
+	announcement := strings.TrimSpace(group.Announcement)
+	ui.Row(c).FillWidth().Height(chatHeaderHeight).Shrink(0).PadX(kit.PagePad).Background(c.Theme().Card).
+		Gap(8).Items(ui.Center).Children(func() {
+		f.groupBadge(c, group, 36)
+		ui.Column(c).Grow(1).Basis(0).Gap(3).PadLeft(3).Children(func() {
+			ui.Text(c, group.Name).FillWidth().FontSize(15).Bold().Ellipsis().EllipsisTooltip(true)
+			details := []string{i18n.Tf("lanchat.group.members", "n", strconv.Itoa(len(group.Members)))}
+			if group.IsOwner(f.ident.NodeID) {
+				details = append(details, i18n.T("lanchat.group.owner"))
+			}
+			if group.Hidden {
+				details = append(details, i18n.T("lanchat.group.hidden"))
+			}
+			ui.Text(c, strings.Join(details, " · ")).FillWidth().FontSize(11).Muted().Ellipsis().EllipsisTooltip(true)
 		})
-		if announcement := strings.TrimSpace(group.Announcement); announcement != "" {
-			f.groupAnnouncementBar(c, group, announcement)
-		} else {
-			ui.Text(c, "").Grow(1)
+		if announcement != "" && f.annCollapsed[group.ID] {
+			if chatIconButton(c, kit.IconActionAnnouncement, i18n.T("lanchat.group.announcementExpand")).Clicked() {
+				delete(f.annCollapsed, group.ID)
+				f.invalidate()
+			}
 		}
-		if chatIconButton(c, kit.IconActionSearch, i18n.T("lanchat.search.entry")).Clicked() {
-			f.openChatSearch(f.activeConv)
-		}
-		if chatIconButton(c, kit.IconActionFolder, i18n.T("lanchat.files.entry")).Clicked() {
-			f.openChatFiles(f.activeConv)
-		}
-		membersLabel := i18n.T("lanchat.group.membersTitle")
-		members := ui.Button(c, membersLabel).Icon(kit.IconActionUsers).
-			Ghost().IconOnly().Tooltip(membersLabel)
+		f.headerActions(c)
+		members := chatIconButton(c, kit.IconActionUsers, i18n.Tf("lanchat.group.membersTitle", "name", group.Name))
 		if f.membersOpen {
 			members = members.Outline()
 		}
 		if members.Clicked() {
 			f.openGroupDialog(f.activeConv, true)
 		}
-		settingsLabel := i18n.T("lanchat.group.settingsTitle")
-		settings := ui.Button(c, settingsLabel).Icon(kit.IconNavSettings).
-			Ghost().IconOnly().Tooltip(settingsLabel)
+		settings := chatIconButton(c, kit.IconNavSettings, i18n.Tf("lanchat.group.settingsTitle", "name", group.Name))
 		if f.settingsOpen {
 			settings = settings.Outline()
 		}
@@ -1196,46 +1135,39 @@ func (f *Feature) groupHeader(c ui.C, group Group) {
 			f.openGroupDialog(f.activeConv, false)
 		}
 	})
+	if announcement != "" && !f.annCollapsed[group.ID] {
+		f.groupAnnouncementBar(c, group, announcement)
+	}
 }
 
-// groupAnnouncementBar 是群头部红框位置的公告条：单行省略、可折叠、点击看详情。
+// groupAnnouncementBar 单独一行展示摘要，长公告不会挤走群名和右侧操作。
 func (f *Feature) groupAnnouncementBar(c ui.C, group Group, text string) {
-	i18n := f.deps.I18n
-	theme := c.Theme()
-	if f.annCollapsed[group.ID] {
-		// 收起态也要占满中间剩余宽度，否则右侧功能按钮会被带到左边。
-		ui.Row(c.Key("lanchat.ann." + group.ID + ".collapsed")).Grow(1).Children(func() {
-			label := i18n.T("lanchat.group.announcement")
-			btn := ui.Button(c.Key("lanchat.ann."+group.ID+".expand"), label).
-				Icon(kit.IconActionDown).Ghost().Small().Tooltip(i18n.T("lanchat.group.announcementExpand"))
-			if btn.Clicked() {
-				if f.annCollapsed == nil {
-					f.annCollapsed = map[string]bool{}
-				}
-				f.annCollapsed[group.ID] = false
-				f.invalidate()
-			}
-		})
-		return
-	}
-	key := c.Key("lanchat.ann." + group.ID)
-	box := ui.Row(key).Grow(1).PadX(8).PadY(4).Radius(6).Background(theme.Card).
-		Hit(ui.ID(key), text).Hover(ui.Look{}.Background(theme.Hover))
-	if box.Clicked() {
-		f.annOpen = true
-		f.annConv = GroupConvID(group.ID)
-		f.invalidate()
-	}
-	box.Children(func() {
-		ui.Text(key, i18n.T("lanchat.group.announcement")+"："+text).FontSize(10).Muted().Ellipsis()
-	})
-	if chatIconButton(key.Key("collapse"), kit.IconActionUp, i18n.T("lanchat.group.announcementCollapse")).Clicked() {
-		if f.annCollapsed == nil {
-			f.annCollapsed = map[string]bool{}
+	i18n, theme := f.deps.I18n, c.Theme()
+	ui.Row(c).FillWidth().Shrink(0).Height(34).Background(theme.Secondary).
+		PadLeft(kit.PagePad).PadRight(kit.PagePad).Gap(8).Items(ui.Center).Children(func() {
+		key := c.Key("lanchat.ann." + group.ID)
+		box := ui.Row(key).Grow(1).Basis(0).Gap(10).PadY(4).Items(ui.Center).
+			HitWith(ui.ID(key), text, gfx.HitOptions{Role: gfx.RoleButton, Cursor: gfx.PointerCursorHand}).
+			Hover(ui.Look{}.Background(theme.Hover)).Focus(ui.Look{}.Ring(1, theme.Ring))
+		if box.Clicked() {
+			f.annOpen = true
+			f.annConv = GroupConvID(group.ID)
+			f.invalidate()
 		}
-		f.annCollapsed[group.ID] = true
-		f.invalidate()
-	}
+		box.Children(func() {
+			ink := kit.EnsureContrast(theme.Primary, 4.5, theme.Secondary)
+			ui.Icon(c, kit.IconActionAnnouncement).Size(15, 15).Color(ink)
+			ui.Text(c, i18n.T("lanchat.group.announcement")).FontSize(11).Bold().Color(ink)
+			ui.Text(c, strings.Join(strings.Fields(text), " ")).FontSize(12).Color(theme.SecondaryForeground).Grow(1).Basis(0).Ellipsis()
+		})
+		if chatIconButton(c, kit.IconActionUp, i18n.T("lanchat.group.announcementCollapse")).Clicked() {
+			if f.annCollapsed == nil {
+				f.annCollapsed = map[string]bool{}
+			}
+			f.annCollapsed[group.ID] = true
+			f.invalidate()
+		}
+	})
 }
 
 // avatarPickerDialog 是个人预设头像选择弹窗。
@@ -1681,97 +1613,125 @@ func (f *Feature) leaveSection(c ui.C) {
 	})
 }
 
+// messageTimeLabel 在当天首条或相邻消息间隔至少五分钟时给出时间标记。
+// 跨日按本地日历判断，避免把午夜两侧的消息归为同一组。
+func messageTimeLabel(previous, current, now time.Time) string {
+	if current.IsZero() {
+		return ""
+	}
+	current, previous, now = current.Local(), previous.Local(), now.Local()
+	if !previous.IsZero() && previous.Year() == current.Year() && previous.YearDay() == current.YearDay() &&
+		current.Sub(previous).Abs() < 5*time.Minute {
+		return ""
+	}
+	if current.Year() != now.Year() {
+		return current.Format("2006-01-02  15:04")
+	}
+	if current.YearDay() != now.YearDay() {
+		return current.Format("01-02  15:04")
+	}
+	return current.Format("15:04")
+}
+
 func (f *Feature) messageRow(row ui.ListRow, menuAnchor *ui.Box) {
 	if row.Index < 0 || row.Index >= len(f.messages) {
 		return
 	}
 	msg := f.messages[row.Index]
-	own := msg.From == f.ident.NodeID
-	name := f.senderName(msg)
-	// 群系统提示：整行居中，不带头像、昵称与三点菜单。
-	if msg.Kind == MsgKindSystem {
-		row.Element.PadX(kit.PagePad).PadY(6).FillWidth()
-		row.Element.Children(func() { f.systemNotice(row.C, msg) })
-		return
+	var previous time.Time
+	gap := float32(10)
+	if row.Index > 0 {
+		prev := &f.messages[row.Index-1]
+		previous = prev.TS
+		if prev.From == msg.From {
+			gap = 4
+		}
 	}
-	// 同一个人连续发言时收紧间距，换人才留一口气：长对话看起来是一组而不是散点。
-	gap := float32(12)
-	if row.Index > 0 && f.messages[row.Index-1].From == msg.From {
-		gap = 2
+	stamp := messageTimeLabel(previous, msg.TS, time.Now())
+	if stamp != "" {
+		gap = 12
 	}
-	row.Element.PadX(kit.PagePad).PadY(gap / 2).FillWidth()
+	row.Element.PadX(kit.PagePad).PadTop(gap).PadBottom(4).FillWidth()
+	c := row.C
 	row.Element.Children(func() {
-		ui.Row(row.C).FillWidth().Items(ui.Start).Gap(8).Children(func() {
-			if own {
-				ui.Spacer(row.C)
-				f.bubble(row.C, msg, true, menuAnchor)
-				f.messageAvatar(row.C, msg.From, name)
+		ui.Column(c).FillWidth().Gap(10).Children(func() {
+			if stamp != "" {
+				ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
+					ui.Text(c, stamp).FontSize(11).Muted()
+				})
+			}
+			if msg.Kind == MsgKindSystem {
+				f.systemNotice(c, msg)
 				return
 			}
-			f.messageAvatar(row.C, msg.From, name)
-			f.bubble(row.C, msg, false, menuAnchor)
-			ui.Spacer(row.C)
+			name := f.senderName(msg)
+			own := msg.From == f.ident.NodeID
+			ui.Row(c).FillWidth().Items(ui.Start).Gap(10).Children(func() {
+				if own {
+					ui.Spacer(c)
+					f.bubble(row, msg, true, menuAnchor)
+					f.messageAvatar(c, msg.From, name)
+				} else {
+					f.messageAvatar(c, msg.From, name)
+					f.bubble(row, msg, false, menuAnchor)
+					ui.Spacer(c)
+				}
+			})
 		})
 	})
 }
 
-// messageAvatar 画消息行外侧头像。
-//
-// 群聊里点别人的头像直接开与他的私聊：群里一句话说到一半想单独聊，不必再回联系人页找人。
-// 自己与系统消息的头像不可点（前者是私聊自己，后者没有对应节点）。
+// messageAvatar 保留群聊中点击对方头像打开私聊的入口。
 func (f *Feature) messageAvatar(c ui.C, nodeID, name string) {
+	const size = 34
 	if nodeID != "" && nodeID != f.ident.NodeID && GroupIDFromConv(f.activeConv) != "" {
 		cc := c.Key("lanchat.avatar." + nodeID)
 		label := f.deps.I18n.Tf("lanchat.chat.directTo", "name", name)
-		avatar := ui.Row(cc).Radius(15).Hit(ui.ID(cc), label).
-			Hover(ui.Look{}.Background(c.Theme().Hover)).Tooltip(label)
+		avatar := ui.Row(cc).Size(size, size).Shrink(0).Radius(9).
+			HitWith(ui.ID(cc), label, gfx.HitOptions{Role: gfx.RoleButton, Cursor: gfx.PointerCursorHand}).
+			Focus(ui.Look{}.Ring(1, c.Theme().Ring)).Hover(ui.Look{}.Ring(1, c.Theme().Ring)).Tooltip(label)
 		clicked := avatar.Clicked()
-		avatar.Children(func() { f.avatarBadge(cc, nodeID, name, 30) })
+		avatar.Children(func() { f.avatarBadge(cc, nodeID, name, size) })
 		if clicked {
 			f.startConversation(nodeID)
 		}
 		return
 	}
-	f.avatarBadge(c, nodeID, name, 30)
+	f.avatarBadge(c, nodeID, name, size)
 }
 
-// systemNotice 画居中的群系统提示：小字 + 圆角胶囊底，不占整行宽度。
+// systemNotice 居中显示群事件。较长的成员名和多行通知在同一提示内换行。
 func (f *Feature) systemNotice(c ui.C, msg Message) {
-	theme := c.Theme()
 	ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
-		ui.Column(c).MaxWidthPercent(80).Items(ui.Center).PadX(10).PadY(4).Radius(12).
-			Background(theme.Muted).Children(func() {
-			ui.Text(c, msg.Text).FontSize(10).Muted()
+		ui.Column(c).MaxWidthPercent(84).PadX(10).PadY(4).Radius(8).
+			Background(c.Theme().Muted).Children(func() {
+			ui.Wrap(c, msg.Text).FontSize(12).LineHeight(18).Muted().OverflowWrap(ui.OverflowWrapAnywhere)
 		})
 	})
 }
 
-// avatarBadge 画圆形头像：有自定义头像用图，否则用显示名首字占位。
-// nodeID 为空（群聊）时直接走首字兜底。
+// avatarBadge 优先采用个人头像，无图时与内置预设一样使用圆角方形。
 func (f *Feature) avatarBadge(c ui.C, nodeID, name string, size float32) {
 	if nodeID != "" {
 		if bitmap := f.avatarBitmap(nodeID); bitmap != nil {
-			ui.Image(c, *bitmap).Size(size, size)
+			ui.Image(c, *bitmap).Size(size, size).Shrink(0)
 			return
 		}
 	}
 	theme := c.Theme()
-	fontSize := float32(11)
-	if size >= 32 {
-		fontSize = 13
-	}
-	ui.Column(c).Width(size).Height(size).Radius(size / 2).Items(ui.Center).Justify(ui.Center).
-		Background(theme.Accent).Children(func() {
-		ui.Text(c, avatarInitial(name)).FontSize(fontSize).Bold().Color(theme.AccentForeground)
+	bg := theme.Secondary
+	ink := kit.EnsureContrast(theme.Primary, 4.5, bg)
+	ui.Column(c).Size(size, size).Shrink(0).Radius(size * 0.23).Items(ui.Center).Justify(ui.Center).Background(bg).Children(func() {
+		ui.Text(c, avatarInitial(name)).FontSize(max(size*0.42, 11)).Bold().Color(ink)
 	})
 }
 
-// assistantBadge 画「文件传输助手」的固定图标头像。
+// assistantBadge 画文件传输助手的固定图标头像。
 func (f *Feature) assistantBadge(c ui.C, size float32) {
 	theme := c.Theme()
-	ui.Column(c).Width(size).Height(size).Radius(size / 2).Items(ui.Center).Justify(ui.Center).
-		Background(theme.Accent).Children(func() {
-		ui.Icon(c, kit.IconNavLanChat).Size(size*0.58, size*0.58).Color(theme.AccentForeground)
+	ui.Column(c).Size(size, size).Shrink(0).Radius(size * 0.23).Items(ui.Center).Justify(ui.Center).
+		Background(theme.Primary).Children(func() {
+		ui.Icon(c, kit.IconNavLanChat).Size(size*0.56, size*0.56).Color(theme.PrimaryForeground)
 	})
 }
 
@@ -1816,78 +1776,90 @@ func chatIconButton(c ui.C, icon gfx.Icon, label string) ui.Box {
 	return ui.Button(c, label).Icon(icon).Ghost().IconOnly().Tooltip(label)
 }
 
-func (f *Feature) bubble(c ui.C, msg Message, own bool, menuAnchor *ui.Box) {
+// bubble 的昵称只在群聊里标识对方。正文按内容收缩，操作按钮在气泡靠近窗口中心的一侧。
+func (f *Feature) bubble(row ui.ListRow, msg Message, own bool, menuAnchor *ui.Box) {
+	c := row.C
 	theme := c.Theme()
-	// 外层列不设底色：昵称/时间与三点按钮都在气泡外，正文拿满气泡宽度。
 	ui.Column(c).MaxWidthPercent(bubbleMaxWidthPercent).MaxWidth(bubbleMaxWidth).Gap(3).Children(func() {
-		f.bubbleMeta(c, msg, own, menuAnchor)
-
-		// 已撤销：位置和头像保留，只留一行灰色提示，不再暴露正文与附件。
-		// 提示文字用 Wrap 段落且不再声明 MaxWidth——内层再套一遍 MaxWidthPercent
-		// 会被按外层宽度的百分比截住，布局收敛后正好等于元信息行的宽度，
-		// 纯 Text 超宽直接打省略号（普通消息没事，因为正文是 Wrap 段落）。
-		if msg.Revoked {
-			text := f.deps.I18n.T("lanchat.message.revokedOther")
-			if own {
-				text = f.deps.I18n.T("lanchat.message.revokedSelf")
-			}
-			ui.Column(c).PadX(12).PadY(9).Radius(12).Background(theme.Muted).Children(func() {
-				ui.Wrap(c, text).FontSize(11).Muted()
-			})
-			return
+		if !own && GroupIDFromConv(f.activeConv) != "" {
+			ui.Text(c, f.senderName(msg)).FontSize(12).Muted().Ellipsis().EllipsisTooltip(true)
 		}
-
-		background := kit.BubbleSurface(*theme, own)
-		ui.Column(c).PadX(12).PadY(9).Radius(12).Gap(4).Background(background).
-			Shadow(kit.BubbleShadow(*theme)).Children(func() {
-			// 正文套一层 TextSelectionArea：气泡里的文字可以拖选、双击选词、Ctrl+C 复制，
-			// 右键出「复制 / 全选」。选择区只能放在气泡里——ui.List 的行在列表自己的
-			// Draw 回调里声明，外层的选择区收集不到行内文本（实测为空）。
-			ui.TextSelectionArea(c, f.selectArea(msg.ID)).FillWidth().Children(func() {
-				if msg.ReplyToID != "" {
-					f.replyQuote(c, msg)
+		ui.Row(c).Items(ui.Center).Gap(6).Children(func() {
+			var more ui.Box
+			var overText bool
+			if own {
+				more = f.bubbleMeta(c, msg, menuAnchor)
+			}
+			if msg.Revoked {
+				text := f.deps.I18n.T("lanchat.message.revokedOther")
+				if own {
+					text = f.deps.I18n.T("lanchat.message.revokedSelf")
 				}
-				if msg.File != nil {
-					f.fileContent(c, msg, own)
-					return
+				ui.Wrap(c, text).FontSize(12).Muted().PadY(8)
+			} else {
+				background := theme.Card
+				if own || kit.IsDark(*theme) {
+					background = kit.BubbleSurface(*theme, own)
 				}
-				f.richContent(c, msg)
-			})
+				ui.Column(c).PadX(12).PadY(8).Radius(10).Background(background).
+					Shadow(gfx.ShadowXS).Children(func() {
+					// 每个气泡各自收集正文和引用的选区。菜单和时间不参与文本复制。
+					selection := ui.TextSelectionArea(c, f.selectArea(msg.ID)).FillWidth().Gap(4)
+					// 字形的命中区属于选择组件的子作用域，行悬停不会自动覆盖它。
+					if canvas := c.Canvas(); canvas != nil {
+						scope := canvas.Hovered().Scope()
+						tree := c.GetPage().GetTree()
+						id := selection.N().ID
+						overText = tree.Parent(scope) == id.Scope() && tree.ScopeName(scope) == id.Name()
+					}
+					selection.Children(func() {
+						if msg.ReplyToID != "" {
+							f.replyQuote(c, msg)
+						}
+						if msg.File != nil {
+							f.fileContent(c, msg, own)
+						} else {
+							f.richContent(c, msg)
+						}
+					})
+				})
+			}
+			if !own {
+				more = f.bubbleMeta(c, msg, menuAnchor)
+			}
+			// 只改变可见度，避免滑过消息时正文重新换行。键盘聚焦时也显示。
+			if !overText && (!f.menuOpen || f.menuMsgID != msg.ID) {
+				visible := ui.Look{}.Opacity(1)
+				more.StateFrom(row.Element).Opacity(0).Hover(visible).Focus(visible).Pressed(visible)
+			}
 		})
 	})
 }
 
-// bubbleMeta 画气泡外的元信息行：对方显示昵称，双方都显示时间，右端是三点菜单。
-//
-// 放在气泡外是这次改版的核心：正文可用宽度从「气泡宽 - 元信息」变成整条气泡宽。
-func (f *Feature) bubbleMeta(c ui.C, msg Message, own bool, menuAnchor *ui.Box) {
-	i18n := f.deps.I18n
-	name := f.senderName(msg)
-	ui.Row(c).Items(ui.Center).Gap(6).PadX(4).Children(func() {
-		if !own {
-			ui.Text(c, name).FontSize(10).Muted()
+// bubbleMeta 在「更多」提示里保留单条消息的准确时间；按钮有独立键盘焦点。
+func (f *Feature) bubbleMeta(c ui.C, msg Message, menuAnchor *ui.Box) ui.Box {
+	label := f.deps.I18n.T("lanchat.message.more")
+	tip := label
+	if !msg.TS.IsZero() {
+		tip += " · " + msg.TS.Local().Format("2006-01-02 15:04:05")
+	}
+	theme := c.Theme()
+	more := ui.Button(c.Key("lanchat.more."+msg.ID), label).Icon(kit.IconActionMore).Ghost().IconOnly().
+		Size(26, 26).Shrink(0).Color(theme.MutedForeground).Tooltip(tip)
+	if more.Clicked() {
+		if f.menuOpen && f.menuMsgID == msg.ID {
+			f.menuOpen = false
+		} else {
+			f.menuOpen = true
+			f.menuMsgID = msg.ID
+			f.menuMsg = msg
 		}
-		ui.Text(c, msg.TS.Local().Format("15:04")).FontSize(9).Muted()
-
-		moreLabel := i18n.T("lanchat.message.more")
-		more := chatIconButton(c, kit.IconActionMore, moreLabel)
-		// 菜单打开期间每帧把锚点交给本次绘制的局部变量。
-		if menuAnchor != nil && f.menuMsgID == msg.ID {
-			*menuAnchor = more
-		}
-		if more.Clicked() {
-			if f.menuOpen && f.menuMsgID == msg.ID {
-				f.menuOpen = false
-			} else {
-				f.menuOpen = true
-				f.menuMsgID = msg.ID
-				f.menuMsg = msg
-				if menuAnchor != nil {
-					*menuAnchor = more
-				}
-			}
-		}
-	})
+	}
+	// 弹层打开和关闭动画都只能使用当前帧的锚点。
+	if menuAnchor != nil && f.menuMsgID == msg.ID {
+		*menuAnchor = more
+	}
+	return more
 }
 
 // messageMenu 是气泡三点菜单：撤销（3 分钟内）/ 引用回复 / 复制 / 收藏。
@@ -1953,10 +1925,10 @@ func (f *Feature) replyBar(c ui.C) {
 	theme := c.Theme()
 	ui.Row(c).FillWidth().Pad(6).Radius(6).Gap(8).Items(ui.Center).
 		Background(theme.Secondary).Children(func() {
-		ui.Column(c).Grow(1).Gap(2).Children(func() {
+		ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
 			ui.Text(c, i18n.Tf("lanchat.reply.replying", "name", f.senderName(*f.replyTo))).
-				FontSize(10).Muted()
-			ui.Text(c, f.replyPreview(*f.replyTo)).FontSize(10).Ellipsis()
+				FontSize(11).Muted().Ellipsis()
+			ui.Text(c, f.replyPreview(*f.replyTo)).FontSize(12).Ellipsis()
 		})
 		if chatIconButton(c, kit.IconActionClose, i18n.T("lanchat.reply.cancel")).Clicked() {
 			f.replyTo = nil
@@ -1977,18 +1949,33 @@ func (f *Feature) pendingBar(c ui.C) {
 				FontSize(10).Muted().Grow(1)
 			ui.Text(c, humanFileSize(f.pendingBytes())).FontSize(10).Muted()
 		})
-		ui.Flow(c).Gap(6).LineGap(6).Children(func() {
-			for i := range f.pending {
-				f.pendingChip(c, i, f.pending[i], theme)
-			}
+		// 待发区最多占两行，小窗口只保留一行，其余附件可滚动查看。
+		height := float32(46)
+		if len(f.pending) > 2 && c.Bounds().Height >= 680 {
+			height = 94
+		}
+		remove := -1
+		ui.Scroll(c).Height(height).FillWidth().Scrollbars().Children(func() {
+			ui.Flow(c).FillWidth().Gap(6).LineGap(6).Children(func() {
+				for i, att := range f.pending {
+					if f.pendingChip(c, i, att, theme) {
+						remove = i
+					}
+				}
+			})
 		})
+		// 遍历结束后再删，避免后面的索引落在缩短后的切片外。
+		if remove >= 0 {
+			f.removePending(remove)
+		}
 	})
 }
 
 // pendingChip 画一个待发送附件：图片给缩略图，文件给图标 + 名称 + 大小。
-func (f *Feature) pendingChip(c ui.C, index int, att pendingAttachment, theme *gfx.Theme) {
+func (f *Feature) pendingChip(c ui.C, index int, att pendingAttachment, theme *gfx.Theme) bool {
+	remove := false
 	cc := c.KeyInt(index)
-	ui.Row(cc).Pad(4).Radius(6).Gap(6).Items(ui.Center).MaxWidth(220).
+	ui.Row(cc).Pad(4).Radius(6).Gap(6).Items(ui.Center).Width(210).Height(42).
 		Background(theme.Card).Border(1, theme.Border).Children(func() {
 		if att.thumb != nil {
 			width, height := fitSize(att.thumb.Width, att.thumb.Height, 32, 32)
@@ -1996,15 +1983,16 @@ func (f *Feature) pendingChip(c ui.C, index int, att pendingAttachment, theme *g
 		} else {
 			ui.Icon(cc, kit.IconActionFile).Size(16, 16).Color(theme.MutedForeground)
 		}
-		ui.Column(cc).MaxWidth(140).Gap(1).Children(func() {
-			ui.Text(cc, att.item.Name).FontSize(10).Ellipsis()
+		ui.Column(cc).Grow(1).Basis(0).Gap(1).Children(func() {
+			ui.Text(cc, att.item.Name).FontSize(11).Ellipsis().EllipsisTooltip(true)
 			ui.Text(cc, humanFileSize(att.item.Size)).FontSize(9).Muted()
 		})
 		removeLabel := f.deps.I18n.T("lanchat.pending.remove")
 		if chatIconButton(cc, kit.IconActionClose, removeLabel).Clicked() {
-			f.removePending(index)
+			remove = true
 		}
 	})
+	return remove
 }
 
 // richContent 把消息正文按表情标记切段后混排：文本可换行，emoji 行内显示，表情包成卡片。
@@ -2039,17 +2027,17 @@ func (f *Feature) richContent(c ui.C, msg Message) {
 				// 长列表里一眼能看到「这条是冲我来的」。提及标记本身不会被拆行。
 				label := "@" + seg.Name
 				if seg.All || f.isMyMentionName(seg.Name) {
-					ui.Text(cc, label).FontSize(13).Color(theme.Primary).Bold().
+					ui.Text(cc, label).FontSize(14).Color(theme.Primary).Bold().
 						Background(theme.Secondary).Radius(4).PadX(2)
 				} else {
-					ui.Text(cc, label).FontSize(13).Color(theme.Primary).Bold()
+					ui.Text(cc, label).FontSize(14).Color(theme.Primary).Bold()
 				}
 			case segEmoji:
 				if bitmap := f.emojiBitmap(seg.Name, emojiDisplaySize); bitmap != nil {
 					ui.Image(cc, *bitmap).Size(emojiDisplaySize, emojiDisplaySize)
 					continue
 				}
-				ui.Text(cc, emojiToken(seg.Name)).FontSize(13)
+				ui.Text(cc, emojiToken(seg.Name)).FontSize(14)
 			case segSticker:
 				if bitmap := f.stickerBitmap(seg.ID, stickerDisplaySize); bitmap != nil {
 					width, height := fitSize(bitmap.Width, bitmap.Height, stickerDisplaySize, stickerDisplaySize)
@@ -2058,7 +2046,7 @@ func (f *Feature) richContent(c ui.C, msg Message) {
 					})
 					continue
 				}
-				ui.Text(cc, stickerToken(seg.ID)).FontSize(13)
+				ui.Text(cc, stickerToken(seg.ID)).FontSize(14)
 			}
 		}
 	})
@@ -2099,7 +2087,7 @@ func selectionFor(states *map[string]*ui.TextSelectionState, id string) *ui.Text
 // 必须用 ui.Wrap 而不是 ui.Text：Flow 只在子元素之间换行，Text 自身不会断行，
 // 长文本会整段溢出气泡。
 func richText(c ui.C, text string) {
-	ui.Wrap(c, text).FontSize(13).LineHeight(20).OverflowWrap(ui.OverflowWrapAnywhere)
+	ui.Wrap(c, text).FontSize(14).LineHeight(21).OverflowWrap(ui.OverflowWrapAnywhere)
 }
 
 // richTextParts 画一段正文：普通文本走 Wrap，能识别的链接单独成段并可点击。
@@ -2135,7 +2123,7 @@ func (f *Feature) linkPart(c ui.C, text string) {
 		Hit(ui.ID(c), label).Hover(ui.Look{}.Background(theme.Hover)).Tooltip(text)
 	clicked := box.Clicked()
 	box.Children(func() {
-		ui.Text(c, display).FontSize(13).Color(kit.LinkColor(*theme))
+		ui.Text(c, display).FontSize(13).Color(kit.LinkColor(*theme)).Ellipsis()
 	})
 	if clicked {
 		f.askOpenLink(text)
@@ -2383,173 +2371,202 @@ func (f *Feature) copyFilePath(path string) {
 
 // ---------- 联系人 ----------
 
+const (
+	contactAvatarSize = 38
+	contactRowHeight  = 64
+)
+
+// contactsView 把切换和主操作固定在列表之外，滚到末尾仍可扫描或建群。
 func (f *Feature) contactsView(c ui.C) {
 	i18n := f.deps.I18n
-	ui.Column(c).FillWidth().FillHeight().Children(func() {
-		ui.Tabs(c, &f.contactsTab, []int{contactsTabFriends, contactsTabGroups}, func(v int) string {
-			if v == contactsTabGroups {
-				return i18n.T("lanchat.contacts.tab.groups")
-			}
-			return i18n.T("lanchat.contacts.tab.friends")
-		}).PadX(kit.PagePad)
-
-		ui.Scroll(c).Grow(1).FillWidth().Scrollbars().Children(func() {
-			ui.Column(c).FillWidth().Pad(kit.PagePad).Gap(8).Children(func() {
-				if f.contactsTab == contactsTabGroups {
-					// 切到群聊 tab 也算「离开好友列表」：再切回来要重测延迟。
-					f.friendsDrawn = false
-					f.groupsView(c)
-					return
+	theme := c.Theme()
+	ui.Column(c).Fill().Background(theme.Muted).EllipsisTooltip(true).Children(func() {
+		ui.Row(c).FillWidth().PadX(kit.PagePad).PadY(10).Gap(14).Items(ui.Center).Background(theme.Card).Children(func() {
+			ui.Choice(c, &f.contactsTab, []int{contactsTabFriends, contactsTabGroups}, func(v int) string {
+				if v == contactsTabGroups {
+					return i18n.T("lanchat.contacts.tab.groups")
 				}
-				f.friendsView(c)
-			})
+				return i18n.T("lanchat.contacts.tab.friends")
+			}).Width(172)
+			if f.contactsTab == contactsTabGroups {
+				ui.Paragraph(c, i18n.T("lanchat.contacts.groupsHint"), 2).Grow(1).FontSize(12).Muted()
+				if !f.groupCreating && ui.Button(c, i18n.T("lanchat.group.new")).Icon(kit.IconActionUserPlus).Clicked() {
+					f.groupCreating = true
+					f.groupName = ""
+					f.groupPicks = map[string]bool{}
+					f.groupHidden = false
+					f.groupAvatar = ""
+					f.invalidate()
+				}
+				return
+			}
+			ui.Paragraph(c, i18n.T("lanchat.contacts.hint"), 2).Grow(1).FontSize(12).Muted()
+			scan := ui.Button(c, i18n.T("lanchat.scan.open")).Icon(kit.IconActionRefresh)
+			if f.currentEngine() == nil {
+				scan = scan.Disabled(true).Tooltip(i18n.T("lanchat.chat.disabled"))
+			}
+			if scan.Clicked() {
+				f.openScanDialog()
+			}
 		})
+		ui.Divider(c)
+		if f.contactsTab == contactsTabGroups {
+			f.friendsDrawn = false
+			// 打开表单时从顶部显示，避免长列表滚动后建群表单出现在视口外。
+			ui.Scroll(c.Key("groups." + strconv.FormatBool(f.groupCreating))).Grow(1).FillWidth().Scrollbars().Children(func() {
+				ui.Column(c).FillWidth().Pad(kit.PagePad).Gap(12).Children(func() { f.groupsView(c) })
+			})
+			return
+		}
+		f.friendsView(c)
 	})
 }
 
-// friendsView 是「好友」子 tab：固定的文件传输助手 + 扫描到的联系人。
+func contactSection(c ui.C, title string, count int) {
+	ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+		ui.Text(c, title).FontSize(13).Bold()
+		ui.Text(c, strconv.Itoa(count)).FontSize(12).Muted()
+	})
+}
+
+func contactPanel(c ui.C) ui.Box {
+	return ui.Column(c).FillWidth().Radius(10).Pad(4).Border(1, c.Theme().Border).Background(c.Theme().Card)
+}
+
+func contactEmpty(c ui.C, text string) {
+	ui.Row(c).FillWidth().Pad(18).Gap(10).Center().Children(func() {
+		ui.Icon(c, kit.IconActionUsers).Size(20, 20).Color(c.Theme().MutedForeground)
+		ui.Text(c, text).FontSize(12).Muted().Ellipsis()
+	})
+}
+
+// contactLine 的整行是会话入口，内嵌的备注按钮独立响应。公开群只响应「加入」。
+func contactLine(c ui.C, label string) ui.Box {
+	theme := c.Theme()
+	row := ui.Row(c).FillWidth().Height(contactRowHeight).PadX(10).Gap(12).Items(ui.Center).Radius(7)
+	if label == "" {
+		return row
+	}
+	return row.HitWith(ui.ID(c), label, gfx.HitOptions{Role: gfx.RoleButton, Cursor: gfx.PointerCursorHand}).
+		Hover(ui.Look{}.Background(theme.Hover)).Pressed(ui.Look{}.Background(theme.Secondary)).
+		Focus(ui.Look{}.Ring(1, theme.Ring)).Transition()
+}
+
+// friendsView 保持文件传输助手可见，好友只声明视口附近的行。
 func (f *Feature) friendsView(c ui.C) {
 	i18n := f.deps.I18n
-	// 每次进入好友列表（切页、切 tab）测一轮延迟：列表里的数字总是「刚量的」。
 	if !f.friendsDrawn {
 		f.friendsDrawn = true
 		f.startPingAll()
 	}
-	ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
-		ui.Text(c, i18n.T("lanchat.contacts.hint")).FontSize(10).Muted().Grow(1)
-		label := i18n.T("lanchat.scan.open")
-		btn := ui.Button(c, label).Icon(kit.IconActionRefresh).Ghost().Small().Tooltip(label)
-		if f.currentEngine() == nil {
-			btn = btn.Disabled(true).Tooltip(i18n.T("lanchat.chat.disabled"))
+	peers := f.snapshot().Peers
+	visible := peers[:0]
+	for _, peer := range peers {
+		if !peer.Invisible {
+			visible = append(visible, peer)
 		}
-		if btn.Clicked() {
-			f.openScanDialog()
-		}
-	})
-	f.assistantRow(c)
+	}
 
-	snapshot := f.snapshot()
-	shown := 0
-	for _, peer := range snapshot.Peers {
-		if peer.Invisible {
-			continue
+	ui.Column(c).Fill().Pad(kit.PagePad).Gap(12).Children(func() {
+		contactPanel(c).Children(func() { f.assistantRow(c) })
+		title := i18n.T("lanchat.contacts.discovered")
+		contactSection(c, title, len(visible))
+		if len(visible) == 0 {
+			contactPanel(c).Children(func() { contactEmpty(c, i18n.T("lanchat.contacts.empty")) })
+			return
 		}
-		shown++
-		f.contactRow(c, peer)
-	}
-	if shown == 0 {
-		ui.Text(c, i18n.T("lanchat.contacts.empty")).FontSize(11).Muted()
-	}
+		contactPanel(c).FillHeight().MaxHeight(float32(len(visible)*contactRowHeight + 10)).Children(func() {
+			list := ui.State[ui.ListState](c, "friends")
+			ui.List(c, list, len(visible), func(row ui.ListRow) {
+				row.Element.FillWidth().Height(contactRowHeight).Children(func() {
+					f.contactRow(row.C, visible[row.Index])
+				})
+			}).Fill().Scrollbars().Label(title)
+		})
+	})
 }
 
-// groupsView 是「群聊」子 tab：新建群聊 + 已有群列表。
 func (f *Feature) groupsView(c ui.C) {
 	i18n := f.deps.I18n
-	ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
-		ui.Text(c, i18n.T("lanchat.contacts.groupsHint")).FontSize(10).Muted().Grow(1)
-		if !f.groupCreating {
-			newLabel := i18n.T("lanchat.group.new")
-			if ui.Button(c, newLabel).Icon(kit.IconActionUserPlus).Outline().IconOnly().Tooltip(newLabel).Clicked() {
-				f.groupCreating = true
-				f.groupName = ""
-				f.groupPicks = map[string]bool{}
-				f.groupHidden = false
-				f.groupAvatar = ""
-				f.invalidate()
-			}
-		}
-	})
 	if f.groupCreating {
 		f.groupCreateForm(c)
 	}
-
-	shown := 0
-	for _, conv := range f.conversations {
-		if conv.Kind != ConvKindGroup && GroupIDFromConv(conv.ID) == "" {
-			continue
+	var joined []int
+	for idx, conv := range f.conversations {
+		if conv.Kind == ConvKindGroup || GroupIDFromConv(conv.ID) != "" {
+			joined = append(joined, idx)
 		}
-		shown++
-		f.groupConversationRow(c, conv)
 	}
-	if shown == 0 && !f.groupCreating {
-		ui.Text(c, i18n.T("lanchat.contacts.groupsEmpty")).FontSize(11).Muted()
+	if len(joined) > 0 || !f.groupCreating {
+		contactSection(c, i18n.T("lanchat.group.joinedTitle"), len(joined))
+		contactPanel(c).Children(func() {
+			if len(joined) == 0 {
+				contactEmpty(c, i18n.T("lanchat.contacts.groupsEmpty"))
+			}
+			for _, idx := range joined {
+				f.groupConversationRow(c, f.conversations[idx])
+			}
+		})
 	}
-
 	public := f.publicGroups()
-	ui.Divider(c)
-	ui.Text(c, i18n.T("lanchat.group.publicTitle")).FontSize(11).Bold()
-	if len(public) == 0 {
-		ui.Text(c, i18n.T("lanchat.group.publicEmpty")).FontSize(10).Muted()
-		return
-	}
-	for _, group := range public {
-		f.publicGroupRow(c, group)
-	}
+	contactSection(c, i18n.T("lanchat.group.publicTitle"), len(public))
+	contactPanel(c).Children(func() {
+		if len(public) == 0 {
+			contactEmpty(c, i18n.T("lanchat.group.publicEmpty"))
+		}
+		for _, group := range public {
+			f.publicGroupRow(c, group)
+		}
+	})
 }
 
-// publicGroupRow 是「可加入的公开群聊」一行。
+// 群聊名片中的头像、群名和人数在「我的群聊」与公开群之间保持对齐。
+func (f *Feature) groupContactInfo(c ui.C, group Group, name string, count int, last string) {
+	if bitmap := f.groupAvatarBitmap(group, contactAvatarSize); bitmap != nil {
+		ui.Image(c, *bitmap).Size(contactAvatarSize, contactAvatarSize)
+	} else {
+		f.avatarBadge(c, "", name, contactAvatarSize)
+	}
+	meta := f.deps.I18n.Tf("lanchat.group.members", "n", strconv.Itoa(count))
+	if text := strings.TrimSpace(last); text != "" {
+		meta += " · " + text
+	}
+	ui.Column(c).Grow(1).Gap(3).Children(func() {
+		ui.Text(c, name).FontSize(14).Bold().Ellipsis()
+		ui.Text(c, meta).FontSize(12).Muted().Ellipsis()
+	})
+}
+
 func (f *Feature) publicGroupRow(c ui.C, group Group) {
-	i18n := f.deps.I18n
-	theme := c.Theme()
-	cc := c.Key("lanchat.publicgroup." + group.ID)
-	ui.Row(cc).FillWidth().Pad(10).Radius(6).Gap(8).Items(ui.Center).
-		Background(theme.Card).Children(func() {
-		if bitmap := f.groupAvatarBitmap(group, 24); bitmap != nil {
-			ui.Image(cc, *bitmap).Size(24, 24)
-		} else {
-			f.avatarBadge(cc, "", group.Name, 24)
-		}
-		ui.Column(cc).Grow(1).Gap(2).Children(func() {
-			ui.Text(cc, group.Name).FontSize(12).Bold().Ellipsis()
-			meta := i18n.Tf("lanchat.group.members", "n", strconv.Itoa(len(group.Members)))
-			ui.Text(cc, meta).FontSize(10).Muted().Ellipsis()
-		})
-		joinLabel := i18n.T("lanchat.group.join")
-		if ui.Button(cc, joinLabel).Outline().Small().Clicked() {
+	c = c.Key("lanchat.publicgroup." + group.ID)
+	contactLine(c, "").Children(func() {
+		f.groupContactInfo(c, group, group.Name, len(group.Members), "")
+		if ui.Button(c, f.deps.I18n.T("lanchat.group.join")).Icon(kit.IconActionPlus).Outline().Small().Clicked() {
 			f.joinPublicGroup(group)
 		}
 	})
 }
 
-// groupConversationRow 是群聊列表的一行。
 func (f *Feature) groupConversationRow(c ui.C, conv Conversation) {
-	theme := c.Theme()
 	name := conv.Title
 	if strings.TrimSpace(name) == "" {
 		name = shortNode(GroupIDFromConv(conv.ID))
 	}
-	cc := c.Key("lanchat.groupconv." + conv.ID)
-	row := ui.Row(cc).FillWidth().Pad(10).Radius(6).Gap(8).Items(ui.Center).
-		Background(theme.Card).Hit(ui.ID(cc), name).Hover(ui.Look{}.Background(theme.Hover))
+	c = c.Key("lanchat.groupconv." + conv.ID)
+	row := contactLine(c, name)
 	if row.Clicked() {
 		f.tab = tabChat
 		f.selectConversation(conv.ID)
 	}
 	row.Children(func() {
-		if group, ok := f.groupForConv(conv.ID); ok {
-			if bitmap := f.groupAvatarBitmap(group, 24); bitmap != nil {
-				ui.Image(cc, *bitmap).Size(24, 24)
-			} else {
-				f.avatarBadge(cc, "", name, 24)
-			}
-		} else {
-			f.avatarBadge(cc, "", name, 24)
+		group, _ := f.groupForConv(conv.ID)
+		f.groupContactInfo(c, group, name, len(conv.Members), conv.LastText)
+		if conv.Mentions > 0 {
+			ui.Badge(c, "@").Destructive()
+		} else if conv.Unread > 0 {
+			ui.Badge(c, unreadLabel(conv.Unread)).Destructive()
 		}
-		ui.Column(cc).Grow(1).Gap(2).Children(func() {
-			ui.Row(cc).FillWidth().Items(ui.Center).Children(func() {
-				ui.Text(cc, name).FontSize(12).Bold().Grow(1).Ellipsis()
-				if conv.Mentions > 0 {
-					ui.Badge(cc, "@").Destructive()
-				} else if conv.Unread > 0 {
-					ui.Badge(cc, unreadLabel(conv.Unread)).Destructive()
-				}
-			})
-			meta := f.deps.I18n.Tf("lanchat.group.members", "n", strconv.Itoa(len(conv.Members)))
-			if strings.TrimSpace(conv.LastText) != "" {
-				meta += " · " + conv.LastText
-			}
-			ui.Text(cc, meta).FontSize(10).Muted().Ellipsis()
-		})
+		ui.Icon(c, kit.IconChevronRight).Size(16, 16).Color(c.Theme().MutedForeground)
 	})
 }
 
@@ -2558,101 +2575,106 @@ func (f *Feature) groupCreateForm(c ui.C) {
 	if f.groupPicks == nil {
 		f.groupPicks = map[string]bool{}
 	}
-	ui.Column(c).FillWidth().Pad(10).Gap(6).Radius(8).Background(c.Theme().Card).Children(func() {
-		ui.Text(c, i18n.T("lanchat.group.name")).FontSize(10).Muted()
-		ui.TextField(c, &f.groupName, "", i18n.T("lanchat.group.namePlaceholder")).Width(260)
-		ui.Text(c, i18n.T("lanchat.group.pickMembers")).FontSize(10).Muted()
-
-		shown := 0
-		for _, peer := range f.snapshot().Peers {
-			if peer.Invisible || peer.NodeID == f.ident.NodeID {
-				continue
-			}
-			shown++
-			cc := c.Key("lanchat.group.pick." + peer.NodeID)
-			btn := ui.Button(cc, f.peerLabel(peer)).Small()
-			if f.groupPicks[peer.NodeID] {
-				btn = btn.Outline()
-			} else {
-				btn = btn.Ghost()
-			}
-			if btn.Clicked() {
-				f.groupPicks[peer.NodeID] = !f.groupPicks[peer.NodeID]
-			}
-		}
-		if shown == 0 {
-			ui.Text(c, i18n.T("lanchat.group.noContacts")).FontSize(10).Muted()
-		}
-
-		ui.Text(c, i18n.T("lanchat.group.visibility")).FontSize(10).Muted()
-		ui.Row(c).Items(ui.Center).Gap(6).Children(func() {
-			for _, option := range []struct {
-				hidden bool
-				key    string
-			}{
-				{false, "lanchat.group.visibilityPublic"},
-				{true, "lanchat.group.visibilityHidden"},
-			} {
-				cc := c.Key("lanchat.group.new.visibility." + strconv.FormatBool(option.hidden))
-				btn := ui.Button(cc, i18n.T(option.key))
-				if f.groupHidden == option.hidden {
-					btn = btn.Outline()
-				} else {
-					btn = btn.Ghost()
+	contactPanel(c).Pad(14).Gap(12).Children(func() {
+		ui.Row(c).FillWidth().Items(ui.Center).Gap(10).Children(func() {
+			ui.Text(c, i18n.T("lanchat.group.name")).FontSize(12).Bold()
+			ui.TextField(c, &f.groupName, i18n.T("lanchat.group.name"), i18n.T("lanchat.group.namePlaceholder")).Grow(1).AutoFocus()
+			ui.Text(c, i18n.T("lanchat.group.visibility")).FontSize(12).Bold().PadLeft(6)
+			ui.Choice(c, &f.groupHidden, []bool{false, true}, func(hidden bool) string {
+				if hidden {
+					return i18n.T("lanchat.group.visibilityHidden")
 				}
-				if btn.Clicked() {
-					f.groupHidden = option.hidden
-					f.invalidate()
-				}
-			}
+				return i18n.T("lanchat.group.visibilityPublic")
+			}).Width(180)
 		})
-
-		ui.Row(c).Items(ui.Center).Gap(8).Children(func() {
-			createLabel := i18n.T("lanchat.group.create")
-			create := ui.Button(c, createLabel).Icon(kit.IconActionCheck).Outline().IconOnly().
-				Tooltip(createLabel).Disabled(strings.TrimSpace(f.groupName) == "")
-			if create.Clicked() {
-				f.createGroup()
+		ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+			ui.Text(c, i18n.T("lanchat.group.pickMembers")).FontSize(12).Bold()
+			ui.Text(c, i18n.Tf("lanchat.group.inviteCount", "n", strconv.Itoa(len(f.groupPicks)))).FontSize(12).Muted()
+		})
+		peers := f.snapshot().Peers
+		available := peers[:0]
+		for _, peer := range peers {
+			if !peer.Invisible && peer.NodeID != f.ident.NodeID {
+				available = append(available, peer)
 			}
-			if chatIconButton(c, kit.IconActionClose, i18n.T("common.cancel")).Clicked() {
+		}
+		if len(available) == 0 {
+			ui.Text(c, i18n.T("lanchat.group.noContacts")).FontSize(12).Muted()
+		} else {
+			ui.Scroll(c).FillWidth().MaxHeight(142).Scrollbars().PadRight(8).Children(func() {
+				ui.Grid(c, 180).FillWidth().Gap(8).Children(func() {
+					for _, peer := range available {
+						f.groupMemberPick(c.Key("lanchat.group.pick."+peer.NodeID), peer)
+					}
+				})
+			})
+		}
+		ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Justify(ui.End).Children(func() {
+			if ui.Button(c, i18n.T("common.cancel")).Ghost().Clicked() {
 				f.groupCreating = false
 				f.groupName = ""
 				f.groupPicks = nil
 				f.invalidate()
 			}
+			if ui.Button(c, i18n.T("lanchat.group.create")).Icon(kit.IconActionCheck).
+				Disabled(strings.TrimSpace(f.groupName) == "").Clicked() {
+				f.createGroup()
+			}
 		})
 	})
 }
 
-// assistantRow 是联系人列表里固定的「文件传输助手」入口。
+func (f *Feature) groupMemberPick(c ui.C, peer PeerView) {
+	theme := c.Theme()
+	name := f.peerLabel(peer)
+	picked := f.groupPicks[peer.NodeID]
+	row := ui.Row(c).FillWidth().Height(42).PadX(8).Gap(8).Items(ui.Center).Radius(7).
+		HitWith(ui.ID(c), name, gfx.HitOptions{Role: gfx.RoleCheckbox, Checked: picked, Cursor: gfx.PointerCursorHand}).
+		Focus(ui.Look{}.Ring(1, theme.Ring))
+	if picked {
+		row = row.Background(theme.Secondary)
+	} else {
+		row = row.Background(theme.Muted).Hover(ui.Look{}.Background(theme.Hover))
+	}
+	if row.Clicked() {
+		// createGroup 遍历键收集成员，取消时必须将节点移出集合。
+		if picked {
+			delete(f.groupPicks, peer.NodeID)
+		} else {
+			f.groupPicks[peer.NodeID] = true
+		}
+	}
+	row.Children(func() {
+		f.avatarBadge(c, peer.NodeID, name, 26)
+		ui.Text(c, name).Grow(1).FontSize(13).Ellipsis()
+		if picked {
+			ui.Icon(c, kit.IconActionCheck).Size(16, 16).Color(kit.EnsureContrast(theme.Primary, 4.5, theme.Secondary))
+		}
+	})
+}
+
 func (f *Feature) assistantRow(c ui.C) {
 	i18n := f.deps.I18n
-	theme := c.Theme()
 	name := i18n.T("lanchat.h5.assistant")
-	subtitle := i18n.T("lanchat.h5.assistantHint")
+	subtitle, state := i18n.T("lanchat.h5.assistantHint"), i18n.T("lanchat.h5.enabled")
 	if !f.cfg.H5.Enabled {
-		subtitle = i18n.T("lanchat.h5.needEnable")
+		subtitle, state = i18n.T("lanchat.h5.needEnable"), i18n.T("lanchat.h5.disabled")
 	}
-	cc := c.Key("lanchat.contact.assistant")
-	row := ui.Row(cc).FillWidth().Pad(10).Radius(6).Gap(8).Items(ui.Center).
-		Background(theme.Card).Hit(ui.ID(cc), name).Hover(ui.Look{}.Background(theme.Hover))
+	row := contactLine(c.Key("lanchat.contact.assistant"), name)
 	if row.Clicked() {
 		f.openAssistant()
 	}
 	row.Children(func() {
-		f.assistantBadge(cc, 24)
-		ui.Column(cc).Grow(1).Gap(2).Children(func() {
-			ui.Text(cc, name).FontSize(12).Bold()
-			ui.Text(cc, subtitle).FontSize(10).Muted().Ellipsis()
+		f.assistantBadge(c, contactAvatarSize)
+		ui.Column(c).Grow(1).Gap(3).Children(func() {
+			ui.Text(c, name).FontSize(14).Bold()
+			ui.Text(c, subtitle).FontSize(12).Muted().Ellipsis()
 		})
 		if unread := f.assistantUnread(); unread > 0 {
-			ui.Badge(cc, unreadLabel(unread)).Destructive()
+			ui.Badge(c, unreadLabel(unread)).Destructive()
 		}
-		state := i18n.T("lanchat.h5.disabled")
-		if f.cfg.H5.Enabled {
-			state = i18n.T("lanchat.h5.enabled")
-		}
-		ui.Text(cc, state).FontSize(10).Muted()
+		ui.Text(c, state).FontSize(12).Muted()
+		ui.Icon(c, kit.IconChevronRight).Size(16, 16).Color(c.Theme().MutedForeground)
 	})
 }
 
@@ -2683,56 +2705,49 @@ func (f *Feature) openAssistant() {
 }
 
 func (f *Feature) contactRow(c ui.C, peer PeerView) {
-	i18n := f.deps.I18n
-	theme := c.Theme()
-	alias := f.aliasFor(peer.NodeID)
+	i18n, theme := f.deps.I18n, c.Theme()
 	name := f.peerLabel(peer)
+	alias := f.aliasFor(peer.NodeID)
 	subtitle := peer.IP + ":" + strconv.Itoa(peer.TCPPort)
 	if peer.Anonymous && alias == "" {
-		// 匿名只展示 IP，不显示昵称。
 		subtitle = i18n.T("lanchat.network.anonymous")
 	} else if alias != "" && strings.TrimSpace(peer.Nick) != "" {
-		// 有备注时把对方昵称放到副标题，保留辨识信息。
-		subtitle = peer.Nick + " · " + subtitle
+		subtitle += " · " + peer.Nick
 	}
+	subtitle = f.roleLabel(peer.Role) + " · " + subtitle
 
-	cc := c.Key("lanchat.contact." + peer.NodeID)
-	row := ui.Row(cc).FillWidth().Pad(10).Radius(6).Gap(8).Items(ui.Center).
-		Background(theme.Card).Hover(ui.Look{}.Background(theme.Hover))
-	open := false
+	row := contactLine(c.Key("lanchat.contact."+peer.NodeID), name)
+	open := row.Clicked()
 	row.Children(func() {
-		f.avatarBadge(cc, peer.NodeID, name, 24)
-		info := ui.Column(cc).Grow(1).Gap(2)
-		if info.Hit(ui.ID(cc), name).Clicked() {
-			open = true
-		}
-		info.Children(func() {
-			ui.Text(cc, name).FontSize(12).Bold()
-			ui.Text(cc, subtitle).FontSize(10).Muted()
-			// 对方签名：整条展示（emoji 是签名的一部分，去掉就没有「本人感」了）。
-			if signature := strings.TrimSpace(peer.Signature); signature != "" {
-				ui.Text(cc, signature).FontSize(10).Muted().Ellipsis()
+		f.avatarBadge(c, peer.NodeID, name, contactAvatarSize)
+		ui.Column(c).Grow(1).Gap(3).Children(func() {
+			ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Children(func() {
+				title := ui.Text(c, name).FontSize(14).Bold().Ellipsis()
+				if signature := strings.TrimSpace(peer.Signature); signature != "" {
+					title.MaxWidthPercent(55)
+					ui.Text(c, signature).FontSize(12).Grow(1).Muted().Ellipsis()
+				}
+			})
+			ui.Text(c, subtitle).FontSize(12).Muted().Ellipsis()
+		})
+
+		ui.Row(c).Gap(6).Items(ui.Center).Children(func() {
+			state, dot := i18n.T("lanchat.network.offline"), theme.MutedForeground
+			if peer.Online {
+				state, dot = i18n.T("lanchat.network.online"), theme.Success
+			}
+			ui.Slot(c).Size(7, 7).Radius(3.5).Background(dot)
+			ui.Text(c, state).FontSize(12).Muted()
+		})
+		// 对齐延迟列，离线节点不显示无意义的占位符。
+		ui.Row(c).Width(62).Justify(ui.End).Children(func() {
+			if text, color, show := f.pingBadge(peer.NodeID, *theme); show && peer.Online {
+				ui.Text(c, text).FontSize(12).Color(kit.EnsureContrast(color, 4.5, theme.Card, theme.Hover))
 			}
 		})
-		aliasLabel := i18n.T("lanchat.alias.button")
-		if ui.Button(cc.Key("lanchat.alias."+peer.NodeID), aliasLabel).
-			Ghost().Small().Tooltip(aliasLabel).Clicked() {
+		if ui.Button(c.Key("lanchat.alias."+peer.NodeID), i18n.T("lanchat.alias.button")).
+			Icon(kit.IconActionPencil).Ghost().Small().Clicked() {
 			f.openAliasDialog(peer)
-		}
-		ui.Text(cc, f.roleLabel(peer.Role)).FontSize(10).Muted()
-		state := i18n.T("lanchat.network.offline")
-		dot := theme.Muted
-		if peer.Online {
-			state = i18n.T("lanchat.network.online")
-			dot = theme.Success
-		}
-		ui.Text(cc, "●").FontSize(8).Color(dot)
-		ui.Text(cc, state).FontSize(10).Muted()
-		// 延迟：只给在线节点看（离线已经有状态字，再挂一个破折号是噪音）。
-		if peer.Online {
-			if text, color, show := f.pingBadge(peer.NodeID, *theme); show {
-				ui.Text(cc, text).FontSize(10).Color(color)
-			}
 		}
 	})
 	if open {
