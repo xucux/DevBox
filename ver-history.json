@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.1.14",
+      "date": "2026-12-13",
+      "title": "H5 配对持久化、消息复制与代理便捷设置",
+      "title_en": "Persistent H5 pairing, message copying, and proxy shortcuts",
+      "notes": "## 本次更新\n\n### 手机端 H5\n\n- 配对凭证有效期固定为 30 天并落盘保存，重启 DevBox 或手机后无需重新配对。\n- 新增消息复制：单条消息可复制，也可一键复制整个会话。\n\n### 设置\n\n- 更新代理新增快捷填入按钮，一键填入常见的本机代理地址。\n- 设置弹窗高度改为按窗口尺寸动态计算，代理输入框不再被折叠隐藏。\n\n### 其他\n\n- 收缩推荐软件列表：仅保留开源项目，并新增 FlClash。",
+      "notes_en": "## What's new\n\n### Mobile H5\n\n- Pairing credentials now last 30 days and are persisted, so restarting DevBox or the phone no longer requires pairing again.\n- Message copying: copy a single message, or the whole conversation in one click.\n\n### Settings\n\n- The update proxy gains quick-fill buttons for common local proxy addresses.\n- The settings dialog height is computed from the window size, so the proxy inputs are no longer collapsed.\n\n### Other\n\n- Trimmed the recommended software list to open-source projects only, and added FlClash."
+    },
+    {
       "version": "0.1.13",
       "date": "2026-12-12",
       "title": "个性签名、提权重启与聊天体验增强",
