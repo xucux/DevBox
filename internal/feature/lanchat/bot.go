@@ -371,6 +371,9 @@ func (f *Feature) startBotReply(group Group, ref BotRef, bot core.AIBot, reason 
 		f.logBot(bot.ID, "限频跳过", "group", group.ID, "reason", reason)
 		return
 	}
+	// 占位成功后立刻挂「思考中」气泡：模型生成要几秒到几十秒，
+	// 群里不能看起来像「@ 了没反应」。结果回来时统一摘掉。
+	f.setBotPending(group, bot)
 	if f.botCancel == nil {
 		f.botCancel = map[string]context.CancelFunc{}
 	}
@@ -408,12 +411,17 @@ func (f *Feature) startBotReply(group Group, ref BotRef, bot core.AIBot, reason 
 			delete(f.botCancel, key)
 			runner.Done(key)
 			if err != nil {
-				// 不在群里发错误（会很吵），只在机器人 tab 与日志里留原因。
+				// 不往群里发错误消息（会很吵，且报错可能带本机敏感信息），
+				// 而是把「思考中」占位转成本机可见的失败气泡（可手动关掉），
+				// 原因同时进机器人 tab 与日志。
 				f.logBot(bot.ID, "生成失败", "err", err.Error())
 				runner.RecordError(bot.ID, err.Error())
-				f.invalidate()
+				f.failBotPending(key, err.Error())
 				return
 			}
+			// 成功与空回复在摘占位这条上是同一件事：占位消失，
+			// 区别只在要不要把文本发进群。
+			f.clearBotPending(key)
 			if strings.TrimSpace(text) == "" {
 				f.logBot(bot.ID, "空回复已跳过", "group", group.ID)
 				return
@@ -486,6 +494,7 @@ func (f *Feature) StopBotReplies() {
 		cancel()
 		delete(f.botCancel, key)
 	}
+	f.clearAllBotPending()
 }
 
 // logBot 记一条机器人相关日志；没有 logger 时静默（测试）。

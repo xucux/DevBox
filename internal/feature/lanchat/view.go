@@ -232,6 +232,9 @@ type Feature struct {
 	botAlignTried map[string]bool
 	// botCancel 是「停止生成」用的取消句柄（按群/机器人键）；只在窗口线程读写。
 	botCancel map[string]context.CancelFunc
+	// botPending 是「思考中」占位（键同 botCancel）：机器人已触发、模型还在生成。
+	// 不是消息，不落库不同步；生成结束（成功/失败/空）即移除。只在窗口线程读写。
+	botPending map[string]botPendingReply
 
 	// 群成员 / 群设置弹窗；groupDialogConv 把弹窗钉在打开时的会话上，
 	// 避免切换到别的会话后误改另一个群。
@@ -871,7 +874,8 @@ func (f *Feature) chatPane(c ui.C) {
 			f.directHeader(c)
 		}
 		ui.Divider(c)
-		if len(f.messages) == 0 {
+		// 空会话但已有思考占位时也要走列表：占位气泡是唯一可见内容。
+		if len(f.messages) == 0 && f.botPendingRowCount(f.activeConv) == 0 {
 			f.chatPlaceholder(c, i18n.T("lanchat.chat.noMessages"), false)
 		} else {
 			ui.Column(c).FillWidth().Grow(1).Basis(0).PadY(6).Children(func() {
@@ -886,14 +890,21 @@ func (f *Feature) chatPane(c ui.C) {
 func (f *Feature) messageList(c ui.C) {
 	// 弹层锚点只在本次绘制内有效：局部变量避开跨帧保存 Box 的限制。
 	var menuAnchor ui.Box
+	// 思考占位追加在真实消息之后（同一张列表里虚拟化）：滚动、贴底跟随
+	// 与普通消息行为一致。占位不是消息，不落库不同步，生成结束即消失。
+	pending := f.botPendingFor(f.activeConv)
 	// Scrollbars 是悬停式滚动条：平时隐藏，指针浮上来或视图滚动时才出现。
 	// Follow(true) 让新消息只在「本来就贴底」时自动跟随：手动翻历史时
 	// 用户的位置优先，不被新消息拽回底部；滚回底部后恢复跟随。
 	// 注意：TextSelectionArea 不能包在 ui.List 外面——列表的行是在列表自己的
 	// Draw 回调里声明的（虚拟化），绘制时已经不在容器的选择区内，文本收集不到。
 	// 所以选择区放在每个气泡里面，见 bubble()。
-	list := ui.List(c, &f.msgList, len(f.messages), func(row ui.ListRow) {
-		f.messageRow(row, &menuAnchor)
+	list := ui.List(c, &f.msgList, len(f.messages)+len(pending), func(row ui.ListRow) {
+		if row.Index < len(f.messages) {
+			f.messageRow(row, &menuAnchor)
+			return
+		}
+		f.botPendingRow(row, pending[row.Index-len(f.messages)])
 	}).Grow(1).FillWidth().Scrollbars().Follow(true)
 	// 祝福动画画在消息区之上（不吃指针、不参与布局）：动画按消息列表的矩形
 	// 取中心，而列表的矩形要等布局完成才量得到——DrawOver 拿到的 d.Rect
