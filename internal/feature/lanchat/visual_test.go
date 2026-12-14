@@ -11,6 +11,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,7 +62,8 @@ func TestRenderLanchatPages(t *testing.T) {
 			File: &FileMeta{Name: "family.jpg", Size: 880 << 10, MIME: "image/jpeg", State: FileStateOffered, Burn: true, BurnSecs: 5}},
 		{ID: "m9", ConvID: convID, From: "peer-node", FromNick: "小林", To: "self-node",
 			Kind: MsgKindImage, TS: now.Add(-30 * time.Second), State: MsgStateReceive,
-			File: &FileMeta{Name: "secret.png", Size: 640 << 10, MIME: "image/png", State: FileStateDone, Burn: true, BurnSecs: 3, Burnt: true}},
+			File: &FileMeta{Name: "secret.png", Size: 640 << 10, MIME: "image/png", State: FileStateDone,
+				Burn: true, BurnSecs: 3, Burnt: true, LocalPath: filepath.Join(root, "secret.png")}},
 	}
 	for i, msg := range seed {
 		if _, err := feature.chat.SaveMessage(msg, i != 1); err != nil {
@@ -132,6 +134,17 @@ func TestRenderLanchatPages(t *testing.T) {
 	if !session.HasText("正在回复") {
 		t.Error("引用回复条没有渲染")
 	}
+	// 点完「引用回复」光标应已在输入框：直接打字能进到正文里。
+	if err := session.Type("继续补一句"); err != nil {
+		t.Fatalf("引用后输入: %v", err)
+	}
+	if got := feature.inputText(); !strings.Contains(got, "继续补一句") {
+		t.Errorf("引用后光标没有进入输入框: input=%q", got)
+	}
+	feature.setInputText("")
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
 	shot(t, session, "lanchat-reply.png")
 	feature.replyTo = nil
 	feature.menuOpen = false
@@ -143,6 +156,17 @@ func TestRenderLanchatPages(t *testing.T) {
 	}
 	if !session.HasText("共 3 个文件") {
 		t.Error("聊天文件弹窗没有渲染文件")
+	}
+	// 图片行要能直接复制图片内容，而不只是路径。
+	if _, err := session.Locate("复制图片"); err != nil {
+		t.Error("聊天文件弹窗没有复制图片入口")
+	}
+	// 弹窗有入场动画：等它显形再截，否则截图里看不到弹窗。
+	if err := session.Wait(300 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
 	}
 	shot(t, session, "lanchat-files.png")
 
@@ -202,7 +226,7 @@ func TestRenderLanchatPages(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	feature.pending = []pendingAttachment{{item: preparedFile{Name: "截图.png", Size: 428 << 10}}}
+	feature.pending = []pendingAttachment{{item: preparedFile{Name: "截图.png", Size: 428 << 10}, image: true}}
 	feature.reloadChat()
 	feature.msgList.ScrollToEnd()
 	// 弹窗有关闭动画：先等它退场，再多画一帧，否则截图里还挂着聊天文件弹窗。
@@ -219,6 +243,10 @@ func TestRenderLanchatPages(t *testing.T) {
 	}
 	if !session.HasText("待发送 1 个附件") {
 		t.Error("待发送附件条没有渲染")
+	}
+	// 粘贴进来的图片要能另存为普通文件。
+	if _, err := session.Locate("另存为"); err != nil {
+		t.Error("待发送图片条没有另存为入口")
 	}
 	shot(t, session, "lanchat-revoked-pending.png")
 	feature.clearPending()

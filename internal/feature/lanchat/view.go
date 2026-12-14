@@ -114,6 +114,9 @@ type Feature struct {
 	menuMsgID string
 	menuMsg   Message
 	replyTo   *Message
+	// focusComposer 表示「本帧把焦点送进输入框」：点「引用回复」后用户要直接接着打字，
+	// 但 TextArea 早在上一帧就出现过，AutoFocus 不会再生效，只能在声明时 RequestFocus。
+	focusComposer bool
 
 	// 正文链接：点一下先弹确认框，确认后才交系统浏览器。
 	linkOpen bool
@@ -972,6 +975,12 @@ func (f *Feature) composer(c ui.C) {
 		area := ui.TextArea(c, &f.input, i18n.T("lanchat.chat.input"), i18n.T("lanchat.chat.placeholder")).
 			FillWidth().Height(height).FontSize(14).PadX(4).PadY(5).OnPaste(f.handlePaste).
 			Background(theme.Card).Border(0, theme.Card).Radius(0).Shadow(gfx.ShadowNone)
+		// 引用菜单在本帧的消息列表里处理完，composer 随后声明：这里补一次焦点请求，
+		// 让用户点完「引用回复」就能直接打字（RequestFocus 只对事件触发的这一帧有效）。
+		if f.focusComposer {
+			area.RequestFocus()
+			f.focusComposer = false
+		}
 		now := f.inputText()
 		if point, ok := enterSendAt(before, now); ok {
 			if f.mentionOpen {
@@ -2233,7 +2242,7 @@ func (f *Feature) messageMenu(c ui.C, msg Message) {
 // replyQuote 画气泡顶部的引用块。
 func (f *Feature) replyQuote(c ui.C, msg Message) {
 	i18n := f.deps.I18n
-	name := strings.TrimSpace(msg.ReplyToNick)
+	name := f.replyQuoteName(msg)
 	if name == "" {
 		name = i18n.T("lanchat.message.unknownSender")
 	}
@@ -2245,6 +2254,21 @@ func (f *Feature) replyQuote(c ui.C, msg Message) {
 		ui.Text(c, i18n.Tf("lanchat.reply.quote", "name", name)).FontSize(9).Muted()
 		ui.Text(c, text).FontSize(10).Muted().Ellipsis()
 	})
+}
+
+// replyQuoteName 返回引用块显示的发送人名。
+//
+// 优先按 ReplyToID 在本机消息里找回原消息，用本地显示名——这样「我给好友的备注」
+// 只在本机生效；只有原消息已经不在内存（翻出窗口/被删）时才用随消息携带的昵称。
+func (f *Feature) replyQuoteName(msg Message) string {
+	if id := strings.TrimSpace(msg.ReplyToID); id != "" {
+		for i := range f.messages {
+			if f.messages[i].ID == id {
+				return f.senderName(f.messages[i])
+			}
+		}
+	}
+	return strings.TrimSpace(msg.ReplyToNick)
 }
 
 // replyBar 是输入区上方的「正在回复」条。
@@ -2306,7 +2330,7 @@ func (f *Feature) pendingBar(c ui.C) {
 func (f *Feature) pendingChip(c ui.C, index int, att pendingAttachment, theme *gfx.Theme) bool {
 	remove := false
 	cc := c.KeyInt(index)
-	ui.Row(cc).Pad(4).Radius(6).Gap(6).Items(ui.Center).Width(210).Height(42).
+	ui.Row(cc).Pad(4).Radius(6).Gap(6).Items(ui.Center).Width(240).Height(42).
 		Background(theme.Card).Border(1, theme.Border).Children(func() {
 		if att.thumb != nil {
 			width, height := fitSize(att.thumb.Width, att.thumb.Height, 32, 32)
@@ -2318,12 +2342,59 @@ func (f *Feature) pendingChip(c ui.C, index int, att pendingAttachment, theme *g
 			ui.Text(cc, att.item.Name).FontSize(11).Ellipsis().EllipsisTooltip(true)
 			ui.Text(cc, humanFileSize(att.item.Size)).FontSize(9).Muted()
 		})
+		// 图片可以另存为普通文件：粘贴进来的图往往只在临时目录里，用户要留档得能导出。
+		if att.image {
+			if chatIconButton(cc, kit.IconActionExport, f.deps.I18n.T("lanchat.pending.saveAs")).Clicked() {
+				f.savePendingImage(att)
+			}
+		}
 		removeLabel := f.deps.I18n.T("lanchat.pending.remove")
 		if chatIconButton(cc, kit.IconActionClose, removeLabel).Clicked() {
 			remove = true
 		}
 	})
 	return remove
+}
+
+// savePendingImage 把待发送的图片另存到用户选择的位置（系统保存对话框）。
+func (f *Feature) savePendingImage(att pendingAttachment) {
+	i18n := f.deps.I18n
+	source := strings.TrimSpace(att.item.Path)
+	if source == "" {
+		return
+	}
+	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(att.item.Name)), ".")
+	if ext == "" {
+		ext = strings.TrimPrefix(strings.ToLower(filepath.Ext(source)), ".")
+	}
+	if ext == "" {
+		ext = "png"
+	}
+	target, err := app.SaveFile(app.SaveFileOptions{
+		Title:            i18n.T("lanchat.pending.saveAs"),
+		SuggestedName:    att.item.Name,
+		DefaultExtension: ext,
+		Filters:          []app.FileFilter{{Name: strings.ToUpper(ext), Pattern: "*." + ext}},
+	})
+	if err != nil {
+		if errors.Is(err, app.ErrCanceled) {
+			return
+		}
+		f.errText = i18n.Tf("lanchat.pending.saveFailed", "err", err.Error())
+		f.invalidate()
+		return
+	}
+	data, err := os.ReadFile(source)
+	if err == nil {
+		err = os.WriteFile(target, data, 0o644)
+	}
+	if err != nil {
+		f.errText = i18n.Tf("lanchat.pending.saveFailed", "err", err.Error())
+		f.invalidate()
+		return
+	}
+	f.noticeText = i18n.T("lanchat.saved")
+	f.invalidate()
 }
 
 // richContent 把消息正文按表情标记切段后混排：文本可换行，emoji 行内显示，表情包成卡片。
@@ -2631,6 +2702,11 @@ func (f *Feature) convFileRow(row ui.ListRow) {
 			ui.Text(row.C, meta).FontSize(10).Muted().Ellipsis()
 		})
 		if file.LocalPath != "" {
+			if msg.Kind == MsgKindImage {
+				if chatIconButton(row.C, kit.IconActionImage, i18n.T("lanchat.files.copyImage")).Clicked() {
+					f.copyImageContent(file.LocalPath)
+				}
+			}
 			if chatIconButton(row.C, kit.IconActionFolder, i18n.T("lanchat.files.openDir")).Clicked() {
 				f.revealFile(file.LocalPath)
 			}
@@ -2698,6 +2774,27 @@ func (f *Feature) copyFilePath(path string) {
 	}
 	f.noticeText = f.deps.I18n.T("lanchat.files.copied")
 	f.invalidate()
+}
+
+// copyImageContent 把图片文件重新编码成 PNG 放进剪贴板：粘到聊天框里是图片本身，
+// 不是一串路径。解码/编码放后台，剪贴板写入与提示回窗口线程。
+func (f *Feature) copyImageContent(path string) {
+	if strings.TrimSpace(path) == "" {
+		return
+	}
+	go func() {
+		data, err := encodeImageFilePNG(path)
+		f.post(func() {
+			if err != nil {
+				f.errText = f.deps.I18n.Tf("lanchat.files.copyImageFailed", "err", err.Error())
+			} else if err := clip.SetClipboardImagePNG(data); err != nil {
+				f.errText = f.deps.I18n.Tf("lanchat.files.copyImageFailed", "err", err.Error())
+			} else {
+				f.noticeText = f.deps.I18n.T("lanchat.files.imageCopied")
+			}
+			f.invalidate()
+		})
+	}()
 }
 
 // ---------- 联系人 ----------

@@ -206,6 +206,24 @@ func bitmapFromImage(img image.Image, maxDim int) *gfx.Bitmap {
 	return &gfx.Bitmap{Pix: pix, Width: width, Height: height, Stride: width * 4}
 }
 
+// encodeImageFilePNG 读取本地图片文件并重新编码成 PNG 字节，
+// 供「复制图片内容」把它放进剪贴板（剪贴板通道只收 PNG）。
+func encodeImageFilePNG(path string) ([]byte, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	img, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
 func hashFile(path string) (string, int64, error) {
 	file, err := os.Open(path)
 	if err != nil {

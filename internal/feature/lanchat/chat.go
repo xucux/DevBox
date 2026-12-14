@@ -1348,20 +1348,58 @@ func (f *Feature) setGroupAvatar(preset string) {
 	f.submitGroupOp(group, GroupOpAvatar, Group{Avatar: preset})
 }
 
-// startReply 记录待引用的消息快照。
+// startReply 记录待引用的消息快照，并把焦点交回输入框。
 func (f *Feature) startReply(msg Message) {
 	snapshot := msg
 	f.replyTo = &snapshot
+	f.focusComposer = true
 	f.invalidate()
 }
 
 // replyMeta 返回待引用消息的 ID/显示名/摘要。
+//
+// 显示名必须是能过网络的公开昵称：本机备注（Aliases）只属于本机，
+// 写进 ReplyToNick 会随消息发给对方或群成员，等于把自己的通讯录泄出去。
 func (f *Feature) replyMeta() (id, nick, text string) {
 	if f.replyTo == nil {
 		return "", "", ""
 	}
 	msg := *f.replyTo
-	return msg.ID, f.senderName(msg), f.replyPreview(msg)
+	return msg.ID, f.replyWireName(msg), f.replyPreview(msg)
+}
+
+// replyWireName 返回可以写进网络消息的发送人显示名。
+//
+// 与 senderName 的唯一区别是**绝不使用本机备注**：备注是「我给对方起的名字」，
+// 不是对方公开的身份。机器人名、昵称与匿名节点的 IP 都是公开/对端自知的信息。
+func (f *Feature) replyWireName(msg Message) string {
+	if msg.Bot != nil {
+		if name := strings.TrimSpace(msg.Bot.Name); name != "" {
+			return name
+		}
+	}
+	if msg.From == f.ident.NodeID {
+		return f.displayNick()
+	}
+	if peer, ok := f.peerByID(msg.From); ok {
+		if peer.Anonymous {
+			// 群聊里连 IP 也不能写进引用块：那是所有成员都能看到的隐私。
+			if GroupIDFromConv(f.activeConv) != "" {
+				return ""
+			}
+			if peer.IP != "" {
+				return peer.IP
+			}
+			return ""
+		}
+		if name := strings.TrimSpace(peer.Nick); name != "" {
+			return name
+		}
+	}
+	if name := strings.TrimSpace(msg.FromNick); name != "" {
+		return name
+	}
+	return shortNode(msg.From)
 }
 
 // replyPreview 生成引用块的单行摘要，最多 120 个字符。
