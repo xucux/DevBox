@@ -19,6 +19,7 @@ const (
 	tabChat = iota
 	tabTranslate
 	tabProviders
+	tabMCP
 )
 
 // secretService 是系统密钥链里的服务名；account 使用供应商的 KeyRef（默认 slug）。
@@ -39,6 +40,29 @@ type Message struct {
 	Error   bool
 	Stopped bool
 	At      time.Time
+}
+
+// findServer 按 ID 找 MCP 服务器，返回下标；找不到返回 -1。
+func findServer(cfg *core.Config, id string) int {
+	if cfg == nil || id == "" {
+		return -1
+	}
+	for idx := range cfg.MCP.Servers {
+		if cfg.MCP.Servers[idx].ID == id {
+			return idx
+		}
+	}
+	return -1
+}
+
+// mcpHasTool 报告某条工具是否被排除（ToolDeny 里出现即排除）。
+func mcpHasTool(deny []string, name string) bool {
+	for _, item := range deny {
+		if item == name {
+			return true
+		}
+	}
+	return false
 }
 
 // newID 生成带前缀的本地唯一标识。

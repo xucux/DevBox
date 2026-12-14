@@ -12,6 +12,7 @@ import (
 	"github.com/vivaui/viva/ui/empty"
 	mdview "github.com/vivaui/viva/ui/markdown"
 
+	"github.com/xucux/devbox/internal/aiagent"
 	"github.com/xucux/devbox/internal/core"
 	"github.com/xucux/devbox/internal/core/handoff"
 	"github.com/xucux/devbox/internal/kit"
@@ -30,6 +31,12 @@ type Deps struct {
 	// Client 供测试注入；为空时用默认 http.Client。
 	Client     *http.Client
 	Invalidate func()
+	// Catalog 是 MCP 工具目录（与 MCP 测试台共用一份），为 nil 时「MCP 服务」页只读配置不拉工具。
+	Catalog *aiagent.Catalog
+	// Paths 用于把导出文件落到数据目录；为零值时退回系统临时目录。
+	Paths core.Paths
+	// AppVersion 进 MCP clientInfo，server 侧日志能看出是谁连的。
+	AppVersion string
 }
 
 // Feature 是 AI 助手页。字段只在窗口线程读写。
@@ -87,6 +94,19 @@ type Feature struct {
 	modelEdit  bool
 	modelIndex int
 	modelForm  modelForm
+
+	// MCP 服务页。
+	mcpSelID      string
+	mcpForm       mcpServerForm
+	mcpList       ui.ListState
+	mcpBusy       bool
+	mcpToolList   ui.ListState
+	mcpToolQuery  string
+	mcpDeleteOpen bool
+	mcpDeleteID   string
+	mcpImportOpen bool
+	mcpImportText string
+	mcpImportErr  string
 
 	// 导入 / 导出。
 	importOpen    bool
@@ -167,13 +187,15 @@ func (f *Feature) View(c ui.C) {
 	i18n := f.deps.I18n
 
 	f.errorBar(c)
-	tabs := []int{tabChat, tabTranslate, tabProviders}
+	tabs := []int{tabChat, tabTranslate, tabProviders, tabMCP}
 	ui.Tabs(c, &f.tab, tabs, func(v int) string {
 		switch v {
 		case tabTranslate:
 			return i18n.T("aichat.tab.translate")
 		case tabProviders:
 			return i18n.T("aichat.tab.providers")
+		case tabMCP:
+			return i18n.T("aichat.tab.mcp")
 		}
 		return i18n.T("aichat.tab.chat")
 	}).Line()
@@ -183,6 +205,8 @@ func (f *Feature) View(c ui.C) {
 		f.translateView(c)
 	case tabProviders:
 		f.providerView(c)
+	case tabMCP:
+		f.mcpView(c)
 	default:
 		f.chatView(c)
 	}
@@ -239,6 +263,7 @@ func (f *Feature) load() {
 	}
 	f.syncForm()
 	f.resetProviderList()
+	f.resetMCPList()
 	f.resetMessageList()
 	f.checkKeys()
 }
@@ -263,6 +288,28 @@ func (f *Feature) resetProviderList() {
 		NoTypeahead: true,
 		Label:       func(i int) string { return f.providerAt(i).Name },
 	}
+}
+
+// resetMCPList 重建 MCP 服务器列表状态。
+func (f *Feature) resetMCPList() {
+	f.mcpList = ui.ListState{
+		NoTypeahead: true,
+		Label:       func(i int) string { return f.mcpServerNameAt(i) },
+	}
+	f.resetMCPToolList()
+}
+
+// mcpServerNameAt 返回列表第 i 项的显示名。
+func (f *Feature) mcpServerNameAt(i int) string {
+	cfg := f.deps.Cfg
+	if cfg == nil || i < 0 || i >= len(cfg.MCP.Servers) {
+		return ""
+	}
+	name := strings.TrimSpace(cfg.MCP.Servers[i].Name)
+	if name == "" {
+		return cfg.MCP.Servers[i].URL
+	}
+	return name
 }
 
 // ensureChatSelection 保证当前供应商/模型仍在配置里。

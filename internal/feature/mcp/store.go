@@ -1,12 +1,12 @@
 package mcp
 
 import (
-	"crypto/sha1"
-	"encoding/hex"
 	"errors"
 	"strings"
 
 	vivaapp "github.com/vivaui/viva/app"
+
+	"github.com/xucux/devbox/internal/core"
 	"github.com/xucux/devbox/internal/mcpkit"
 )
 
@@ -20,11 +20,9 @@ const (
 
 // headerSecretAccount 是密钥链账号：URL 的 sha1 + 头名。
 //
-// 用 sha1 只是要一个定长、与 URL 一一对应的串（不是安全哈希用途）；
-// 带 URL 是为了同一个头名在不同服务器上互不覆盖。
+// 口径放在 core：AI 助手的「MCP 服务」页要读同一份凭据，两处各推导一次必然分叉。
 func headerSecretAccount(rawURL, name string) string {
-	sum := sha1.Sum([]byte(strings.TrimSpace(rawURL)))
-	return hex.EncodeToString(sum[:]) + "/" + strings.ToLower(strings.TrimSpace(name))
+	return core.MCPHeaderSecretAccount(rawURL, name)
 }
 
 // storeHeaderSecret 写一个头的凭据。

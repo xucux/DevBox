@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -20,13 +21,19 @@ func (f *Feature) View(c ui.C) {
 	}
 	if !f.loaded {
 		f.loaded = true
-		if f.deps.Cfg != nil && f.headersText == "" && len(f.deps.Cfg.MCP.Entries) > 0 {
-			// 上次连过的条目的头信息回填，省得每次重填 token。
-			entry := f.deps.Cfg.MCP.Entries[0]
-			if f.url == "" {
-				f.url = entry.URL
+		if f.deps.Cfg != nil && f.headersText == "" && len(f.deps.Cfg.MCP.Servers) > 0 {
+			// 用最近用过的服务器回填地址与头，省得每次重填 token。
+			// 注册表由 AI 助手「MCP 服务」页维护，这里只读。
+			server := f.deps.Cfg.MCP.Servers[0]
+			for _, candidate := range f.deps.Cfg.MCP.Servers {
+				if candidate.LastUsed.After(server.LastUsed) {
+					server = candidate
+				}
 			}
-			f.headersText = formatHeaderLines(entry.Headers)
+			if f.url == "" {
+				f.url = server.URL
+			}
+			f.headersText = formatHeaderLines(server.Headers)
 		}
 	}
 	ui.Column(c).Fill().Pad(kit.PagePad).Gap(8).Children(func() {
@@ -426,41 +433,54 @@ func (f *Feature) exportLog() {
 	f.invalidate()
 }
 
-// historyPanel 是「最近服务器」弹层。
+// historyPanel 是「已配置服务器」弹层：按最近使用排序，取前 8 条。
+//
+// 数据源是 AI 助手「MCP 服务」页维护的注册表（config.mcp.servers）；
+// 旧版的「最近 8 个」已单向迁移进去，这里不再有第二份记录。
 func (f *Feature) historyPanel(c ui.C) {
 	i18n := f.deps.I18n
-	entries := []core.MCPEntry(nil)
+	servers := []core.MCPServer(nil)
 	if f.deps.Cfg != nil {
-		entries = f.deps.Cfg.MCP.Entries
+		servers = append(servers, f.deps.Cfg.MCP.Servers...)
+		sort.SliceStable(servers, func(i, j int) bool {
+			return servers[i].LastUsed.After(servers[j].LastUsed)
+		})
+		if len(servers) > 8 {
+			servers = servers[:8]
+		}
 	}
 	ui.Column(c).Gap(2).Children(func() {
 		ui.Text(c, i18n.T("mcp.history.title")).FontSize(11).Muted().Pad(4)
-		if len(entries) == 0 {
+		if len(servers) == 0 {
 			ui.Text(c, i18n.T("mcp.history.empty")).FontSize(11).Muted().Pad(6)
 			return
 		}
 		theme := c.Theme()
-		for index, entry := range entries {
+		for index, server := range servers {
 			cc := c.KeyInt(7200 + index)
 			row := ui.Column(cc).FillWidth().PadX(8).PadY(5).Radius(6).Gap(1).
-				Hit(ui.ID(cc), entry.URL).Hover(ui.Look{}.Background(theme.Hover))
+				Hit(ui.ID(cc), server.URL).Hover(ui.Look{}.Background(theme.Hover))
 			clicked := row.Clicked()
 			row.Children(func() {
-				ui.Text(cc, mcpkit.RedactText(entry.URL)).FontSize(11).Mono().Ellipsis()
-				meta := strings.TrimSpace(entry.Transport)
-				if entry.Detected != "" {
-					meta += " · " + entry.Detected
+				name := strings.TrimSpace(server.Name)
+				if name == "" {
+					name = mcpkit.RedactText(server.URL)
 				}
-				if entry.Server != "" {
-					meta += " · " + entry.Server
+				ui.Text(cc, name).FontSize(11).Mono().Ellipsis()
+				meta := strings.TrimSpace(server.Transport)
+				if server.Detected != "" {
+					meta += " · " + server.Detected
 				}
-				if !entry.LastUsed.IsZero() {
-					meta += " · " + entry.LastUsed.Format("01-02 15:04")
+				if server.ServerName != "" {
+					meta += " · " + server.ServerName
+				}
+				if !server.Enabled {
+					meta += " · " + i18n.T("aichat.mcp.status.off")
 				}
 				ui.Text(cc, meta).FontSize(9).Muted()
 			})
 			if clicked {
-				f.pickEntry(entry)
+				f.pickServer(server)
 			}
 		}
 	})

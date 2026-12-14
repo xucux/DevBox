@@ -15,6 +15,7 @@ import (
 
 	"github.com/xucux/devbox/internal/core"
 	"github.com/xucux/devbox/internal/kit"
+	"github.com/xucux/devbox/internal/mcpkit"
 )
 
 func TestRenderAIChatPages(t *testing.T) {
@@ -33,9 +34,25 @@ func TestRenderAIChatPages(t *testing.T) {
 		Enabled: true,
 		Models:  []core.AIModel{{ID: "deepseek-chat", Name: "DeepSeek Chat", Stream: true, ContextMax: 65536}},
 	}}
+	cfg.MCP.Servers = []core.MCPServer{{
+		ID:          "mcp_1",
+		Name:        "本地文件",
+		URL:         "http://127.0.0.1:8931/mcp",
+		Transport:   "auto",
+		TimeoutS:    30,
+		Enabled:     true,
+		ToolCount:   2,
+		Headers:     []core.MCPHeader{{Name: "Authorization"}},
+		LastChecked: time.Now(),
+		ServerName:  "files",
+	}}
 	feature := New(Deps{
-		I18n:         i18n,
-		Cfg:          cfg,
+		I18n: i18n,
+		Cfg:  cfg,
+		Catalog: catalogWithTools(t, "mcp_1", []mcpkit.Tool{
+			{Name: "read_file", Description: "Read a file from disk"},
+			{Name: "write_file", Description: "Write a file"},
+		}),
 		SaveConfig:   func() error { return nil },
 		LoadSecret:   func(string, string) ([]byte, error) { return nil, nil },
 		StoreSecret:  func(string, string, []byte) error { return nil },
@@ -76,6 +93,20 @@ func TestRenderAIChatPages(t *testing.T) {
 		t.Fatal("聊天页未渲染")
 	}
 
+	feature.tab = tabMCP
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Wait(200 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if !session.HasText("服务器详情") {
+		t.Fatal("MCP 服务页未渲染")
+	}
+	if !session.HasText("read_file") {
+		t.Fatal("工具清单未渲染")
+	}
+
 	dir := filepath.Join("..", "..", "..", "build")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -84,7 +115,7 @@ func TestRenderAIChatPages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	file, err := os.Create(filepath.Join(dir, "aichat-chat.png"))
+	file, err := os.Create(filepath.Join(dir, "aichat-mcp.png"))
 	if err != nil {
 		t.Fatal(err)
 	}

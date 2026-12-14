@@ -186,6 +186,15 @@ func (c MCPConfig) WithDefaults() MCPConfig {
 	return c
 }
 
+// MCPHeaderSecretAccount 返回某台服务器某条请求头在系统密钥链里的账号名。
+//
+// 用 URL 而不是服务器 ID：旧版本测试台就是按 URL 存的，改口径会让已保存的凭据全部读不到；
+// sha1 只用来取一个定长、与 URL 一一对应的串（不是安全用途）。
+func MCPHeaderSecretAccount(rawURL, name string) string {
+	sum := sha1.Sum([]byte(strings.TrimSpace(rawURL)))
+	return hex.EncodeToString(sum[:]) + "/" + strings.ToLower(strings.TrimSpace(name))
+}
+
 // mcpHostName 从 URL 里取 host[:port] 作为默认显示名。
 func mcpHostName(raw string) string {
 	parsed, err := url.Parse(strings.TrimSpace(raw))

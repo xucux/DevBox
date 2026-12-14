@@ -13,6 +13,7 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
+	"github.com/xucux/devbox/internal/aiagent"
 	"github.com/xucux/devbox/internal/core"
 	"github.com/xucux/devbox/internal/core/handoff"
 	corestore "github.com/xucux/devbox/internal/core/store"
@@ -311,12 +312,18 @@ func Boot(o Options) error {
 		Invalidate: func() { invalidator.Invalidate() },
 	})
 
-	// AI 助手：供应商配置 + 聊天 + 翻译；密钥进系统密钥链。
+	// AI 助手：供应商配置 + 聊天 + 翻译 + MCP 服务 + 机器人；密钥进系统密钥链。
+	//
+	// 工具目录（mcp/catalog.json）放在数据根下：它是缓存不是真相，删掉只是重连一次，
+	// 所以不进 WebDAV 备份白名单。
 	aichatFeature := aichat.New(aichat.Deps{
 		I18n:       i18n,
 		Cfg:        o.Config,
 		SaveConfig: saveConfig,
 		Invalidate: func() { invalidator.Invalidate() },
+		Catalog:    aiagent.OpenCatalog(filepath.Join(o.Paths.Root, "mcp", "catalog.json")),
+		Paths:      o.Paths,
+		AppVersion: o.Version,
 	})
 	views["aichat"] = aichatFeature
 	handoff.RegisterNamed("aichat", aichatFeature, "aichat.insert.translate")

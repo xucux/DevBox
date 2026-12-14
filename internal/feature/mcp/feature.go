@@ -341,6 +341,23 @@ func (f *Feature) rememberEntry(cfg mcpkit.Config, sess mcpkit.Session) {
 }
 
 // pickEntry 回填一个最近服务器。
+// pickServer 把一个已配置的服务器回填到连接条。
+//
+// 服务器注册表在 AI 助手「MCP 服务」页维护；测试台只读，避免两个页面各存一份配置。
+func (f *Feature) pickServer(server core.MCPServer) {
+	f.url = server.URL
+	if server.Transport != "" {
+		f.transport = mcpkit.TransportKind(server.Transport)
+	}
+	if server.TimeoutS > 0 {
+		f.timeoutS = server.TimeoutS
+	}
+	f.headersText = formatHeaderLines(server.Headers)
+	f.historyOpen = false
+	f.errText = ""
+	f.invalidate()
+}
+
 func (f *Feature) pickEntry(entry core.MCPEntry) {
 	f.url = entry.URL
 	if entry.Transport != "" {
@@ -732,25 +749,9 @@ func (f *Feature) post(fn func()) {
 
 // ---------- 解析辅助 ----------
 
-// parseHeaderLines 解析「每行 Key: Value」的请求头文本。
+// parseHeaderLines 把界面上的「Name: Value」文本解析成请求头（实现共用 mcpkit）。
 func parseHeaderLines(text string) []mcpkit.Header {
-	var out []mcpkit.Header
-	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		name, value, found := strings.Cut(line, ":")
-		if !found {
-			continue
-		}
-		name = strings.TrimSpace(name)
-		if name == "" {
-			continue
-		}
-		out = append(out, mcpkit.Header{Name: name, Value: strings.TrimSpace(value)})
-	}
-	return out
+	return mcpkit.ParseHeaderLines(text)
 }
 
 // formatHeaderLines 是 parseHeaderLines 的逆操作（回填最近服务器用）。
