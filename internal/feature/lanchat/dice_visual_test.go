@@ -18,7 +18,7 @@ import (
 
 func TestRenderDice(t *testing.T) {
 	cases := []struct {
-		name string
+		name  string
 		theme kit.ThemeID
 		dark  bool
 	}{

@@ -1143,7 +1143,14 @@ func previewText(msg Message) string {
 	case MsgKindText:
 		text := strings.TrimSpace(msg.Text)
 		if hasStickerToken(text) {
-			return "[表情包]"
+			text = "[表情包]"
+		}
+		// 机器人说的话在会话列表里带个名字前缀：列表只有一行，不写的话
+		// 「主人自己的会话」看起来像自言自语。
+		if msg.Bot != nil {
+			if name := strings.TrimSpace(msg.Bot.Name); name != "" {
+				text = name + "：" + text
+			}
 		}
 		runes := []rune(text)
 		if len(runes) > 60 {

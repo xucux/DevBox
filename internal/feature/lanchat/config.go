@@ -42,13 +42,13 @@ type H5Config struct {
 
 // Config 是 lanchat/config.json 的根结构。
 type Config struct {
-	Version      int    `json:"version"`
-	Enabled      bool   `json:"enabled"`
-	Nickname     string `json:"nickname"`
-	Visibility   string `json:"visibility"`
+	Version    int    `json:"version"`
+	Enabled    bool   `json:"enabled"`
+	Nickname   string `json:"nickname"`
+	Visibility string `json:"visibility"`
 	// Signature 是个性签名：必须以标准 emoji 开头（校验见 signature.go），
 	// 随 discovery/hello/heartbeat 同步给好友；空表示没写。
-	Signature string `json:"signature,omitempty"`
+	Signature    string `json:"signature,omitempty"`
 	AvatarFile   string `json:"avatarFile,omitempty"`
 	TCPPort      int    `json:"tcpPort"`
 	UDPPort      int    `json:"udpPort"`

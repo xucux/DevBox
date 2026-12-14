@@ -410,4 +410,3 @@ func notePreview(body string) string {
 	}
 	return text
 }
-

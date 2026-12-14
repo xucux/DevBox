@@ -508,7 +508,7 @@ func TestGroupChatAcrossNodes(t *testing.T) {
 	if err := stores[0].SaveGroup(group); err != nil {
 		t.Fatal(err)
 	}
-	engines[0].SendGroupOp(groupOpMsg{Op: GroupOpCreate, Actor: ids[0], Group: group})
+	engines[0].SendGroupOp(groupOpMsg{Op: GroupOpCreate, Actor: ids[0], Group: group}, nil)
 
 	if ok := waitFor(t, 10*time.Second, func() bool {
 		for i := 0; i < nodes; i++ {

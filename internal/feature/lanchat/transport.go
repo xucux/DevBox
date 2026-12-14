@@ -183,6 +183,7 @@ func (e *Engine) applyRemoteLocked(p *peer, remote helloMsg) {
 	p.info.SyncSeq = remote.SyncSeq
 	p.info.Anonymous = remote.Anonymous
 	p.info.Invisible = remote.Invisible
+	p.info.AppVersion = remote.AppVersion
 	if remote.TCPPort > 0 {
 		p.info.TCPPort = remote.TCPPort
 	}
@@ -231,7 +232,12 @@ func (e *Engine) readLoop(pc *peerConn) {
 		case frameGroupOp:
 			var op groupOpMsg
 			if json.Unmarshal(payload, &op) == nil {
-				e.applyGroupOp(op)
+				e.applyGroupOp(op, pc)
+			}
+		case frameGroupOpResult:
+			var msg groupOpResultMsg
+			if json.Unmarshal(payload, &msg) == nil {
+				e.resolveGroupOp(msg)
 			}
 		case frameGroupState:
 			var state groupStateMsg
@@ -382,7 +388,8 @@ func (e *Engine) handleHeartbeat(pc *peerConn, msg heartbeatMsg) {
 		p.info.Signature != msg.Signature ||
 		p.info.AvatarVer != msg.AvatarVer ||
 		p.info.Anonymous != msg.Anonymous ||
-		p.info.Invisible != msg.Invisible
+		p.info.Invisible != msg.Invisible ||
+		(msg.AppVersion != "" && p.info.AppVersion != msg.AppVersion)
 	p.info.Nick = msg.Nick
 	p.info.Signature = msg.Signature
 	p.info.AvatarVer = msg.AvatarVer
@@ -390,6 +397,9 @@ func (e *Engine) handleHeartbeat(pc *peerConn, msg heartbeatMsg) {
 	p.info.Epoch = msg.Epoch
 	p.info.Anonymous = msg.Anonymous
 	p.info.Invisible = msg.Invisible
+	if msg.AppVersion != "" {
+		p.info.AppVersion = msg.AppVersion
+	}
 	p.info.SyncSeq = msg.SyncSeq
 	if msg.TCPPort > 0 {
 		p.info.TCPPort = msg.TCPPort
@@ -443,17 +453,18 @@ func (e *Engine) hello() helloMsg {
 		avatarVer = 0
 	}
 	return helloMsg{
-		NodeID:    e.ident.NodeID,
-		Nick:      nick,
-		AvatarVer: avatarVer,
-		Signature: signature,
-		Role:      e.role,
-		Epoch:     e.epoch,
-		TCPPort:   e.tcpPort,
-		Nonce:     e.nonce,
-		Anonymous: e.cfg.Visibility == VisibilityAnonymous,
-		Invisible: e.cfg.Visibility == VisibilityInvisible,
-		SyncSeq:   e.localSeq,
+		NodeID:     e.ident.NodeID,
+		Nick:       nick,
+		AvatarVer:  avatarVer,
+		Signature:  signature,
+		Role:       e.role,
+		Epoch:      e.epoch,
+		TCPPort:    e.tcpPort,
+		Nonce:      e.nonce,
+		Anonymous:  e.cfg.Visibility == VisibilityAnonymous,
+		Invisible:  e.cfg.Visibility == VisibilityInvisible,
+		SyncSeq:    e.localSeq,
+		AppVersion: e.appVersion,
 	}
 }
 
@@ -468,15 +479,16 @@ func (e *Engine) heartbeat() heartbeatMsg {
 		avatarVer = 0
 	}
 	return heartbeatMsg{
-		NodeID:    e.ident.NodeID,
-		Nick:      nick,
-		AvatarVer: avatarVer,
-		Signature: signature,
-		Role:      e.role,
-		Epoch:     e.epoch,
-		TCPPort:   e.tcpPort,
-		Anonymous: e.cfg.Visibility == VisibilityAnonymous,
-		Invisible: e.cfg.Visibility == VisibilityInvisible,
-		SyncSeq:   e.localSeq,
+		NodeID:     e.ident.NodeID,
+		Nick:       nick,
+		AvatarVer:  avatarVer,
+		Signature:  signature,
+		Role:       e.role,
+		Epoch:      e.epoch,
+		TCPPort:    e.tcpPort,
+		Anonymous:  e.cfg.Visibility == VisibilityAnonymous,
+		Invisible:  e.cfg.Visibility == VisibilityInvisible,
+		SyncSeq:    e.localSeq,
+		AppVersion: e.appVersion,
 	}
 }

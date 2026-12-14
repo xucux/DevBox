@@ -96,6 +96,17 @@ func (f *Feature) mentionMembersFor(convID string) []mentionCandidate {
 			Online: f.memberOnline(member),
 		})
 	}
+	// 机器人也进候选：@ 它是 P6 触发的主要方式（Mentions 里带 bot ID）。
+	for _, bot := range group.Bots {
+		if strings.TrimSpace(bot.ID) == "" {
+			continue
+		}
+		members = append(members, mentionCandidate{
+			NodeID: bot.ID,
+			Name:   strings.TrimSpace(bot.Name),
+			Online: true,
+		})
+	}
 	// 在线在前、同状态按名称升序：候选列表每次绘制都会重排，必须稳定。
 	sort.SliceStable(members, func(i, j int) bool {
 		if members[i].Online != members[j].Online {
@@ -123,6 +134,13 @@ func (f *Feature) mentionMatcherFor(convID string) *mentionMatcher {
 			names = append(names, label)
 			if nick := f.memberNick(member); nick != label {
 				names = append(names, nick)
+			}
+		}
+		// 机器人名字也要能高亮：@小盒 在正文里必须看起来和 @人 一样，
+		// 否则「我明明 @ 了它」会因为没有视觉反馈被当成没生效。
+		for _, bot := range group.Bots {
+			if name := strings.TrimSpace(bot.Name); name != "" {
+				names = append(names, name)
 			}
 		}
 	}

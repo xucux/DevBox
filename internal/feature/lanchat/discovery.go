@@ -296,18 +296,19 @@ func (e *Engine) discoveryMsgLocked(kind string) discoveryMsg {
 		h5Port = e.cfg.H5.Port
 	}
 	return discoveryMsg{
-		Version:   discoveryVersion,
-		Kind:      kind,
-		NodeID:    e.ident.NodeID,
-		Nick:      nick,
-		Signature: signature,
-		Role:      e.role,
-		Epoch:     e.epoch,
-		TCPPort:   e.tcpPort,
-		H5Port:    h5Port,
-		Anonymous: anonymous,
-		Invisible: invisible,
-		TS:        time.Now().Unix(),
+		Version:    discoveryVersion,
+		Kind:       kind,
+		NodeID:     e.ident.NodeID,
+		Nick:       nick,
+		Signature:  signature,
+		Role:       e.role,
+		Epoch:      e.epoch,
+		TCPPort:    e.tcpPort,
+		H5Port:     h5Port,
+		Anonymous:  anonymous,
+		Invisible:  invisible,
+		AppVersion: e.appVersion,
+		TS:         time.Now().Unix(),
 	}
 }
 
@@ -334,6 +335,9 @@ func (e *Engine) upsertFromDiscovery(msg discoveryMsg, from *net.UDPAddr) {
 	p.info.Epoch = msg.Epoch
 	p.info.Anonymous = msg.Anonymous
 	p.info.Invisible = msg.Invisible
+	if msg.AppVersion != "" {
+		p.info.AppVersion = msg.AppVersion
+	}
 	p.udpSeen = now
 	if !p.manual {
 		p.manual = e.marksManualLocked(p.info.IP, p.info.TCPPort)

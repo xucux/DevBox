@@ -77,8 +77,8 @@ func TestRemoveBurnPayloadOnlyOwnedFiles(t *testing.T) {
 	dir := t.TempDir()
 
 	original := filepath.Join(dir, "my-photo.png") // 用户选的原文件
-	tempCopy := filepath.Join(dir, "send-abc.jpg")  // tmp 压缩副本
-	download := filepath.Join(dir, "m1-send.jpg")   // 我们按 <id>-<name> 落盘的文件
+	tempCopy := filepath.Join(dir, "send-abc.jpg") // tmp 压缩副本
+	download := filepath.Join(dir, "m1-send.jpg")  // 我们按 <id>-<name> 落盘的文件
 	for _, path := range []string{original, tempCopy, download} {
 		if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
 			t.Fatal(err)

@@ -67,6 +67,12 @@ type Deps struct {
 	WindowFocused func() bool
 	// RequestAttention 让任务栏按钮闪烁；可为 nil（测试或平台不支持）。
 	RequestAttention func()
+	// Bots 返回本机创建的机器人（配置在 AI 助手 › 机器人页）。
+	// 只读、只在窗口线程调用：机器人进群只能由创建者发起（计划 D-33）。
+	Bots func() []core.AIBot
+	// AppVersion 是本机应用版本（如 0.1.17），随发现/握手/心跳广播给对端；
+	// 用于邀请机器人前确认主节点认不认新的群操作（见 version.go）。
+	AppVersion string
 	// Notes 提供笔记列表与正文（只读）。为空时「发送笔记」入口不出现。
 	// 写入走 handoff.Send("notes", ...)，不在 feature 之间直接调用。
 	Notes NoteSource
@@ -205,6 +211,18 @@ type Feature struct {
 	// 建群草稿：是否隐藏群、群头像预设 ID。
 	groupHidden bool
 	groupAvatar string
+
+	// 机器人：ID → 头像字符（头像/成员行每帧都要画，不能为了一个 emoji 查库）。
+	botAvatars map[string]string
+	// botRuleOpen / botRuleBotID 是本群触发方式弹窗；botKickConfirm 是移除确认。
+	botRuleOpen    bool
+	botRuleBotID   string
+	botRuleFollow  bool
+	botRulePicks   []string
+	botKickConfirm string
+	// botAlignTried 记录「已尝试过的机器人快照对齐」（群 ID/机器人 ID）：
+	// 主节点一直拒绝时不能每帧重发。
+	botAlignTried map[string]bool
 
 	// 群成员 / 群设置弹窗；groupDialogConv 把弹窗钉在打开时的会话上，
 	// 避免切换到别的会话后误改另一个群。
@@ -522,6 +540,7 @@ func (f *Feature) View(c ui.C) {
 	f.linkConfirmDialog(c)
 	f.groupMembersDialog(c)
 	f.groupSettingsDialog(c)
+	f.botRuleDialog(c)
 	f.announcementDialog(c)
 	f.avatarPickerDialog(c)
 	f.aliasDialog(c)
@@ -775,6 +794,7 @@ func (f *Feature) startEngine() {
 		InitialCursor:  f.SyncCursor(),
 		LocalAvatar:    f.localAvatar,
 		LocalAvatarVer: f.profile.AvatarVer,
+		AppVersion:     f.deps.AppVersion,
 	})
 	f.setEngine(engine)
 	if err := engine.Start(); err != nil {
@@ -1104,7 +1124,7 @@ func (f *Feature) groupHeader(c ui.C, group Group) {
 		f.groupBadge(c, group, 36)
 		ui.Column(c).Grow(1).Basis(0).Gap(3).PadLeft(3).Children(func() {
 			ui.Text(c, group.Name).FillWidth().FontSize(15).Bold().Ellipsis().EllipsisTooltip(true)
-			details := []string{i18n.Tf("lanchat.group.members", "n", strconv.Itoa(len(group.Members)))}
+			details := []string{f.groupMemberCount(group)}
 			if group.IsOwner(f.ident.NodeID) {
 				details = append(details, i18n.T("lanchat.group.owner"))
 			}
@@ -1255,6 +1275,8 @@ func (f *Feature) openGroupDialog(convID string, members bool) {
 	f.kickConfirm = ""
 	f.disbandConfirm = false
 	f.invitePicks = map[string]bool{}
+	// 打开成员/设置弹窗也是「看到了这个群」，顺手对齐机器人快照。
+	f.alignBotRefs(group)
 	if members {
 		f.membersOpen = true
 		f.settingsOpen = false
@@ -1263,6 +1285,17 @@ func (f *Feature) openGroupDialog(convID string, members bool) {
 		f.membersOpen = false
 	}
 	f.invalidate()
+}
+
+// groupMemberCount 返回成员数文案：有机器人时写「5 人（含 2 个机器人）」。
+//
+// 只显示人类成员数却看到多出来的头像，用户会以为是 Bug（计划 §9-11）。
+func (f *Feature) groupMemberCount(group Group) string {
+	i18n := f.deps.I18n
+	if len(group.Bots) == 0 {
+		return i18n.Tf("lanchat.group.members", "n", strconv.Itoa(len(group.Members)))
+	}
+	return i18n.Tf("lanchat.bot.count", "n", strconv.Itoa(len(group.Members)), "bots", strconv.Itoa(len(group.Bots)))
 }
 
 // memberLabel 返回群成员在弹窗里的显示名：自己用本机昵称，其余走备注/昵称。
@@ -1304,12 +1337,16 @@ func (f *Feature) groupMembersDialog(c ui.C) {
 		ui.ModalSpec{Width: 540, Height: 520},
 		func() {
 			ui.Column(c).Fill().Gap(8).Children(func() {
-				ui.Text(c, i18n.Tf("lanchat.group.members", "n", strconv.Itoa(len(group.Members)))).FontSize(10).Muted()
+				ui.Text(c, f.groupMemberCount(group)).FontSize(10).Muted()
 				ui.Scroll(c).Grow(1).FillWidth().Scrollbars().Children(func() {
 					ui.Column(c).FillWidth().Gap(2).Children(func() {
 						for _, member := range group.Members {
 							f.groupMemberRow(c, group, member, owner)
 						}
+						// 机器人段放进滚动区：弹窗高度被窗口下限卡死（560 高时只有 520），
+						// 成员一多，固定区就会把邀请按钮挤出弹窗外。
+						ui.Divider(c)
+						f.groupBotSection(c, group)
 					})
 				})
 				ui.Divider(c)
@@ -1415,6 +1452,265 @@ func (f *Feature) groupInviteSection(c ui.C, group Group) {
 	})
 }
 
+// groupBotSection 是成员弹窗里的机器人段。
+//
+// 邀请只列**自己创建的**（需求原文「只能自己邀请自己创建的」）：别人的机器人
+// 在这里根本不会出现，也就不存在「点一下试试」的歧义。
+func (f *Feature) groupBotSection(c ui.C, group Group) {
+	i18n := f.deps.I18n
+	ui.Text(c, i18n.T("lanchat.bot.section")).FontSize(10).Muted()
+
+	// 版本门槛：机器人成员要靠主节点认识 inviteBot/updateBot/kickBot 三个 op，
+	// 旧版本主节点会直接 return 空群、还会把 bots 字段丢掉（计划 §8 风险 4）。
+	// 这里提前拦住并说清原因，而不是让用户点完邀请什么都没发生。
+	gate := f.botGroupGate(group)
+	leaderOK := gate.ok
+	if !leaderOK {
+		if gate.unknown {
+			ui.Text(c, i18n.T("lanchat.bot.leaderUnknown")).
+				FontSize(10).Color(c.Theme().Danger).OverflowWrap(ui.OverflowWrapAnywhere)
+		} else {
+			ui.Text(c, i18n.Tf("lanchat.bot.leaderTooOld", "name", gate.label, "version", botGroupMinVersion)).
+				FontSize(10).Color(c.Theme().Danger).OverflowWrap(ui.OverflowWrapAnywhere)
+		}
+	}
+
+	// 已在群里的机器人：头像 + 名字 + AI 徽章 + 提供者 + 本群规则。
+	for _, bot := range group.Bots {
+		cc := c.Key("lanchat.bot.member." + bot.ID)
+		ui.Column(cc).FillWidth().Gap(2).Children(func() {
+			ui.Row(cc).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+				f.avatarBadge(cc, bot.ID, bot.Name, 26)
+				ui.Column(cc).Grow(1).Gap(1).Children(func() {
+					ui.Row(cc).Gap(6).Items(ui.Center).Children(func() {
+						ui.Text(cc, bot.Name).FontSize(12).Grow(1).Ellipsis()
+						ui.Badge(cc, i18n.T("lanchat.bot.badge")).Secondary()
+					})
+					ui.Text(cc, botRuleText(bot, i18n)).FontSize(9).Muted().Ellipsis()
+				})
+				if bot.Owner == f.ident.NodeID {
+					ruleLabel := i18n.T("lanchat.bot.rule")
+					if ui.Button(cc, ruleLabel).Ghost().Small().IconOnly().
+						Icon(kit.IconActionMore).Tooltip(ruleLabel).Clicked() {
+						f.openBotRule(bot)
+					}
+				}
+				if group.IsOwner(f.ident.NodeID) || bot.Owner == f.ident.NodeID {
+					if f.botKickConfirm == bot.ID {
+						if ui.Button(cc, i18n.T("lanchat.group.removeConfirm")).DestructiveOutline().Small().Clicked() {
+							f.kickBot(bot.ID, bot.Name)
+						}
+						if ui.Button(cc, i18n.T("common.cancel")).Ghost().Small().Clicked() {
+							f.botKickConfirm = ""
+							f.invalidate()
+						}
+					} else if ui.Button(cc, i18n.T("lanchat.bot.remove")).Ghost().Small().IconOnly().
+						Icon(kit.IconActionLogout).Tooltip(i18n.T("lanchat.bot.remove")).Clicked() {
+						f.botKickConfirm = bot.ID
+						f.invalidate()
+					}
+				}
+			})
+			// 主人不是本机时只显示「由谁提供」，点设置也没用。
+			if bot.Owner != f.ident.NodeID && bot.Owner != "" {
+				ui.Text(cc, i18n.Tf("lanchat.bot.providedBy", "name", f.memberLabel(bot.Owner))).FontSize(9).Muted()
+			}
+		})
+	}
+
+	// 可邀请的：自己创建、且还不在这个群。
+	available := 0
+	ui.Row(c).FillWidth().Gap(6).Children(func() {
+		for _, bot := range f.myBots() {
+			if group.HasBot(bot.ID) {
+				continue
+			}
+			available++
+			cc := c.Key("lanchat.bot.invite." + bot.ID)
+			label := i18n.Tf("lanchat.bot.invite", "name", bot.Name)
+			invite := ui.Button(cc, label).Ghost().Small().Disabled(!leaderOK)
+			if !leaderOK {
+				invite = invite.Tooltip(i18n.T("lanchat.bot.leaderTooOldShort"))
+			}
+			if invite.Clicked() {
+				f.inviteBot(bot)
+			}
+		}
+	})
+	if available == 0 {
+		ui.Text(c, i18n.T("lanchat.bot.noneToInvite")).FontSize(10).Muted()
+	}
+}
+
+// botGateResult 是机器人操作门槛的判定结果。
+type botGateResult struct {
+	ok      bool
+	label   string // 主节点的展示名（含版本），用于「版本太旧」提示
+	unknown bool   // 没有可用主节点连接：文案单独说，不套「版本低于 X」句式
+}
+
+// botGroupGate 判断当前群的机器人操作能不能生效：主节点必须够新。
+//
+// 本机是群主时直接放行：正在跑的就是带机器人功能的代码，不需要靠版本号自证
+// （版本号没注入时（如单测）也不该把功能误锁）。群主是别人时必须读到它的版本，
+// 没有可用连接就按「无法确认」处理——连不上就发不出去，硬发只会让用户
+// 等一个不会来的结果。
+func (f *Feature) botGroupGate(group Group) botGateResult {
+	if group.Owner == "" || group.Owner == f.ident.NodeID {
+		return botGateResult{ok: true}
+	}
+	engine := f.currentEngine()
+	if engine == nil {
+		return botGateResult{unknown: true}
+	}
+	snap := engine.Snapshot()
+	if !snap.Running {
+		return botGateResult{unknown: true}
+	}
+	if snap.Leader == "" || snap.Leader == f.ident.NodeID {
+		// 群主不在线、但本机暂时被选为主节点：仍然确认不了对方的版本。
+		return botGateResult{unknown: true}
+	}
+	label := f.memberLabel(snap.Leader)
+	if version := strings.TrimSpace(snap.LeaderVersion); version != "" {
+		label += " · v" + version
+	}
+	return botGateResult{ok: botGroupSupported(snap.LeaderVersion), label: label}
+}
+
+// myBots 返回本机创建的机器人（配置在 AI 助手 › 机器人页）。
+func (f *Feature) myBots() []core.AIBot {
+	if f.deps.Bots == nil {
+		return nil
+	}
+	return f.deps.Bots()
+}
+
+// botRuleText 是一行「本群规则」文案：覆盖优先，否则说明跟随默认。
+func botRuleText(bot BotRef, i18n *kit.I18n) string {
+	if len(bot.Triggers) == 0 {
+		return i18n.T("lanchat.bot.ruleFollow")
+	}
+	labels := make([]string, 0, len(bot.Triggers))
+	for _, trigger := range bot.Triggers {
+		switch trigger {
+		case core.BotTriggerAll:
+			labels = append(labels, i18n.T("lanchat.bot.trigger.all"))
+		case core.BotTriggerKeyword:
+			labels = append(labels, i18n.T("lanchat.bot.trigger.keyword"))
+		default:
+			labels = append(labels, i18n.T("lanchat.bot.trigger.mention"))
+		}
+	}
+	return i18n.Tf("lanchat.bot.ruleValue", "rule", strings.Join(labels, "、"))
+}
+
+// openBotRule 打开本群触发方式弹窗，草稿 = 当前覆盖（空 = 跟随默认）。
+func (f *Feature) openBotRule(bot BotRef) {
+	f.botRuleBotID = bot.ID
+	f.botRuleFollow = len(bot.Triggers) == 0
+	f.botRulePicks = append([]string(nil), bot.Triggers...)
+	f.botRuleOpen = true
+	f.invalidate()
+}
+
+// botRuleDialog 是本群触发方式：跟随默认 或 自选（与机器人全局的多选组同义）。
+func (f *Feature) botRuleDialog(c ui.C) {
+	if !f.botRuleOpen {
+		return
+	}
+	i18n := f.deps.I18n
+	group, ok := f.groupForConv(f.groupDialogConv)
+	if !ok {
+		f.botRuleOpen = false
+		return
+	}
+	bot, exists := group.Bot(f.botRuleBotID)
+	if !exists {
+		f.botRuleOpen = false
+		return
+	}
+	ui.Modal(c, &f.botRuleOpen, i18n.Tf("lanchat.bot.ruleTitle", "name", bot.Name),
+		ui.ModalSpec{Width: 460, Height: 300},
+		func() {
+			ui.Column(c).FillWidth().Gap(6).Children(func() {
+				follow := f.botRuleFollow
+				if ui.Checkbox(c, &follow, i18n.T("lanchat.bot.ruleFollowLabel")).Clicked() {
+					f.botRuleFollow = follow
+					f.invalidate()
+				}
+				ui.Divider(c)
+				for _, item := range []struct{ key, label string }{
+					{core.BotTriggerMention, i18n.T("aichat.bot.trigger.mention")},
+					{core.BotTriggerKeyword, i18n.T("aichat.bot.trigger.keyword")},
+					{core.BotTriggerAll, i18n.T("aichat.bot.trigger.all")},
+				} {
+					key := item.key
+					checked := botPickHas(f.botRulePicks, key)
+					cc := c.Key("lanchat.bot.rule." + key)
+					if ui.Checkbox(cc, &checked, item.label).Disabled(f.botRuleFollow).Clicked() {
+						f.botRulePicks = toggleTriggerPick(f.botRulePicks, key, checked)
+						f.invalidate()
+					}
+				}
+				if !f.botRuleFollow && len(f.botRulePicks) == 0 {
+					ui.Text(c, i18n.T("lanchat.bot.ruleNone")).FontSize(10).Color(c.Theme().Danger)
+				}
+			})
+		},
+		func() {
+			ui.Row(c).Gap(8).Items(ui.Center).Children(func() {
+				ui.Spacer(c).Grow(1)
+				if ui.Button(c, i18n.T("common.cancel")).Outline().Small().Clicked() {
+					f.botRuleOpen = false
+					f.invalidate()
+				}
+				save := ui.Button(c, i18n.T("common.save")).Small().
+					Disabled(!f.botRuleFollow && len(f.botRulePicks) == 0)
+				if save.Clicked() {
+					triggers := []string(nil)
+					if !f.botRuleFollow {
+						triggers = append([]string(nil), f.botRulePicks...)
+					}
+					f.setBotTriggers(bot.ID, triggers)
+				}
+			})
+		})
+}
+
+// botPickHas 报告草稿里有没有某个触发项。
+func botPickHas(list []string, key string) bool {
+	for _, item := range list {
+		if item == key {
+			return true
+		}
+	}
+	return false
+}
+
+// toggleTriggerPick 增删触发项并保持固定顺序（all→mention→keyword）。
+func toggleTriggerPick(list []string, key string, on bool) []string {
+	out := make([]string, 0, 3)
+	for _, item := range list {
+		if item != key {
+			out = append(out, item)
+		}
+	}
+	if on {
+		out = append(out, key)
+	}
+	ordered := make([]string, 0, len(out))
+	for _, candidate := range []string{core.BotTriggerAll, core.BotTriggerMention, core.BotTriggerKeyword} {
+		for _, item := range out {
+			if item == candidate {
+				ordered = append(ordered, item)
+				break
+			}
+		}
+	}
+	return ordered
+}
+
 // groupSettingsDialog 是群设置弹窗：名称/公告（群主可改）、群主信息、退出与解散。
 func (f *Feature) groupSettingsDialog(c ui.C) {
 	if !f.settingsOpen {
@@ -1460,7 +1756,7 @@ func (f *Feature) groupSettingsDialog(c ui.C) {
 							ui.Text(c, i18n.T("lanchat.group.ownerLabel")).FontSize(10).Muted()
 							ui.Text(c, f.memberLabel(group.Owner)).FontSize(11)
 							ui.Badge(c, i18n.T("lanchat.group.owner")).Secondary()
-							ui.Text(c, i18n.Tf("lanchat.group.members", "n", strconv.Itoa(len(group.Members)))).FontSize(10).Muted().Grow(1)
+							ui.Text(c, f.groupMemberCount(group)).FontSize(10).Muted().Grow(1)
 						})
 						if f.groupErr != "" {
 							ui.Text(c, f.groupErr).FontSize(10).Color(c.Theme().Danger)
@@ -1665,20 +1961,32 @@ func (f *Feature) messageRow(row ui.ListRow, menuAnchor *ui.Box) {
 				return
 			}
 			name := f.senderName(msg)
-			own := msg.From == f.ident.NodeID
+			// 机器人消息的 From 是主人节点：不按「自己」排版，否则它会被画到右边、
+			// 还丢了群聊里的发送人名（主人看到的是「我」说的，那就彻底错了）。
+			own := msg.From == f.ident.NodeID && msg.Bot == nil
 			ui.Row(c).FillWidth().Items(ui.Start).Gap(10).Children(func() {
 				if own {
 					ui.Spacer(c)
 					f.bubble(row, msg, true, menuAnchor)
-					f.messageAvatar(c, msg.From, name)
+					f.messageAvatarFor(c, msg, name)
 				} else {
-					f.messageAvatar(c, msg.From, name)
+					f.messageAvatarFor(c, msg, name)
 					f.bubble(row, msg, false, menuAnchor)
 					ui.Spacer(c)
 				}
 			})
 		})
 	})
+}
+
+// messageAvatarFor 按消息画头像：机器人画自己的，其余走「点击开私聊」。
+func (f *Feature) messageAvatarFor(c ui.C, msg Message, name string) {
+	if msg.Bot != nil {
+		const size = 34
+		f.avatarBadge(c, msg.Bot.ID, name, size)
+		return
+	}
+	f.messageAvatar(c, msg.From, name)
 }
 
 // messageAvatar 保留群聊中点击对方头像打开私聊的入口。
@@ -1712,6 +2020,17 @@ func (f *Feature) systemNotice(c ui.C, msg Message) {
 
 // avatarBadge 优先采用个人头像，无图时与内置预设一样使用圆角方形。
 func (f *Feature) avatarBadge(c ui.C, nodeID, name string, size float32) {
+	// 机器人不是节点，头像来自群资料里的快照；它没有用户头像可查。
+	if nodeID != "" {
+		if emoji, ok := f.botAvatars[nodeID]; ok {
+			theme := c.Theme()
+			ui.Column(c).Size(size, size).Shrink(0).Radius(size * 0.23).Items(ui.Center).Justify(ui.Center).
+				Background(theme.Secondary).Children(func() {
+				ui.Text(c, emoji).FontSize(size * 0.55)
+			})
+			return
+		}
+	}
 	if nodeID != "" {
 		if bitmap := f.avatarBitmap(nodeID); bitmap != nil {
 			ui.Image(c, *bitmap).Size(size, size).Shrink(0)
@@ -1737,6 +2056,12 @@ func (f *Feature) assistantBadge(c ui.C, size float32) {
 
 // senderName 返回气泡与头像占位使用的发送人显示名。
 func (f *Feature) senderName(msg Message) string {
+	// 必须先于「是不是我」：机器人消息的 From 就是主人节点。
+	if msg.Bot != nil {
+		if name := strings.TrimSpace(msg.Bot.Name); name != "" {
+			return name
+		}
+	}
 	if msg.From == f.ident.NodeID {
 		return f.deps.I18n.T("lanchat.chat.me")
 	}
@@ -1782,7 +2107,13 @@ func (f *Feature) bubble(row ui.ListRow, msg Message, own bool, menuAnchor *ui.B
 	theme := c.Theme()
 	ui.Column(c).MaxWidthPercent(bubbleMaxWidthPercent).MaxWidth(bubbleMaxWidth).Gap(3).Children(func() {
 		if !own && GroupIDFromConv(f.activeConv) != "" {
-			ui.Text(c, f.senderName(msg)).FontSize(12).Muted().Ellipsis().EllipsisTooltip(true)
+			// 机器人的名字后面挂一个 AI 徽章：群里「谁是人谁是机器人」要一眼能分出来。
+			ui.Row(c).Gap(5).Items(ui.Center).Children(func() {
+				ui.Text(c, f.senderName(msg)).FontSize(12).Muted().Ellipsis().EllipsisTooltip(true)
+				if msg.Bot != nil {
+					ui.Badge(c, f.deps.I18n.T("lanchat.bot.badge")).Secondary()
+				}
+			})
 		}
 		ui.Row(c).Items(ui.Center).Gap(6).Children(func() {
 			var more ui.Box
@@ -2527,7 +2858,7 @@ func (f *Feature) groupContactInfo(c ui.C, group Group, name string, count int, 
 	} else {
 		f.avatarBadge(c, "", name, contactAvatarSize)
 	}
-	meta := f.deps.I18n.Tf("lanchat.group.members", "n", strconv.Itoa(count))
+	meta := f.groupMemberCount(group)
 	if text := strings.TrimSpace(last); text != "" {
 		meta += " · " + text
 	}

@@ -162,13 +162,13 @@ func TestEnterSendAt(t *testing.T) {
 		point       int
 		ok          bool
 	}{
-		{"在吗", "在吗\n", 6, true},       // 末尾回车
-		{"", "\n", 0, true},            // 空框回车（sendChat 会忽略）
-		{"ab", "a\nb", 1, true},        // 光标在中间回车
-		{"a\nb", "a\nb\n", 3, true},    // 多行文本末回车
-		{"", "a\nb", 0, false},         // 粘贴多行，不发送
-		{"ab", "ab", 0, false},         // 没有变化
-		{"ab", "abc", 0, false},        // 普通输入
+		{"在吗", "在吗\n", 6, true},     // 末尾回车
+		{"", "\n", 0, true},         // 空框回车（sendChat 会忽略）
+		{"ab", "a\nb", 1, true},     // 光标在中间回车
+		{"a\nb", "a\nb\n", 3, true}, // 多行文本末回车
+		{"", "a\nb", 0, false},      // 粘贴多行，不发送
+		{"ab", "ab", 0, false},      // 没有变化
+		{"ab", "abc", 0, false},     // 普通输入
 	}
 	for _, tc := range cases {
 		point, ok := enterSendAt(tc.before, tc.now)

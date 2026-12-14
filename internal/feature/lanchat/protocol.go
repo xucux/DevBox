@@ -42,6 +42,8 @@ const (
 	frameGameRoomOp
 	// frameBurnRead 是阅后即焚的「已查看」回执：接收方点开后告诉发送方。
 	frameBurnRead
+	// frameGroupOpResult 是主节点对 groupOp 的处理结果回执（失败原因要能显示出来）。
+	frameGroupOpResult
 )
 
 // 节点角色。
@@ -77,36 +79,41 @@ type discoveryMsg struct {
 	H5Port    int    `json:"h5Port,omitempty"`
 	Anonymous bool   `json:"anonymous,omitempty"`
 	Invisible bool   `json:"invisible,omitempty"`
-	TS        int64  `json:"ts"`
+	// AppVersion 是对端的应用版本（如 0.1.17），用于判断它认不认新的群操作。
+	// 旧版本没有这个字段，反序列化为空串，按「太旧」处理（见 botGroupSupported）。
+	AppVersion string `json:"appVersion,omitempty"`
+	TS         int64  `json:"ts"`
 }
 
 // helloMsg 是 TCP 握手报文。
 type helloMsg struct {
-	NodeID    string `json:"nodeId"`
-	Nick      string `json:"nick"`
-	AvatarVer int    `json:"avatarVer"`
-	Signature string `json:"sig,omitempty"`
-	Role      string `json:"role"`
-	Epoch     uint64 `json:"epoch"`
-	TCPPort   int    `json:"tcpPort"`
-	Nonce     string `json:"nonce"`
-	Anonymous bool   `json:"anonymous"`
-	Invisible bool   `json:"invisible"`
-	SyncSeq   uint64 `json:"syncSeq"`
+	NodeID     string `json:"nodeId"`
+	Nick       string `json:"nick"`
+	AvatarVer  int    `json:"avatarVer"`
+	Signature  string `json:"sig,omitempty"`
+	Role       string `json:"role"`
+	Epoch      uint64 `json:"epoch"`
+	TCPPort    int    `json:"tcpPort"`
+	Nonce      string `json:"nonce"`
+	Anonymous  bool   `json:"anonymous"`
+	Invisible  bool   `json:"invisible"`
+	SyncSeq    uint64 `json:"syncSeq"`
+	AppVersion string `json:"appVersion,omitempty"`
 }
 
 // heartbeatMsg 是 TCP 心跳，同时携带角色与纪元，供从节点判断主节点存活。
 type heartbeatMsg struct {
-	NodeID    string `json:"nodeId"`
-	Nick      string `json:"nick"`
-	AvatarVer int    `json:"avatarVer"`
-	Signature string `json:"sig,omitempty"`
-	Role      string `json:"role"`
-	Epoch     uint64 `json:"epoch"`
-	TCPPort   int    `json:"tcpPort"`
-	Anonymous bool   `json:"anonymous"`
-	Invisible bool   `json:"invisible"`
-	SyncSeq   uint64 `json:"syncSeq"`
+	NodeID     string `json:"nodeId"`
+	Nick       string `json:"nick"`
+	AvatarVer  int    `json:"avatarVer"`
+	Signature  string `json:"sig,omitempty"`
+	Role       string `json:"role"`
+	Epoch      uint64 `json:"epoch"`
+	TCPPort    int    `json:"tcpPort"`
+	Anonymous  bool   `json:"anonymous"`
+	Invisible  bool   `json:"invisible"`
+	SyncSeq    uint64 `json:"syncSeq"`
+	AppVersion string `json:"appVersion,omitempty"`
 }
 
 // ackMsg 确认一条消息已落盘，发送方据此停止关注（P11.2 只用于日志/诊断）。
@@ -130,6 +137,22 @@ type groupOpMsg struct {
 	Op    string `json:"op"`
 	Actor string `json:"actor"`
 	Group Group  `json:"group"`
+	// ReqID 是发起方的请求号：主节点把处理结果（成功/拒绝原因）按它回给发起方，
+	// 让「点了没反应」变成一条可见的错误（见 groupOpResultMsg）。
+	ReqID string `json:"reqId,omitempty"`
+}
+
+// groupOpResultMsg 是主节点对 groupOpMsg 的处理结果回执。
+//
+// 只有 ReqID 非空时才回：旧版本主节点不回，发起方按超时处理（见 pendingGroupOp）。
+type groupOpResultMsg struct {
+	ReqID   string `json:"reqId"`
+	GroupID string `json:"groupId"`
+	Op      string `json:"op"`
+	OK      bool   `json:"ok"`
+	// Reason 是给人看的失败原因（版本太旧 / 不是创建者 / 不是群成员 …），
+	// 由主节点给出，发起方直接显示，不用自己再猜一遍。
+	Reason string `json:"reason,omitempty"`
 }
 
 // groupStateMsg 是主节点把权威群资料推给在线节点。

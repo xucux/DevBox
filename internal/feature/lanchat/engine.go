@@ -47,6 +47,12 @@ type Handler interface {
 	HandleGroupState(group Group)
 }
 
+// GroupOpReasoner 可选实现：主节点给出拒绝群操作的原因（给人看的一句话），
+// 通过 groupOpResultMsg 回给发起方显示，避免「点了没反应」。
+type GroupOpReasoner interface {
+	GroupOpRejectReason(op groupOpMsg) string
+}
+
 // FileHandler 是可选的文件传输回调；Feature 实现它，测试可不实现。
 type FileHandler interface {
 	HandleFileAccept(fromNode, msgID string, offset int64)
@@ -87,6 +93,8 @@ type EngineDeps struct {
 	// LocalAvatar 是本机头像 PNG；为空表示没有头像。
 	LocalAvatar    []byte
 	LocalAvatarVer int
+	// AppVersion 是本机应用版本（如 0.1.17），广播给对端用于判断它认不认新的群操作。
+	AppVersion string
 }
 
 // PeerView 是网络里一个节点的只读快照。
@@ -104,6 +112,8 @@ type PeerView struct {
 	Anonymous bool
 	Invisible bool
 	Connected bool
+	// AppVersion 是对端应用版本（空 = 旧版本，不认识新的群操作）。
+	AppVersion string
 	// Online 是联系人页展示的可达性：TCP 已连或最近一次 UDP 可见。
 	Online   bool
 	LastSeen time.Time
@@ -118,6 +128,10 @@ type Snapshot struct {
 	TCPPort int
 	Err     string
 	Peers   []PeerView
+	// Leader 是当前主节点的 NodeID（空 = 没有主节点或本机就是主节点）。
+	Leader string
+	// LeaderVersion 是主节点的应用版本：机器人进群前要确认它认识新的群操作。
+	LeaderVersion string
 }
 
 type peer struct {
@@ -179,6 +193,14 @@ type Engine struct {
 	avatars    map[string]avatarData
 	avatarReq  map[string]int
 
+	// appVersion 是本机版本号，随 discovery/hello/heartbeat 广播（只在启动时定下）。
+	appVersion string
+
+	// 群操作回执：groupOpWait 按 ReqID 记着发起方的回调，由超时与回执两路消费。
+	groupOpMu   sync.Mutex
+	groupOpSeq  uint64
+	groupOpWait map[string]func(ok bool, reason string)
+
 	// 发现扫描日志只存内存：环形上限 + 按节点限频，供扫描弹窗展示。
 	scanLog        []scanEvent
 	announceLogged map[string]time.Time
@@ -193,6 +215,7 @@ func NewEngine(d EngineDeps) *Engine {
 		nodes:          map[string]*peer{},
 		announceLogged: map[string]time.Time{},
 		log:            d.Log,
+		appVersion:     d.AppVersion,
 	}
 }
 
@@ -314,6 +337,24 @@ func (e *Engine) Snapshot() Snapshot {
 		info := p.info
 		info.Online = info.Connected || now.Sub(p.udpSeen) < peerOnlineWindow
 		snap.Peers = append(snap.Peers, info)
+	}
+	// 主节点版本：本机就是主节点时用自己的版本，否则从连通的对端里按 elect 找。
+	if e.role == RoleLeader {
+		snap.Leader = e.ident.NodeID
+		snap.LeaderVersion = e.appVersion
+	} else {
+		alive := []string{e.ident.NodeID}
+		for id, p := range e.nodes {
+			if p.conn != nil && now.Sub(p.lastSeen) <= peerTimeout {
+				alive = append(alive, id)
+			}
+		}
+		if leader, _ := elect(alive); leader != "" && leader != e.ident.NodeID {
+			snap.Leader = leader
+			if p := e.nodes[leader]; p != nil {
+				snap.LeaderVersion = p.info.AppVersion
+			}
+		}
 	}
 	sort.SliceStable(snap.Peers, func(i, j int) bool {
 		a, b := snap.Peers[i], snap.Peers[j]
@@ -722,28 +763,112 @@ func (e *Engine) SendGroupMessage(msg Message, members []string) (delivered, sub
 }
 
 // SendGroupOp 把群操作交给主节点；本机是主节点时直接处理。
-func (e *Engine) SendGroupOp(op groupOpMsg) {
+//
+// done 可为 nil。非 nil 时保证只回调一次：主节点给出结果、超时、或没有可用的
+// 主节点。它是把「点了没反应」变成可见错误的唯一入口（计划 §4.5）。
+func (e *Engine) SendGroupOp(op groupOpMsg, done func(ok bool, reason string)) {
 	if e.isLeader() {
-		e.applyGroupOp(op)
+		group, reason := e.applyGroupOp(op, nil)
+		if done != nil {
+			done(group.ID != "", reason)
+		}
 		return
 	}
 	e.mu.RLock()
 	leader := e.leaderConnLocked()
 	e.mu.RUnlock()
-	if leader != nil {
-		_ = leader.send(frameGroupOp, op)
+	if leader == nil {
+		if done != nil {
+			done(false, "")
+		}
+		return
+	}
+	reqID := e.nextGroupOpReqID()
+	op.ReqID = reqID
+	if done != nil {
+		e.rememberGroupOp(reqID, done)
+	}
+	if err := leader.send(frameGroupOp, op); err != nil {
+		e.forgetGroupOp(reqID)
+		if done != nil {
+			done(false, "")
+		}
 	}
 }
 
-func (e *Engine) applyGroupOp(op groupOpMsg) {
+// groupOpTimeout 是等主节点回执的上限：超过就按「没响应」处理，
+// 避免一个永远不来的回执把界面上的错误提示吞掉。
+const groupOpTimeout = 6 * time.Second
+
+func (e *Engine) nextGroupOpReqID() string {
+	e.groupOpMu.Lock()
+	defer e.groupOpMu.Unlock()
+	e.groupOpSeq++
+	return e.ident.NodeID + "-" + strconv.FormatUint(e.groupOpSeq, 36)
+}
+
+// rememberGroupOp 登记一个等回执的回调，并挂一个超时兜底。
+func (e *Engine) rememberGroupOp(reqID string, done func(ok bool, reason string)) {
+	if e.groupOpWait == nil {
+		e.groupOpWait = map[string]func(ok bool, reason string){}
+	}
+	e.groupOpWait[reqID] = done
+	time.AfterFunc(groupOpTimeout, func() { e.forgetGroupOp(reqID) })
+}
+
+// forgetGroupOp 取下回调并调用（reason 为空表示超时/无响应）。
+func (e *Engine) forgetGroupOp(reqID string) {
+	e.groupOpMu.Lock()
+	done, ok := e.groupOpWait[reqID]
+	if ok {
+		delete(e.groupOpWait, reqID)
+	}
+	e.groupOpMu.Unlock()
+	if ok && done != nil {
+		done(false, "")
+	}
+}
+
+// resolveGroupOp 是收到主节点回执时的入口：取下回调并带结果调用。
+func (e *Engine) resolveGroupOp(msg groupOpResultMsg) {
+	e.groupOpMu.Lock()
+	done, ok := e.groupOpWait[msg.ReqID]
+	if ok {
+		delete(e.groupOpWait, msg.ReqID)
+	}
+	e.groupOpMu.Unlock()
+	if ok && done != nil {
+		done(msg.OK, msg.Reason)
+	}
+}
+
+// applyGroupOp 处理一条群操作：本机是主节点时盖章并广播，返回权威群资料与拒绝原因。
+//
+// from 为 nil 表示本机自己发起的（主节点本地处理）；非 nil 时会按 ReqID 回执，
+// 让发起方知道这次操作到底成没成。
+func (e *Engine) applyGroupOp(op groupOpMsg, from *peerConn) (Group, string) {
 	if e.deps.Handler == nil || !e.isLeader() {
-		return
+		return Group{}, ""
 	}
 	group := e.deps.Handler.HandleGroupOp(op)
+	reason := ""
 	if group.ID == "" {
-		return
+		if reasoner, ok := e.deps.Handler.(GroupOpReasoner); ok {
+			reason = reasoner.GroupOpRejectReason(op)
+		}
+	} else {
+		e.publishGroup(group)
 	}
-	e.publishGroup(group)
+	if from != nil && op.ReqID != "" {
+		_ = from.send(frameGroupOpResult, groupOpResultMsg{
+			ReqID:   op.ReqID,
+			GroupID: op.Group.ID,
+			Op:      op.Op,
+			OK:      group.ID != "",
+			Reason:  reason,
+		})
+	}
+	return group, reason
 }
 
 // publishGroup 把主节点盖章后的群资料推给所有在线节点（发送方也收，覆盖乐观版本）。

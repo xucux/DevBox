@@ -200,6 +200,8 @@ func Boot(o Options) error {
 	lanchatFeature := lanchat.New(lanchat.Deps{
 		I18n:         i18n,
 		Notes:        noteSource,
+		Bots:         func() []core.AIBot { return append([]core.AIBot(nil), o.Config.AIChat.Bots...) },
+		AppVersion:   o.Version,
 		Paths:        o.Paths,
 		DB:           lanchatDB,
 		Log:          o.Logger,

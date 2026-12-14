@@ -7,6 +7,7 @@ import (
 
 	"github.com/vivaui/viva/ui"
 
+	"github.com/xucux/devbox/internal/core"
 	"github.com/xucux/devbox/internal/core/handoff"
 	"github.com/xucux/devbox/internal/platform/clip"
 )
@@ -224,6 +225,7 @@ func (f *Feature) HandleGroupOp(op groupOpMsg) Group {
 		if !exists || !group.HasMember(op.Actor) {
 			return Group{}
 		}
+		added := 0
 		for _, bot := range op.Group.Bots {
 			bot.Owner = strings.TrimSpace(bot.Owner)
 			if bot.ID == "" || bot.Owner != op.Actor || group.HasBot(bot.ID) {
@@ -231,12 +233,18 @@ func (f *Feature) HandleGroupOp(op groupOpMsg) Group {
 			}
 			bot.Triggers = cleanTriggerList(bot.Triggers)
 			group.Bots = append(group.Bots, bot)
+			added++
+		}
+		// 一条都没加进来 = 权限不满足或已经邀请过：返回空群让调用方知道没生效。
+		if added == 0 {
+			return Group{}
 		}
 	case GroupOpUpdateBot:
 		// 改名/换头像/改本群触发方式：只有机器人主人能改，且机器人必须已在群里。
 		if !exists {
 			return Group{}
 		}
+		updated := 0
 		for _, patch := range op.Group.Bots {
 			index := -1
 			for i, bot := range group.Bots {
@@ -255,12 +263,17 @@ func (f *Feature) HandleGroupOp(op groupOpMsg) Group {
 				group.Bots[index].Avatar = avatar
 			}
 			group.Bots[index].Triggers = cleanTriggerList(patch.Triggers)
+			updated++
+		}
+		if updated == 0 {
+			return Group{}
 		}
 	case GroupOpKickBot:
 		// 群主可以移除任何机器人；主人可以撤回自己的机器人。
 		if !exists {
 			return Group{}
 		}
+		removed := 0
 		for _, target := range op.Group.Bots {
 			index := -1
 			for i, bot := range group.Bots {
@@ -276,6 +289,10 @@ func (f *Feature) HandleGroupOp(op groupOpMsg) Group {
 				continue
 			}
 			group.Bots = append(group.Bots[:index], group.Bots[index+1:]...)
+			removed++
+		}
+		if removed == 0 {
+			return Group{}
 		}
 	default:
 		return Group{}
@@ -445,6 +462,8 @@ func (f *Feature) reloadChat() {
 	}
 	f.conversations = conversations
 	f.convAvatars = nil
+	// 机器人头像快照跟着群资料一起刷：消息行、成员行、@ 候选每帧都读它。
+	f.refreshBotAvatars()
 	// 成员/备注可能变了：@ 渲染用的昵称表跟着失效。
 	f.mentionCache = nil
 	totalUnread := 0
@@ -526,6 +545,10 @@ func (f *Feature) selectConversation(convID string) {
 	f.activeConv = convID
 	f.replyTo = nil
 	f.resetMention()
+	// 进入群会话时顺手对齐一次机器人快照（改名/换头像后其他成员看到的才是新的）。
+	if group, ok := f.groupForConv(convID); ok {
+		f.alignBotRefs(group)
+	}
 	// 选区偏移只对当时的正文有意义：换会话就丢掉，下一次 Ctrl+C 别复制到别人的话。
 	f.msgSelects = nil
 	// 上一条会话没播完的祝福动画也一起清掉，别在新会话里飘。
@@ -946,7 +969,7 @@ func (f *Feature) createGroup() {
 		return
 	}
 	if engine := f.currentEngine(); engine != nil {
-		engine.SendGroupOp(groupOpMsg{Op: GroupOpCreate, Actor: f.ident.NodeID, Group: group})
+		engine.SendGroupOp(groupOpMsg{Op: GroupOpCreate, Actor: f.ident.NodeID, Group: group}, nil)
 	}
 	f.groupCreating = false
 	f.groupName = ""
@@ -994,7 +1017,7 @@ func (f *Feature) inviteMembers() {
 			Op:    GroupOpInvite,
 			Actor: f.ident.NodeID,
 			Group: Group{ID: group.ID, Members: added},
-		})
+		}, nil)
 	}
 	f.invitePicks = nil
 	f.reloadChat()
@@ -1015,7 +1038,7 @@ func (f *Feature) leaveGroup() {
 		return
 	}
 	if engine := f.currentEngine(); engine != nil {
-		engine.SendGroupOp(groupOpMsg{Op: GroupOpLeave, Actor: f.ident.NodeID, Group: Group{ID: group.ID}})
+		engine.SendGroupOp(groupOpMsg{Op: GroupOpLeave, Actor: f.ident.NodeID, Group: Group{ID: group.ID}}, nil)
 	}
 	f.activeConv = ""
 	f.messages = nil
@@ -1038,9 +1061,15 @@ func (f *Feature) logWarn(op string, err error) {
 //
 // 与建群/邀请同一套路：本机先改本地副本让界面立刻响应，主节点返回的
 // 权威版本随后覆盖；失败时 error 写进群设置弹窗。
+//
+// 主节点的处理结果会异步回来（见 Engine.SendGroupOp）：失败时把原因写进
+// groupErr 并回滚本机的乐观改动，让「点了没反应」变成一条看得见的错误。
 func (f *Feature) submitGroupOp(group Group, op string, payload Group) bool {
 	group.Rev = time.Now().UnixMilli()
 	group.UpdatedAt = time.Now()
+	// 乐观改动前的旧资料：主节点拒绝时用它回滚，否则界面上会留下一个
+	// 「看起来加进去了、实际主节点没认」的假状态。
+	before, hadBefore := f.groupForConv(GroupConvID(group.ID))
 	if err := f.applyGroup(group, true); err != nil {
 		f.groupErr = err.Error()
 		f.invalidate()
@@ -1048,12 +1077,143 @@ func (f *Feature) submitGroupOp(group Group, op string, payload Group) bool {
 	}
 	if engine := f.currentEngine(); engine != nil {
 		payload.ID = group.ID
-		engine.SendGroupOp(groupOpMsg{Op: op, Actor: f.ident.NodeID, Group: payload})
+		engine.SendGroupOp(groupOpMsg{Op: op, Actor: f.ident.NodeID, Group: payload},
+			func(ok bool, reason string) {
+				f.post(func() { f.onGroupOpResult(group.ID, op, before, hadBefore, ok, reason) })
+			})
 	}
 	f.groupErr = ""
 	f.reloadChat()
 	f.invalidate()
 	return true
+}
+
+// onGroupOpResult 处理主节点的群操作回执（在窗口线程执行）。
+func (f *Feature) onGroupOpResult(groupID, op string, before Group, hadBefore, ok bool, reason string) {
+	if ok {
+		return
+	}
+	// 回滚本机的乐观改动：主节点没认，本机就不该保留这份资料。
+	if hadBefore {
+		if err := f.applyGroup(before, false); err != nil {
+			f.logWarn("回滚群资料", err)
+		}
+	}
+	text := f.deps.I18n.T("lanchat.group.opNoResponse")
+	if reason != "" {
+		text = reason
+	}
+	if f.groupDialogConv == GroupConvID(groupID) {
+		f.groupErr = text
+	}
+	// 机器人相关的失败也要能在页面上看到（成员弹窗之外的入口同样适用）。
+	f.toaster.Show(text, "", ui.ToastError)
+	f.reloadChat()
+	f.invalidate()
+}
+
+// alignBotRefs 让群资料里的机器人快照跟本机的机器人配置对齐。
+//
+// 机器人的名字/头像在 AI 助手页改掉后，群资料里还是旧快照（其他成员看到旧名字）。
+// 由主人本机在「打开该群」时比对一次，不一致就发一条 updateBot 对齐——不需要
+// aichat 反过来调 lanchat，也就不会踩 feature 互 import 的禁区（计划 §4.5）。
+//
+// 只对齐自己创建的机器人；同一个群每次会话只尝试一次（botAlignTried），
+// 避免主节点一直拒绝时每帧都发一遍。
+func (f *Feature) alignBotRefs(group Group) {
+	if len(group.Bots) == 0 || f.deps.Bots == nil {
+		return
+	}
+	owned := make(map[string]core.AIBot, len(group.Bots))
+	for _, bot := range f.myBots() {
+		owned[bot.ID] = bot
+	}
+	if len(owned) == 0 {
+		return
+	}
+	if f.botAlignTried == nil {
+		f.botAlignTried = map[string]bool{}
+	}
+	for _, ref := range group.Bots {
+		if ref.Owner != f.ident.NodeID {
+			continue
+		}
+		bot, ok := owned[ref.ID]
+		if !ok {
+			continue
+		}
+		name := strings.TrimSpace(bot.Name)
+		avatar := strings.TrimSpace(bot.Avatar)
+		if (name == "" || name == ref.Name) && avatar == ref.Avatar {
+			continue
+		}
+		key := group.ID + "/" + ref.ID
+		if f.botAlignTried[key] {
+			continue
+		}
+		f.botAlignTried[key] = true
+		patch := BotRef{ID: ref.ID, Name: name, Avatar: avatar, Triggers: ref.Triggers}
+		payload := Group{ID: group.ID, Bots: []BotRef{patch}}
+		if engine := f.currentEngine(); engine != nil {
+			engine.SendGroupOp(groupOpMsg{Op: GroupOpUpdateBot, Actor: f.ident.NodeID, Group: payload}, nil)
+		}
+	}
+}
+
+// GroupOpRejectReason 给出群操作被拒的原因（主节点调用，随回执发给发起方）。
+//
+// 只在 HandleGroupOp 返回空群时被问：这里不重复整套权限校验，只挑出用户
+// 最容易撞上的几种情况说清楚，剩下的给一句通用提示。
+func (f *Feature) GroupOpRejectReason(op groupOpMsg) string {
+	i18n := f.deps.I18n
+	group, ok, err := f.chat.Group(op.Group.ID)
+	if err != nil || !ok {
+		return i18n.T("lanchat.group.opNoGroup")
+	}
+	switch op.Op {
+	case GroupOpInviteBot:
+		if !group.HasMember(op.Actor) {
+			return i18n.T("lanchat.group.opNotMember")
+		}
+		for _, bot := range op.Group.Bots {
+			if bot.ID == "" {
+				continue
+			}
+			if bot.Owner != op.Actor {
+				return i18n.T("lanchat.bot.notOwner")
+			}
+			if group.HasBot(bot.ID) {
+				return i18n.T("lanchat.bot.alreadyInGroup")
+			}
+		}
+	case GroupOpUpdateBot:
+		if !group.HasMember(op.Actor) {
+			return i18n.T("lanchat.group.opNotMember")
+		}
+		for _, patch := range op.Group.Bots {
+			ref, exists := group.Bot(patch.ID)
+			if !exists {
+				return i18n.T("lanchat.bot.notInGroup")
+			}
+			if ref.Owner != op.Actor {
+				return i18n.T("lanchat.bot.notOwner")
+			}
+		}
+	case GroupOpKickBot:
+		if !group.HasMember(op.Actor) {
+			return i18n.T("lanchat.group.opNotMember")
+		}
+		for _, target := range op.Group.Bots {
+			ref, exists := group.Bot(target.ID)
+			if !exists {
+				return i18n.T("lanchat.bot.notInGroup")
+			}
+			if !group.IsOwner(op.Actor) && ref.Owner != op.Actor {
+				return i18n.T("lanchat.bot.notOwner")
+			}
+		}
+	}
+	return i18n.T("lanchat.group.opRejected")
 }
 
 // renameGroup 群主修改群名称。
@@ -1282,4 +1442,141 @@ func (f *Feature) favoriteMessage(msg Message) {
 	}
 	f.noticeText = f.deps.I18n.T("lanchat.favoriteDone")
 	f.invalidate()
+}
+
+// ---------- 机器人成员 ----------
+
+// inviteBot 把「我创建的」机器人拉进群：本机先落库让界面立刻响应，再交主节点盖章。
+//
+// 权限在两头都查：这里只允许自己创建的（需求原文），主节点 HandleGroupOp 再校验一次
+// bot.Owner == op.Actor——否则改个客户端就能把别人的机器人塞进群。
+func (f *Feature) inviteBot(bot core.AIBot) {
+	convID := f.activeConv
+	if f.groupDialogConv != "" {
+		convID = f.groupDialogConv
+	}
+	group, ok := f.groupForConv(convID)
+	if !ok || group.Disbanded {
+		return
+	}
+	if group.HasBot(bot.ID) {
+		return
+	}
+	// UI 已经把按钮置灰了，这里再兜一层：直接改界面状态/快捷键也要拦住。
+	if gate := f.botGroupGate(group); !gate.ok {
+		reason := f.deps.I18n.Tf("lanchat.bot.leaderTooOld", "name", gate.label, "version", botGroupMinVersion)
+		if gate.unknown {
+			reason = f.deps.I18n.T("lanchat.bot.leaderUnknown")
+		}
+		f.groupErr = reason
+		f.toaster.Show(f.deps.I18n.T("lanchat.bot.leaderTooOldShort"), "", ui.ToastError)
+		f.invalidate()
+		return
+	}
+	ref := BotRef{
+		ID:     bot.ID,
+		Name:   bot.Name,
+		Avatar: bot.Avatar,
+		Owner:  f.ident.NodeID,
+	}
+	group.Bots = append(group.Bots, ref)
+	if !f.submitGroupOp(group, GroupOpInviteBot, Group{ID: group.ID, Bots: []BotRef{ref}}) {
+		return
+	}
+	f.toaster.Show(f.deps.I18n.Tf("lanchat.bot.invited", "name", bot.Name), "", ui.ToastSuccess)
+}
+
+// setBotTriggers 改本群的触发方式覆盖；空 = 跟随机器人默认。
+func (f *Feature) setBotTriggers(botID string, triggers []string) {
+	convID := f.groupDialogConv
+	if convID == "" {
+		convID = f.activeConv
+	}
+	group, ok := f.groupForConv(convID)
+	if !ok {
+		return
+	}
+	index := -1
+	for i, ref := range group.Bots {
+		if ref.ID == botID {
+			index = i
+			break
+		}
+	}
+	if index < 0 || group.Bots[index].Owner != f.ident.NodeID {
+		f.groupErr = f.deps.I18n.T("lanchat.bot.notOwner")
+		f.invalidate()
+		return
+	}
+	if gate := f.botGroupGate(group); !gate.ok {
+		if gate.unknown {
+			f.groupErr = f.deps.I18n.T("lanchat.bot.leaderUnknown")
+		} else {
+			f.groupErr = f.deps.I18n.Tf("lanchat.bot.leaderTooOld", "name", gate.label, "version", botGroupMinVersion)
+		}
+		f.invalidate()
+		return
+	}
+	group.Bots[index].Triggers = triggers
+	patch := BotRef{ID: botID, Name: group.Bots[index].Name, Avatar: group.Bots[index].Avatar, Triggers: triggers}
+	if !f.submitGroupOp(group, GroupOpUpdateBot, Group{ID: group.ID, Bots: []BotRef{patch}}) {
+		return
+	}
+	f.botRuleOpen = false
+	f.toaster.Show(f.deps.I18n.T("lanchat.bot.ruleSaved"), "", ui.ToastSuccess)
+}
+
+// kickBot 移除机器人：群主或创建者。
+func (f *Feature) kickBot(botID, name string) {
+	convID := f.groupDialogConv
+	if convID == "" {
+		convID = f.activeConv
+	}
+	group, ok := f.groupForConv(convID)
+	if !ok {
+		return
+	}
+	ref, exists := group.Bot(botID)
+	if !exists {
+		return
+	}
+	if !group.IsOwner(f.ident.NodeID) && ref.Owner != f.ident.NodeID {
+		f.groupErr = f.deps.I18n.T("lanchat.bot.notOwner")
+		f.invalidate()
+		return
+	}
+	bots := make([]BotRef, 0, len(group.Bots))
+	for _, item := range group.Bots {
+		if item.ID != botID {
+			bots = append(bots, item)
+		}
+	}
+	group.Bots = bots
+	if !f.submitGroupOp(group, GroupOpKickBot, Group{ID: group.ID, Bots: []BotRef{{ID: botID}}}) {
+		return
+	}
+	f.botKickConfirm = ""
+	f.toaster.Show(f.deps.I18n.Tf("lanchat.bot.removed", "name", name), "", ui.ToastSuccess)
+}
+
+// refreshBotAvatars 缓存「机器人 ID → 头像字符」。
+//
+// 头像/成员行每帧都要画，不能为了一个 emoji 去查库：这里在消息重载时整体刷一次。
+func (f *Feature) refreshBotAvatars() {
+	if f.chat == nil {
+		return
+	}
+	groups, err := f.chat.Groups()
+	if err != nil {
+		return
+	}
+	avatars := make(map[string]string, len(groups))
+	for _, group := range groups {
+		for _, bot := range group.Bots {
+			if avatar := strings.TrimSpace(bot.Avatar); avatar != "" {
+				avatars[bot.ID] = avatar
+			}
+		}
+	}
+	f.botAvatars = avatars
 }
