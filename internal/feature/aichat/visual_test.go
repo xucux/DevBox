@@ -83,6 +83,18 @@ func TestRenderAIChatPages(t *testing.T) {
 	}
 
 	feature.tab = tabChat
+	// 一屏里同时看「用户提问 + 工具调用卡 + 助手正文」，这是 P2 最主要的观感。
+	feature.messages = []Message{
+		{ID: "m1", Role: roleUser, Content: "帮我读一下 D:////a.txt"},
+		{ID: "m2", Role: roleAssistant, Content: "文件里是 hello。", Calls: []ToolActivity{{
+			ID: "c1", Name: "read_file", Server: "本地文件",
+			Args:    `{"path":"D:////a.txt"}`,
+			Text:    "hello",
+			State:   CallDone,
+			Elapsed: 182 * time.Millisecond,
+		}}},
+	}
+	feature.resetMessageList()
 	if err := session.Frame(); err != nil {
 		t.Fatal(err)
 	}
@@ -91,6 +103,21 @@ func TestRenderAIChatPages(t *testing.T) {
 	}
 	if !session.HasText("发送") {
 		t.Fatal("聊天页未渲染")
+	}
+	if !session.HasText("read_file") || !session.HasText("完成 182ms") {
+		t.Fatal("工具调用卡未渲染")
+	}
+
+	dir := filepath.Join("..", "..", "..", "build")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// 聊天页（含工具调用卡）先落一张：这是 P2 的主场景。
+	if img, err := session.Image(); err == nil {
+		if file, err := os.Create(filepath.Join(dir, "aichat-chat.png")); err == nil {
+			_ = png.Encode(file, img)
+			_ = file.Close()
+		}
 	}
 
 	feature.tab = tabMCP
@@ -107,10 +134,6 @@ func TestRenderAIChatPages(t *testing.T) {
 		t.Fatal("工具清单未渲染")
 	}
 
-	dir := filepath.Join("..", "..", "..", "build")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	img, err := session.Image()
 	if err != nil {
 		t.Fatal(err)

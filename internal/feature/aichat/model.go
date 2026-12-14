@@ -36,10 +36,31 @@ type Message struct {
 	ID      string
 	Role    string
 	Content string
+	// Calls 是这一条回复里发生过的工具调用（按发生顺序），界面上画成调用卡。
+	Calls []ToolActivity
 	// Error 表示这条助手消息是一次失败；Stopped 表示用户中途停止。
 	Error   bool
 	Stopped bool
 	At      time.Time
+}
+
+// 工具调用的展示状态。
+const (
+	CallRunning = "running"
+	CallDone    = "done"
+	CallFailed  = "failed"
+	CallRefused = "refused"
+)
+
+// ToolActivity 是一次工具调用在界面上的快照。
+type ToolActivity struct {
+	ID      string
+	Name    string
+	Server  string
+	Args    string
+	Text    string
+	State   string
+	Elapsed time.Duration
 }
 
 // findServer 按 ID 找 MCP 服务器，返回下标；找不到返回 -1。

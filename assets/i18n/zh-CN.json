@@ -1989,5 +1989,11 @@
   "aichat.mcp.importDo": "导入",
   "aichat.mcp.importDone": "已导入 {n} 个服务器",
   "aichat.mcp.importSkipped": "跳过 {n} 个（stdio 或缺少地址）",
-  "aichat.mcp.importSkippedOnly": "没有可导入的服务器（跳过 {n} 个）。"
+  "aichat.mcp.importSkippedOnly": "没有可导入的服务器（跳过 {n} 个）。",
+  "aichat.chat.toolsOn": "{n} 个 MCP 工具",
+  "aichat.chat.call.running": "执行中…",
+  "aichat.chat.call.done": "完成 {ms}ms",
+  "aichat.chat.call.failed": "失败",
+  "aichat.chat.call.refused": "已拒绝",
+  "aichat.chat.roundsExceeded": "（已到工具调用上限，先停在这里。继续追问可以接着做。）"
 }

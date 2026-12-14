@@ -487,6 +487,16 @@ func (f *Feature) resolveMCPHeaders(rawURL, text string) []core.MCPHeader {
 	return out
 }
 
+// mcpHeadersFor 给执行器用：把配置里的凭据头补回密钥链里的真值。
+func (f *Feature) mcpHeadersFor(server core.MCPServer) []mcpkit.Header {
+	headers := f.sendMCPHeaders(server.URL, server.Headers)
+	out := make([]mcpkit.Header, 0, len(headers))
+	for _, header := range headers {
+		out = append(out, mcpkit.Header{Name: header.Name, Value: header.Value})
+	}
+	return out
+}
+
 // sendMCPHeaders 在真正发起连接前，把凭据头的值从密钥链补回来。
 func (f *Feature) sendMCPHeaders(rawURL string, headers []core.MCPHeader) []core.MCPHeader {
 	if len(headers) == 0 {

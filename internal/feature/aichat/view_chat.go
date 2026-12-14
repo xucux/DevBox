@@ -4,7 +4,6 @@ import (
 	"context"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/vivaui/viva/ui"
@@ -87,7 +86,11 @@ func (f *Feature) chatView(c ui.C) {
 		ui.TextArea(c, &f.input, i18n.T("aichat.chat.input"), i18n.T("aichat.chat.placeholder")).
 			FillWidth().Height(86)
 		ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-			ui.Text(c, i18n.Tf("aichat.chat.modelHint", "provider", p.Name)).FontSize(10).Muted().Grow(1).Ellipsis()
+			hint := i18n.Tf("aichat.chat.modelHint", "provider", p.Name)
+			if n := aiagent.CountTools(cfg.MCP.Servers, f.deps.Catalog); n > 0 && !cfg.AIChat.MCPDisabled {
+				hint += " · " + i18n.Tf("aichat.chat.toolsOn", "n", strconv.Itoa(n))
+			}
+			ui.Text(c, hint).FontSize(10).Muted().Grow(1).Ellipsis()
 			if f.sending {
 				ui.Spinner(c)
 			}
@@ -147,6 +150,7 @@ func (f *Feature) messageRow(row ui.ListRow) {
 				role = i18n.T("aichat.chat.role.user")
 			}
 			ui.Text(row.C, role).FontSize(10).Muted()
+			f.toolCallRows(row.C, msg)
 			if msg.Role == roleAssistant && !msg.Error {
 				f.markdownRow(row.C, msg)
 			} else {
@@ -185,7 +189,7 @@ func (f *Feature) markdownRow(c ui.C, msg Message) {
 	})
 }
 
-// sendChat 发起一次聊天请求。
+// sendChat 发起一次聊天请求：带工具时走「模型→工具→模型」循环。
 func (f *Feature) sendChat() {
 	text := strings.TrimSpace(f.input)
 	if text == "" || f.sending {
@@ -226,33 +230,21 @@ func (f *Feature) sendChat() {
 	f.persistChatPrefs()
 	f.invalidate()
 
-	req := aiagent.ChatRequest{
+	toolset, executor := f.chatTools(p)
+	req := aiagent.RunRequest{
 		Provider:    p,
 		APIKey:      key,
 		Model:       m.ID,
 		Messages:    history,
+		Toolset:     toolset,
 		Temperature: temp,
 		Stream:      f.mode == core.AIChatModeSSE,
+		MaxRounds:   f.deps.Cfg.AIChat.MCPMaxRounds,
+		Executor:    executor,
+		Hooks:       f.chatHooks(run, assistMsg.ID),
 	}
 	go func() {
-		var (
-			mu      sync.Mutex
-			buf     strings.Builder
-			last    time.Time
-			partial string
-		)
-		onDelta := func(delta string) {
-			mu.Lock()
-			buf.WriteString(delta)
-			partial = buf.String()
-			mu.Unlock()
-			if time.Since(last) < 40*time.Millisecond {
-				return
-			}
-			last = time.Now()
-			f.post(func() { f.updateMessage(run, assistMsg.ID, partial, false, false) })
-		}
-		result, chatErr := aiagent.Chat(ctx, f.client(), req, onDelta)
+		result, chatErr := aiagent.Run(ctx, f.client(), req)
 		f.post(func() {
 			if run != f.runID {
 				return
@@ -260,12 +252,17 @@ func (f *Feature) sendChat() {
 			f.sending = false
 			switch {
 			case chatErr == nil:
-				f.updateMessage(run, assistMsg.ID, result, false, false)
-			case ctx.Err() == context.Canceled:
-				if strings.TrimSpace(result) == "" {
-					result = f.deps.I18n.T("aichat.chat.stoppedEmpty")
+				content := result.Text
+				if result.Exceeded {
+					content = joinHint(content, f.deps.I18n.T("aichat.chat.roundsExceeded"))
 				}
-				f.updateMessage(run, assistMsg.ID, result, false, true)
+				f.updateMessage(run, assistMsg.ID, content, false, false)
+			case ctx.Err() == context.Canceled:
+				content := result.Text
+				if strings.TrimSpace(content) == "" {
+					content = f.deps.I18n.T("aichat.chat.stoppedEmpty")
+				}
+				f.updateMessage(run, assistMsg.ID, content, false, true)
 			default:
 				text := kit.Humanize(chatErr)
 				f.updateMessage(run, assistMsg.ID, text, true, false)
@@ -275,6 +272,217 @@ func (f *Feature) sendChat() {
 			f.invalidate()
 		})
 	}()
+}
+
+// joinHint 把提示追加到正文末尾（正文为空时只给提示）。
+func joinHint(content, hint string) string {
+	if strings.TrimSpace(content) == "" {
+		return hint
+	}
+	return content + "\n\n" + hint
+}
+
+// chatTools 按配置准备这次请求的工具集与执行器。
+//
+// 不带工具的情况都要给出「为什么没带」的可见理由，否则用户只会觉得功能坏了：
+// 没启用服务器、供应商是 custom、或者用户关了开关。
+func (f *Feature) chatTools(p core.AIProvider) (aiagent.Toolset, aiagent.ToolExecutor) {
+	cfg := f.deps.Cfg
+	if cfg == nil || cfg.AIChat.MCPDisabled || f.deps.Catalog == nil {
+		return aiagent.Toolset{}, nil
+	}
+	if p.Type != core.AIProtocolOpenAI && p.Type != core.AIProtocolAnthropic {
+		return aiagent.Toolset{}, nil
+	}
+	set := aiagent.BuildToolset(cfg.MCP.Servers, f.deps.Catalog)
+	if set.Len() == 0 {
+		return set, nil
+	}
+	return set, aiagent.NewMCPExecutor(cfg.MCP.Servers, f.mcpHeadersFor, f.deps.AppVersion, nil)
+}
+
+// chatHooks 把循环里的回调转成消息上的调用卡更新。
+func (f *Feature) chatHooks(run int64, messageID string) aiagent.RunHooks {
+	return aiagent.RunHooks{
+		OnText: func(delta string) {
+			// 文本增量仍旧按节流回写，避免每 5 个字一次 Post。
+			f.post(func() {
+				if run != f.runID {
+					return
+				}
+				f.appendMessageText(messageID, delta)
+				f.invalidate()
+			})
+		},
+		OnToolStart: func(call aiagent.ToolCall, tool aiagent.MCPTool) {
+			f.post(func() {
+				if run != f.runID {
+					return
+				}
+				f.upsertCall(messageID, ToolActivity{
+					ID:     call.ID,
+					Name:   tool.Tool.Name,
+					Server: tool.ServerName,
+					Args:   string(call.Arguments),
+					State:  CallRunning,
+				})
+				f.invalidate()
+			})
+		},
+		OnToolEnd: func(record aiagent.CallRecord) {
+			f.post(func() {
+				if run != f.runID {
+					return
+				}
+				state := CallDone
+				switch {
+				case record.Rejected:
+					state = CallRefused
+				case record.IsError || record.Err != "":
+					state = CallFailed
+				}
+				text := record.Text
+				if record.Err != "" {
+					text = record.Err
+				}
+				f.upsertCall(messageID, ToolActivity{
+					ID:      record.Call.ID,
+					Name:    record.Tool.Tool.Name,
+					Server:  record.Tool.ServerName,
+					Args:    string(record.Call.Arguments),
+					Text:    text,
+					State:   state,
+					Elapsed: record.Elapsed,
+				})
+				f.invalidate()
+			})
+		},
+	}
+}
+
+// appendMessageText 追加一段助手正文。
+func (f *Feature) appendMessageText(id, delta string) {
+	for i := range f.messages {
+		if f.messages[i].ID == id {
+			f.messages[i].Content += delta
+			return
+		}
+	}
+}
+
+// upsertCall 按调用 ID 新增或更新一条调用卡。
+func (f *Feature) upsertCall(messageID string, activity ToolActivity) {
+	for i := range f.messages {
+		if f.messages[i].ID != messageID {
+			continue
+		}
+		for j := range f.messages[i].Calls {
+			if f.messages[i].Calls[j].ID != activity.ID {
+				continue
+			}
+			// 只覆盖非空字段：OnToolEnd 会带上完整信息，中途的更新不该把参数冲掉。
+			current := f.messages[i].Calls[j]
+			if activity.Name != "" {
+				current.Name = activity.Name
+			}
+			if activity.Server != "" {
+				current.Server = activity.Server
+			}
+			if activity.Args != "" {
+				current.Args = activity.Args
+			}
+			if activity.Text != "" {
+				current.Text = activity.Text
+			}
+			if activity.State != "" {
+				current.State = activity.State
+			}
+			if activity.Elapsed > 0 {
+				current.Elapsed = activity.Elapsed
+			}
+			f.messages[i].Calls[j] = current
+			return
+		}
+		if activity.ID == "" {
+			return
+		}
+		f.messages[i].Calls = append(f.messages[i].Calls, activity)
+		return
+	}
+}
+
+// toolCallRows 在气泡里画工具调用卡：一行标题 + 一行参数/结果摘要。
+func (f *Feature) toolCallRows(c ui.C, msg Message) {
+	if len(msg.Calls) == 0 {
+		return
+	}
+	i18n := f.deps.I18n
+	theme := c.Theme()
+	for _, call := range msg.Calls {
+		cc := c.Key("aichat.call." + call.ID)
+		icon := "🔧"
+		color := theme.Muted
+		status := i18n.T("aichat.chat.call.running")
+		switch call.State {
+		case CallDone:
+			status = i18n.Tf("aichat.chat.call.done", "ms", strconv.FormatInt(call.Elapsed.Milliseconds(), 10))
+			color = theme.Success
+		case CallFailed:
+			status = i18n.T("aichat.chat.call.failed")
+			color = theme.Danger
+		case CallRefused:
+			status = i18n.T("aichat.chat.call.refused")
+			color = theme.Warning
+		}
+		ui.Column(cc).FillWidth().Gap(2).Pad(8).Radius(6).Background(theme.Muted).Children(func() {
+			ui.Row(cc).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+				ui.Text(cc, icon).FontSize(10)
+				ui.Text(cc, call.Name).FontSize(11).Bold().Ellipsis()
+				if call.Server != "" {
+					ui.Text(cc, call.Server).FontSize(9).Muted().Ellipsis()
+				}
+				ui.Spacer(cc).Grow(1)
+				ui.Text(cc, status).FontSize(9).Color(color)
+			})
+			if args := compactOneLine(call.Args); args != "" {
+				ui.Text(cc, args).FontSize(9).Muted().Mono().Ellipsis()
+			}
+			if preview := firstLines(call.Text, 3); preview != "" {
+				ui.Text(cc, preview).FontSize(10).Muted()
+			}
+		})
+	}
+}
+
+// compactOneLine 把参数 JSON 压成一行预览。
+func compactOneLine(raw string) string {
+	text := strings.TrimSpace(raw)
+	if text == "" || text == "{}" {
+		return ""
+	}
+	text = strings.ReplaceAll(text, "\n", " ")
+	if len(text) > 120 {
+		return text[:120] + "…"
+	}
+	return text
+}
+
+// firstLines 取前 n 行做结果预览，过长时留省略号。
+func firstLines(text string, n int) string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return ""
+	}
+	lines := strings.Split(text, "\n")
+	if len(lines) > n {
+		lines = lines[:n]
+		lines = append(lines, "…")
+	}
+	out := strings.Join(lines, "\n")
+	if len(out) > 400 {
+		out = out[:400] + "…"
+	}
+	return out
 }
 
 // stopChat 取消正在生成的请求。

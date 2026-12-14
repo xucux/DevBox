@@ -334,9 +334,9 @@ type AIChatConfig struct {
 	TranslatePrompt string  `json:"translatePrompt"`
 	TranslateTarget string  `json:"translateTarget"`
 
-	// MCP 工具：启用服务器默认全量带入（需求原文「开启即全量」），ToolPick 非空时只带选中的。
-	UseMCP       bool     `json:"useMcp"`
-	ConfirmTools bool     `json:"confirmTools"`
+	// MCP 工具默认开启，所以用**反向布尔**存：旧配置缺字段时零值即「开」，
+	// 写成 UseMCP 会让所有老用户升级后工具静默消失（D-16 同类坑）。
+	MCPDisabled  bool     `json:"mcpDisabled,omitempty"`
 	MCPMaxRounds int      `json:"mcpMaxRounds"`
 	ToolPick     []string `json:"toolPick,omitempty"`
 

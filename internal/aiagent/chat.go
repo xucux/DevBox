@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/xucux/devbox/internal/core"
@@ -17,12 +18,20 @@ import (
 const (
 	RoleUser      = "user"
 	RoleAssistant = "assistant"
+	// RoleTool 是「工具执行结果」这条回填消息。OpenAI 用小写 tool；
+	// Anthropic 没有独立角色，回填时会被合并成一条 user 消息（见 anthropicMessages）。
+	RoleTool = "tool"
 )
 
 // ChatMessage 是发给供应商的一条消息。
+//
+// 纯文本对话只填 Role/Content；带工具时助手消息另带 ToolCalls，工具结果消息带 ToolCallID。
 type ChatMessage struct {
-	Role    string
-	Content string
+	Role       string
+	Content    string
+	ToolCalls  []ToolCall
+	ToolCallID string
+	IsError    bool
 }
 
 // ChatRequest 是一次对话请求。
@@ -34,17 +43,50 @@ type ChatRequest struct {
 	Temperature float64
 	Stream      bool
 	MaxTokens   int
+	// Tools 非空时请求会带上 tools 与 tool_choice:auto；custom 协议一律不带（很多网关会 400）。
+	Tools []ToolDef
+}
+
+// Turn 是模型的一次完整回复（可能是纯文本，也可能带着要调用的工具）。
+type Turn struct {
+	Text      string
+	ToolCalls []ToolCall
+}
+
+// TurnHooks 是流式过程中的回调；OnDelta 在调用方 goroutine 上执行。
+type TurnHooks struct {
+	OnDelta func(string)
 }
 
 // Chat 调用供应商并返回完整回复；流式模式下每收到一段增量就调用 onDelta。
 //
-// onDelta 在调用方 goroutine 上执行，可能不在窗口线程；调用方自行切线程。
+// 这是「无工具」的兼容入口：翻译与连接测试都走它。带工具的循环在 Run 里。
 func Chat(ctx context.Context, client *http.Client, req ChatRequest, onDelta func(string)) (string, error) {
+	req.Tools = nil
+	turn, err := runTurn(ctx, client, req, TurnHooks{OnDelta: onDelta})
+	return turn.Text, err
+}
+
+// TestConnection 用一次极短的非流式请求验证供应商可用。
+func TestConnection(ctx context.Context, client *http.Client, p core.AIProvider, key, model string) error {
+	_, err := Chat(ctx, client, ChatRequest{
+		Provider:  p,
+		APIKey:    key,
+		Model:     model,
+		Messages:  []ChatMessage{{Role: RoleUser, Content: "ping"}},
+		MaxTokens: 8,
+		Stream:    false,
+	}, nil)
+	return err
+}
+
+// runTurn 发一次请求并解析回复（含工具调用）。
+func runTurn(ctx context.Context, client *http.Client, req ChatRequest, hooks TurnHooks) (Turn, error) {
 	if strings.TrimSpace(req.Provider.BaseURL) == "" {
-		return "", fmt.Errorf("供应商未配置 Base URL")
+		return Turn{}, fmt.Errorf("供应商未配置 Base URL")
 	}
 	if strings.TrimSpace(req.Model) == "" {
-		return "", fmt.Errorf("未选择模型")
+		return Turn{}, fmt.Errorf("未选择模型")
 	}
 	if client == nil {
 		client = http.DefaultClient
@@ -53,13 +95,13 @@ func Chat(ctx context.Context, client *http.Client, req ChatRequest, onDelta fun
 	payload := buildPayload(req)
 	rawBody, err := json.Marshal(payload)
 	if err != nil {
-		return "", fmt.Errorf("序列化请求失败: %w", err)
+		return Turn{}, fmt.Errorf("序列化请求失败: %w", err)
 	}
 
 	endpoint := chatEndpoint(req.Provider)
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(rawBody))
 	if err != nil {
-		return "", fmt.Errorf("创建请求失败: %w", err)
+		return Turn{}, fmt.Errorf("创建请求失败: %w", err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "text/event-stream")
@@ -75,30 +117,17 @@ func Chat(ctx context.Context, client *http.Client, req ChatRequest, onDelta fun
 
 	resp, err := client.Do(httpReq)
 	if err != nil {
-		return "", fmt.Errorf("网络请求失败: %w", err)
+		return Turn{}, fmt.Errorf("网络请求失败: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", responseError(resp)
+		return Turn{}, responseError(resp)
 	}
 
 	if req.Stream {
-		return readStream(resp.Body, req.Provider.Type, onDelta)
+		return readStream(resp.Body, req.Provider.Type, hooks.OnDelta)
 	}
 	return readOnce(resp.Body, req.Provider.Type)
-}
-
-// TestConnection 用一次极短的非流式请求验证供应商可用。
-func TestConnection(ctx context.Context, client *http.Client, p core.AIProvider, key, model string) error {
-	_, err := Chat(ctx, client, ChatRequest{
-		Provider:  p,
-		APIKey:    key,
-		Model:     model,
-		Messages:  []ChatMessage{{Role: RoleUser, Content: "ping"}},
-		MaxTokens: 8,
-		Stream:    false,
-	}, nil)
-	return err
 }
 
 // chatEndpoint 拼接对话接口地址。
@@ -133,11 +162,21 @@ func applyAuth(req *http.Request, p core.AIProvider, key string) {
 	req.Header.Set("Authorization", "Bearer "+key)
 }
 
+// toolsSupported 报告这个协议族能不能带 tools。
+//
+// custom 不给：自建网关往往直接把未知字段拒掉；而模型看到工具却拿不到正确回填格式时，
+// 表现是「开始胡说八道」，比不带工具更难排查。
+func toolsSupported(p core.AIProvider) bool {
+	return p.Type == core.AIProtocolOpenAI || p.Type == core.AIProtocolAnthropic
+}
+
 // buildPayload 组装请求体；供应商附加 body 最后合并，允许覆盖默认字段。
 func buildPayload(req ChatRequest) map[string]any {
-	messages := make([]map[string]string, 0, len(req.Messages))
-	for _, m := range req.Messages {
-		messages = append(messages, map[string]string{"role": m.Role, "content": m.Content})
+	var messages any
+	if req.Provider.Type == core.AIProtocolAnthropic {
+		messages = anthropicMessages(req.Messages)
+	} else {
+		messages = openAIMessages(req.Messages)
 	}
 	payload := map[string]any{
 		"model":    req.Model,
@@ -156,12 +195,159 @@ func buildPayload(req ChatRequest) map[string]any {
 	} else if req.MaxTokens > 0 {
 		payload["max_tokens"] = req.MaxTokens
 	}
+	if len(req.Tools) > 0 && toolsSupported(req.Provider) {
+		if req.Provider.Type == core.AIProtocolAnthropic {
+			payload["tools"] = anthropicTools(req.Tools)
+		} else {
+			payload["tools"] = openAITools(req.Tools)
+			payload["tool_choice"] = "auto"
+		}
+	}
 	for k, v := range req.Provider.Body {
 		if strings.TrimSpace(k) != "" {
 			payload[k] = v
 		}
 	}
 	return payload
+}
+
+// openAIMessages 是最直白的一一映射：工具结果就是一条 role=tool 的消息。
+func openAIMessages(messages []ChatMessage) []map[string]any {
+	out := make([]map[string]any, 0, len(messages))
+	for _, m := range messages {
+		item := map[string]any{"role": m.Role, "content": m.Content}
+		switch m.Role {
+		case RoleAssistant:
+			if len(m.ToolCalls) > 0 {
+				calls := make([]map[string]any, 0, len(m.ToolCalls))
+				for _, call := range m.ToolCalls {
+					args := strings.TrimSpace(string(call.Arguments))
+					if args == "" {
+						args = "{}"
+					}
+					calls = append(calls, map[string]any{
+						"id":   call.ID,
+						"type": "function",
+						"function": map[string]any{
+							"name":      call.Name,
+							"arguments": args,
+						},
+					})
+				}
+				item["tool_calls"] = calls
+				if strings.TrimSpace(m.Content) == "" {
+					item["content"] = nil
+				}
+			}
+		case RoleTool:
+			item["tool_call_id"] = m.ToolCallID
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+// anthropicMessages 把同构消息转成 Anthropic 的 content block 形式。
+//
+// 两个硬约束：
+//   - 助手调工具要写成 content 里的 tool_use 块，input 是对象不是字符串；
+//   - 工具结果必须放在**一条 user 消息**里（连续的 tool 消息要合并），否则 400。
+func anthropicMessages(messages []ChatMessage) []map[string]any {
+	out := make([]map[string]any, 0, len(messages))
+	var pending []map[string]any // 待合并的 tool_result 块
+	flush := func() {
+		if len(pending) == 0 {
+			return
+		}
+		out = append(out, map[string]any{"role": "user", "content": pending})
+		pending = nil
+	}
+	for _, m := range messages {
+		switch m.Role {
+		case RoleTool:
+			block := map[string]any{
+				"type":        "tool_result",
+				"tool_use_id": m.ToolCallID,
+				"content":     []map[string]any{{"type": "text", "text": m.Content}},
+			}
+			if m.IsError {
+				block["is_error"] = true
+			}
+			pending = append(pending, block)
+		case RoleAssistant:
+			blocks := make([]map[string]any, 0, len(m.ToolCalls)+1)
+			if strings.TrimSpace(m.Content) != "" {
+				blocks = append(blocks, map[string]any{"type": "text", "text": m.Content})
+			}
+			for _, call := range m.ToolCalls {
+				blocks = append(blocks, map[string]any{
+					"type":  "tool_use",
+					"id":    call.ID,
+					"name":  call.Name,
+					"input": argumentsObject(call.Arguments),
+				})
+			}
+			flush()
+			out = append(out, map[string]any{"role": "assistant", "content": blocks})
+		default:
+			flush()
+			out = append(out, map[string]any{"role": "user", "content": m.Content})
+		}
+	}
+	flush()
+	return out
+}
+
+// argumentsObject 把模型给的参数字符串转成对象；坏 JSON 也照样发出去，
+// 让服务端给出明确的参数错误，而不是在客户端静默改写成空对象。
+func argumentsObject(raw json.RawMessage) any {
+	text := strings.TrimSpace(string(raw))
+	if text == "" {
+		return map[string]any{}
+	}
+	var value map[string]any
+	if err := json.Unmarshal([]byte(text), &value); err != nil {
+		return map[string]any{"_raw": text}
+	}
+	return value
+}
+
+// openAITools 是 OpenAI 的函数式工具声明。
+func openAITools(defs []ToolDef) []map[string]any {
+	out := make([]map[string]any, 0, len(defs))
+	for _, def := range defs {
+		out = append(out, map[string]any{
+			"type": "function",
+			"function": map[string]any{
+				"name":        def.Name,
+				"description": def.Description,
+				"parameters":  schemaObject(def.Schema),
+			},
+		})
+	}
+	return out
+}
+
+// anthropicTools 是 Anthropic 的工具声明（input_schema 而不是 parameters）。
+func anthropicTools(defs []ToolDef) []map[string]any {
+	out := make([]map[string]any, 0, len(defs))
+	for _, def := range defs {
+		out = append(out, map[string]any{
+			"name":         def.Name,
+			"description":  def.Description,
+			"input_schema": schemaObject(def.Schema),
+		})
+	}
+	return out
+}
+
+// schemaObject 把 schema 还原成对象；解析不了就给一个空 object schema。
+func schemaObject(raw json.RawMessage) any {
+	var value map[string]any
+	if err := json.Unmarshal(raw, &value); err != nil || value == nil {
+		return map[string]any{"type": "object", "properties": map[string]any{}}
+	}
+	return value
 }
 
 // responseError 把非 2xx 响应转成带服务端原文的错误。
@@ -184,40 +370,59 @@ func responseError(resp *http.Response) error {
 }
 
 // readOnce 解析非流式响应。
-func readOnce(body io.Reader, protocol string) (string, error) {
+func readOnce(body io.Reader, protocol string) (Turn, error) {
 	raw, err := io.ReadAll(io.LimitReader(body, 32<<20))
 	if err != nil {
-		return "", fmt.Errorf("读取响应失败: %w", err)
+		return Turn{}, fmt.Errorf("读取响应失败: %w", err)
 	}
 	if protocol == core.AIProtocolAnthropic {
 		var chunk struct {
 			Content []struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
+				Type  string          `json:"type"`
+				Text  string          `json:"text"`
+				ID    string          `json:"id"`
+				Name  string          `json:"name"`
+				Input json.RawMessage `json:"input"`
 			} `json:"content"`
 			Error *struct {
 				Message string `json:"message"`
 			} `json:"error"`
 		}
 		if err := json.Unmarshal(raw, &chunk); err != nil {
-			return "", fmt.Errorf("解析响应失败: %w", err)
+			return Turn{}, fmt.Errorf("解析响应失败: %w", err)
 		}
 		if chunk.Error != nil && chunk.Error.Message != "" {
-			return "", fmt.Errorf("%s", chunk.Error.Message)
+			return Turn{}, fmt.Errorf("%s", chunk.Error.Message)
 		}
-		var out strings.Builder
+		var turn Turn
+		var text strings.Builder
 		for _, part := range chunk.Content {
-			if part.Type == "text" {
-				out.WriteString(part.Text)
+			switch part.Type {
+			case "text":
+				text.WriteString(part.Text)
+			case "tool_use":
+				args := part.Input
+				if len(bytes.TrimSpace(args)) == 0 {
+					args = json.RawMessage(`{}`)
+				}
+				turn.ToolCalls = append(turn.ToolCalls, ToolCall{ID: part.ID, Name: part.Name, Arguments: args})
 			}
 		}
-		return out.String(), nil
+		turn.Text = text.String()
+		return turn, nil
 	}
 
 	var chunk struct {
 		Choices []struct {
 			Message struct {
-				Content string `json:"content"`
+				Content   string `json:"content"`
+				ToolCalls []struct {
+					ID       string `json:"id"`
+					Function struct {
+						Name      string `json:"name"`
+						Arguments string `json:"arguments"`
+					} `json:"function"`
+				} `json:"tool_calls"`
 			} `json:"message"`
 			Text string `json:"text"`
 		} `json:"choices"`
@@ -226,30 +431,40 @@ func readOnce(body io.Reader, protocol string) (string, error) {
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(raw, &chunk); err != nil {
-		return "", fmt.Errorf("解析响应失败: %w", err)
+		return Turn{}, fmt.Errorf("解析响应失败: %w", err)
 	}
 	if chunk.Error != nil && chunk.Error.Message != "" {
-		return "", fmt.Errorf("%s", chunk.Error.Message)
+		return Turn{}, fmt.Errorf("%s", chunk.Error.Message)
 	}
 	if len(chunk.Choices) == 0 {
-		return "", fmt.Errorf("响应里没有 choices")
+		return Turn{}, fmt.Errorf("响应里没有 choices")
 	}
-	if content := chunk.Choices[0].Message.Content; content != "" {
-		return content, nil
+	var turn Turn
+	choice := chunk.Choices[0]
+	turn.Text = choice.Message.Content
+	if turn.Text == "" {
+		turn.Text = choice.Text
 	}
-	return chunk.Choices[0].Text, nil
+	for _, call := range choice.Message.ToolCalls {
+		args := json.RawMessage(strings.TrimSpace(call.Function.Arguments))
+		if len(args) == 0 {
+			args = json.RawMessage(`{}`)
+		}
+		turn.ToolCalls = append(turn.ToolCalls, ToolCall{ID: call.ID, Name: call.Function.Name, Arguments: args})
+	}
+	return turn, nil
 }
 
 // readStream 逐行解析 SSE。
 //
 // 不假设 chunk 边界：bufio.Scanner 按行切分，空行结束一个事件；
 // 一个事件里多条 data 行按行拼接（SSE 规范）。
-func readStream(body io.Reader, protocol string, onDelta func(string)) (string, error) {
+func readStream(body io.Reader, protocol string, onDelta func(string)) (Turn, error) {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 64<<10), 4<<20)
 
+	state := newStreamState(protocol, onDelta)
 	var (
-		out   strings.Builder
 		event string
 		data  []string
 	)
@@ -261,7 +476,7 @@ func readStream(body io.Reader, protocol string, onDelta func(string)) (string, 
 		payload := strings.Join(data, "\n")
 		eventName := event
 		event, data = "", nil
-		return handleStreamEvent(payload, eventName, protocol, &out, onDelta)
+		return handleStreamEvent(payload, eventName, state)
 	}
 
 	for scanner.Scan() {
@@ -269,9 +484,9 @@ func readStream(body io.Reader, protocol string, onDelta func(string)) (string, 
 		if line == "" {
 			if err := emit(); err != nil {
 				if err == errStreamDone {
-					return out.String(), nil
+					return state.turn(), nil
 				}
-				return out.String(), err
+				return state.turn(), err
 			}
 			continue
 		}
@@ -291,19 +506,68 @@ func readStream(body io.Reader, protocol string, onDelta func(string)) (string, 
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return out.String(), fmt.Errorf("读取流式响应失败: %w", err)
+		return state.turn(), fmt.Errorf("读取流式响应失败: %w", err)
 	}
 	if err := emit(); err != nil && err != errStreamDone {
-		return out.String(), err
+		return state.turn(), err
 	}
-	return out.String(), nil
+	return state.turn(), nil
 }
 
 // errStreamDone 是 SSE 的结束标记（内部使用，不返回给调用方）。
 var errStreamDone = fmt.Errorf("stream done")
 
+// streamState 累积一次流式回复：正文增量 + 工具调用的分片。
+//
+// 工具调用必须按 index 累积：一个 chunk 可能只带 index 和半个 arguments，
+// 也可能一次带多个工具的片段（OpenAI 按 delta.tool_calls[].index，
+// Anthropic 按 content_block 的 index + input_json_delta）。
+type streamState struct {
+	protocol string
+	onDelta  func(string)
+	text     strings.Builder
+	order    []int
+	byIndex  map[int]*flowCall
+}
+
+// flowCall 是一个正在累积的工具调用。
+type flowCall struct {
+	call ToolCall
+	args strings.Builder
+}
+
+func newStreamState(protocol string, onDelta func(string)) *streamState {
+	return &streamState{protocol: protocol, onDelta: onDelta, byIndex: map[int]*flowCall{}}
+}
+
+// slot 按 index 取（或建）一个工具调用槽。
+func (s *streamState) slot(index int) *flowCall {
+	if call, ok := s.byIndex[index]; ok {
+		return call
+	}
+	call := &flowCall{}
+	s.byIndex[index] = call
+	s.order = append(s.order, index)
+	return call
+}
+
+// turn 汇总成一次完整回复；参数为空的调用补 {}，避免下游把空串当坏 JSON。
+func (s *streamState) turn() Turn {
+	out := Turn{Text: s.text.String()}
+	sort.Ints(s.order)
+	for _, index := range s.order {
+		call := s.byIndex[index]
+		args := strings.TrimSpace(call.args.String())
+		if args == "" {
+			args = "{}"
+		}
+		out.ToolCalls = append(out.ToolCalls, ToolCall{ID: call.call.ID, Name: call.call.Name, Arguments: json.RawMessage(args)})
+	}
+	return out
+}
+
 // handleStreamEvent 处理一个 SSE 事件。
-func handleStreamEvent(payload, event, protocol string, out *strings.Builder, onDelta func(string)) error {
+func handleStreamEvent(payload, event string, state *streamState) error {
 	payload = strings.TrimSpace(payload)
 	if payload == "" {
 		return nil
@@ -311,37 +575,77 @@ func handleStreamEvent(payload, event, protocol string, out *strings.Builder, on
 	if payload == "[DONE]" {
 		return errStreamDone
 	}
-	if protocol == core.AIProtocolAnthropic {
-		var chunk struct {
-			Type  string `json:"type"`
-			Delta struct {
-				Text string `json:"text"`
-			} `json:"delta"`
-			Error *struct {
-				Message string `json:"message"`
-			} `json:"error"`
+	if state.protocol == core.AIProtocolAnthropic {
+		return handleAnthropicEvent(payload, state)
+	}
+	return handleOpenAIEvent(payload, state)
+}
+
+// handleAnthropicEvent 处理 content_block_start / content_block_delta。
+func handleAnthropicEvent(payload string, state *streamState) error {
+	var chunk struct {
+		Type         string `json:"type"`
+		Index        int    `json:"index"`
+		ContentBlock struct {
+			Type string `json:"type"`
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"content_block"`
+		Delta struct {
+			Type        string `json:"type"`
+			Text        string `json:"text"`
+			PartialJSON string `json:"partial_json"`
+		} `json:"delta"`
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
+		return nil
+	}
+	if chunk.Error != nil && chunk.Error.Message != "" {
+		return fmt.Errorf("%s", chunk.Error.Message)
+	}
+	switch chunk.Type {
+	case "content_block_start":
+		if chunk.ContentBlock.Type == "tool_use" {
+			slot := state.slot(chunk.Index)
+			slot.call.ID = chunk.ContentBlock.ID
+			slot.call.Name = chunk.ContentBlock.Name
 		}
-		if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
-			return nil
-		}
-		if chunk.Error != nil && chunk.Error.Message != "" {
-			return fmt.Errorf("%s", chunk.Error.Message)
-		}
-		if chunk.Type == "content_block_delta" || event == "content_block_delta" {
+	case "content_block_delta":
+		switch chunk.Delta.Type {
+		case "input_json_delta":
+			if slot, ok := state.byIndex[chunk.Index]; ok {
+				slot.args.WriteString(chunk.Delta.PartialJSON)
+			}
+		default:
+			// 老版本没有 delta.type，正文直接在 delta.text 里。
 			if chunk.Delta.Text != "" {
-				out.WriteString(chunk.Delta.Text)
-				if onDelta != nil {
-					onDelta(chunk.Delta.Text)
+				state.text.WriteString(chunk.Delta.Text)
+				if state.onDelta != nil {
+					state.onDelta(chunk.Delta.Text)
 				}
 			}
 		}
-		return nil
 	}
+	return nil
+}
 
+// handleOpenAIEvent 处理 OpenAI 的 delta.content 与 delta.tool_calls。
+func handleOpenAIEvent(payload string, state *streamState) error {
 	var chunk struct {
 		Choices []struct {
 			Delta struct {
-				Content string `json:"content"`
+				Content   string `json:"content"`
+				ToolCalls []struct {
+					Index    int    `json:"index"`
+					ID       string `json:"id"`
+					Function struct {
+						Name      string `json:"name"`
+						Arguments string `json:"arguments"`
+					} `json:"function"`
+				} `json:"tool_calls"`
 			} `json:"delta"`
 		} `json:"choices"`
 		Error *struct {
@@ -358,13 +662,22 @@ func handleStreamEvent(payload, event, protocol string, out *strings.Builder, on
 	if len(chunk.Choices) == 0 {
 		return nil
 	}
-	delta := chunk.Choices[0].Delta.Content
-	if delta == "" {
-		return nil
+	delta := chunk.Choices[0].Delta
+	if delta.Content != "" {
+		state.text.WriteString(delta.Content)
+		if state.onDelta != nil {
+			state.onDelta(delta.Content)
+		}
 	}
-	out.WriteString(delta)
-	if onDelta != nil {
-		onDelta(delta)
+	for _, part := range delta.ToolCalls {
+		slot := state.slot(part.Index)
+		if part.ID != "" {
+			slot.call.ID = part.ID
+		}
+		if part.Function.Name != "" {
+			slot.call.Name = part.Function.Name
+		}
+		slot.args.WriteString(part.Function.Arguments)
 	}
 	return nil
 }

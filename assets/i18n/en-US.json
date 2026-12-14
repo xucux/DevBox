@@ -1989,5 +1989,11 @@
   "aichat.mcp.importDo": "Import",
   "aichat.mcp.importDone": "Imported {n} servers",
   "aichat.mcp.importSkipped": "Skipped {n} (stdio or missing URL)",
-  "aichat.mcp.importSkippedOnly": "Nothing to import (skipped {n})."
+  "aichat.mcp.importSkippedOnly": "Nothing to import (skipped {n}).",
+  "aichat.chat.toolsOn": "{n} MCP tools",
+  "aichat.chat.call.running": "Running…",
+  "aichat.chat.call.done": "Done in {ms}ms",
+  "aichat.chat.call.failed": "Failed",
+  "aichat.chat.call.refused": "Refused",
+  "aichat.chat.roundsExceeded": "(Hit the tool-call limit and stopped here. Ask again to continue.)"
 }
