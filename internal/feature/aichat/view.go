@@ -71,6 +71,12 @@ type Feature struct {
 	mdStates   map[string]*mdview.State
 	// reasonOpen 记录哪条消息的「思考过程」被展开；缺省即折叠（不落盘）。
 	reasonOpen map[string]bool
+	// 会话记录：sessions 是全部会话（最近更新在前），messages 是当前会话的工作副本。
+	sessions       []*ChatSession
+	sessionID      string
+	sessList       ui.ListState
+	sessDeleteOpen bool
+	sessDeleteID   string
 
 	// 快速翻译。
 	src              string
@@ -318,6 +324,8 @@ func (f *Feature) load() {
 	f.resetMCPList()
 	f.resetBotList()
 	f.resetMessageList()
+	f.resetSessionList()
+	f.loadSessionList()
 	f.checkKeys()
 }
 

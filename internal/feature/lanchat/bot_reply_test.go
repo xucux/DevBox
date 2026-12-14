@@ -200,9 +200,9 @@ func TestBotRepliesWhenMasterMentions(t *testing.T) {
 	})
 }
 
-// 主人自己的普通闲聊（没有 @）依旧不触发，防止自问自答。
-func TestBotIgnoresMasterChatter(t *testing.T) {
-	runner := &fakeBotRunner{replies: []string{"不该出现"}}
+// 主人自己的普通闲聊在「每条消息都回」下同样触发（三种入口对主人不豁免）。
+func TestBotRepliesToMasterChatter(t *testing.T) {
+	runner := &fakeBotRunner{replies: []string{"好的"}}
 	bot := triggerBot(core.BotTriggerAll)
 	feature := botE2EFeature(t, runner, bot)
 
@@ -210,10 +210,42 @@ func TestBotIgnoresMasterChatter(t *testing.T) {
 	msg.From = feature.ident.NodeID
 	feature.maybeReplyAsBots(msg)
 
-	time.Sleep(50 * time.Millisecond)
-	if takes, _ := runner.snapshot(); takes != 0 {
-		t.Fatalf("主人未 @ 的普通消息不该触发，实际 take=%d", takes)
-	}
+	waitForBots(t, func() bool {
+		messages, err := feature.chat.Messages(GroupConvID("g1"), 50)
+		if err != nil {
+			return false
+		}
+		for _, m := range messages {
+			if m.Bot != nil && m.Bot.ID == bot.ID {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// 主人提到关键词同样触发（keyword 入口）。
+func TestBotRepliesToMasterKeyword(t *testing.T) {
+	runner := &fakeBotRunner{replies: []string{"看日志"}}
+	bot := triggerBot(core.BotTriggerKeyword)
+	feature := botE2EFeature(t, runner, bot)
+
+	msg := botMsg("我这边报错了")
+	msg.From = feature.ident.NodeID
+	feature.maybeReplyAsBots(msg)
+
+	waitForBots(t, func() bool {
+		messages, err := feature.chat.Messages(GroupConvID("g1"), 50)
+		if err != nil {
+			return false
+		}
+		for _, m := range messages {
+			if m.Bot != nil && m.Bot.ID == bot.ID {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // H5（手机代发）的群消息同样要触发：主人在手机上 @ 机器人是一个意思。
@@ -264,9 +296,9 @@ func TestBotRepliesWhenH5Mentions(t *testing.T) {
 	})
 }
 
-// 手机上没 @ 的普通消息同样不触发（与桌面端同一套守卫）。
-func TestBotIgnoresH5Chatter(t *testing.T) {
-	runner := &fakeBotRunner{replies: []string{"不该出现"}}
+// 手机上的普通消息同样按判定走：「每条消息都回」时也要触发。
+func TestBotRepliesToH5Chatter(t *testing.T) {
+	runner := &fakeBotRunner{replies: []string{"好的"}}
 	bot := triggerBot(core.BotTriggerAll)
 	feature := botE2EFeature(t, runner, bot)
 	feature.setEngine(NewEngine(EngineDeps{Identity: feature.ident, Config: feature.cfg, Handler: feature}))
@@ -276,10 +308,18 @@ func TestBotIgnoresH5Chatter(t *testing.T) {
 		t.Fatalf("手机代发失败: %v", err)
 	}
 
-	time.Sleep(50 * time.Millisecond)
-	if takes, _ := runner.snapshot(); takes != 0 {
-		t.Fatalf("手机未 @ 的普通消息不该触发，实际 take=%d", takes)
-	}
+	waitForBots(t, func() bool {
+		ms, err := feature.chat.Messages(GroupConvID("g1"), 50)
+		if err != nil {
+			return false
+		}
+		for _, m := range ms {
+			if m.Bot != nil && m.Bot.ID == bot.ID {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // 机器人自己发的消息不能再次触发（防环）：否则会无限自问自答。

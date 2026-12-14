@@ -68,8 +68,6 @@ type botTriggerInput struct {
 	// Override 是群资料里对触发方式的覆盖（`Group.Bots[i].Triggers`）。
 	Override []string
 	Message  Message
-	// SelfNode 是本机 NodeID：主人自己说的话不触发自己的机器人（否则自问自答）。
-	SelfNode string
 	// Now 是判定时刻，超窗的旧消息不触发。
 	Now time.Time
 }
@@ -90,12 +88,9 @@ func botTriggers(in botTriggerInput) botTriggerResult {
 	if msg.Bot != nil {
 		return botTriggerResult{}
 	}
-	// 3. 主人自己说的话不触发自己的机器人（否则自问自答）；
-	//    但主人显式 @ 了它（结构化 Mentions 或正文 @昵称）就该回——
-	//    群里只有主人一个人时，不放开这条机器人永远没机会说话。
-	if in.SelfNode != "" && msg.From == in.SelfNode && !botMentioned(msg, in.Bot) {
-		return botTriggerResult{}
-	}
+	// 3. 主人自己的消息**不豁免**：三种触发入口（@ / 关键词 / 每条消息）
+	//    对主人同样生效；防环由第 2 条兜住——机器人的回复带 Bot 标记，
+	//    不会再触发自己，主人怎么聊都不会成环。
 	// 4. 离线回放的旧消息不回。
 	now := in.Now
 	if now.IsZero() {
@@ -346,7 +341,6 @@ func (f *Feature) maybeReplyAsBots(msg Message) {
 			Bot:      bot,
 			Override: ref.Triggers,
 			Message:  msg,
-			SelfNode: f.ident.NodeID,
 			Now:      time.Now(),
 		})
 		if !result.Hit {

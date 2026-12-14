@@ -45,59 +45,135 @@ func (f *Feature) chatView(c ui.C) {
 		f.modelID = modelIDs[0]
 	}
 
-	ui.Row(c).FillWidth().PadX(kit.PagePad).PadTop(kit.PagePad).PadBottom(6).Gap(8).Items(ui.Center).Children(func() {
-		if picker := ui.Select(c, &f.providerID, ids, f.providerLabel); picker.Changed() {
-			f.ensureChatSelection()
-			f.persistChatPrefs()
-		}
-		if len(modelIDs) == 0 {
-			ui.Text(c, i18n.T("aichat.chat.noModelShort")).FontSize(10).Muted()
-		} else if picker := ui.Select(c, &f.modelID, modelIDs, f.modelLabel); picker.Changed() {
-			f.persistChatPrefs()
-		}
-		modes := []string{core.AIChatModeSSE, core.AIChatModeHTTP}
-		if ui.Choice(c, &f.mode, modes, func(m string) string {
-			if m == core.AIChatModeHTTP {
-				return i18n.T("aichat.chat.mode.http")
+	ui.Row(c).Grow(1).FillWidth().Children(func() {
+		ui.Column(c).Width(240).FillHeight().Children(func() {
+			f.sessionPanel(c)
+		})
+		ui.Divider(c)
+		ui.Column(c).Grow(1).FillHeight().Children(func() {
+			if len(f.messages) == 0 {
+				ui.Column(c).Grow(1).FillWidth().Items(ui.Center).Children(func() {
+					ui.Text(c, i18n.T("aichat.chat.empty")).FontSize(13).Muted().Pad(24)
+				})
+			} else {
+				ui.List(c, &f.msgList, len(f.messages), func(row ui.ListRow) {
+					f.messageRow(row)
+				}).Grow(1).FillWidth()
 			}
-			return i18n.T("aichat.chat.mode.sse")
-		}).Changed() {
-			f.persistChatPrefs()
+			f.chatComposer(c, modelIDs)
+		})
+	})
+	f.sessionDialogs(c)
+
+	// Ctrl+Enter 发送、Esc 停止。
+	if ui.Shortcut(c, ui.Primary, "enter") && !f.sending {
+		f.sendChat()
+	}
+	if f.sending && ui.Shortcut(c, 0, "escape") {
+		f.stopChat()
+	}
+}
+
+// sessionPanel 是左栏会话列表：标题 + 条数/时间 + 删除，顶部「新建」。
+func (f *Feature) sessionPanel(c ui.C) {
+	i18n := f.deps.I18n
+	ui.Row(c).FillWidth().PadX(10).PadY(8).Gap(6).Items(ui.Center).Children(func() {
+		ui.Text(c, i18n.T("aichat.sess.title")).FontSize(12).Bold()
+		if n := len(f.sessions); n > 0 {
+			ui.Text(c, strconv.Itoa(n)).FontSize(10).Muted()
 		}
-		f.toolPickerButton(c)
-		ui.TextField(c, &f.tempText, i18n.T("aichat.chat.temperature"), "").Width(96)
-		if f.sending {
-			if ui.Button(c, i18n.T("aichat.chat.stop")).DestructiveOutline().Clicked() {
-				f.stopChat()
-			}
-		} else if ui.Button(c, i18n.T("aichat.chat.clear")).Outline().Clicked() {
-			f.clearChat()
+		ui.Spacer(c).Grow(1)
+		if ui.Button(c, i18n.T("aichat.sess.new")).Small().Clicked() {
+			f.newSession()
 		}
 	})
-
-	if len(f.messages) == 0 {
-		ui.Column(c).Grow(1).FillWidth().Items(ui.Center).Children(func() {
-			ui.Text(c, i18n.T("aichat.chat.empty")).FontSize(13).Muted().Pad(24)
+	ui.Divider(c)
+	if len(f.sessions) == 0 {
+		ui.Column(c).Grow(1).FillWidth().Pad(16).Children(func() {
+			ui.Wrap(c, i18n.T("aichat.sess.empty")).FontSize(12).Muted().TextCenter()
 		})
-	} else {
-		ui.List(c, &f.msgList, len(f.messages), func(row ui.ListRow) {
-			f.messageRow(row)
-		}).Grow(1).FillWidth()
+		return
 	}
+	ui.List(c, &f.sessList, len(f.sessions), func(row ui.ListRow) {
+		f.sessionRow(row)
+	}).Grow(1).FillWidth()
+	// 选中项同步只在「用户点了另一条」时发生；列表顺序在运行期不重排，下标不会漂。
+	if idx := f.sessList.Selected(); idx >= 0 && idx < len(f.sessions) {
+		if id := f.sessions[idx].ID; id != f.sessionID {
+			f.activateSession(id)
+			f.invalidate()
+		}
+	}
+}
 
+// sessionRow 是左栏的一行：标题 + 「N 条 · 时间」+ 删除。
+func (f *Feature) sessionRow(row ui.ListRow) {
+	if row.Index < 0 || row.Index >= len(f.sessions) {
+		return
+	}
+	session := f.sessions[row.Index]
+	i18n := f.deps.I18n
+	theme := row.C.Theme()
+	row.Element.PadX(10).PadY(7).Gap(6).Items(ui.Center)
+	if session.ID == f.sessionID {
+		row.Element.Background(theme.Secondary)
+	}
+	row.Element.Children(func() {
+		ui.Column(row.C).Grow(1).Gap(2).Children(func() {
+			ui.Text(row.C, f.sessionLabel(session)).FontSize(12).Bold().Ellipsis()
+			meta := i18n.Tf("aichat.sess.meta", "n", strconv.Itoa(len(session.Messages)))
+			if !session.UpdatedAt.IsZero() {
+				meta += " · " + session.UpdatedAt.Local().Format("01-02 15:04")
+			}
+			ui.Text(row.C, meta).FontSize(10).Muted().Ellipsis()
+		})
+		label := i18n.T("aichat.sess.delete")
+		if ui.Button(row.C, label).Ghost().XSmall().IconOnly().Icon(kit.IconActionDelete).
+			Tooltip(label).Clicked() {
+			id := session.ID
+			row.C.After(func() { f.askDeleteSession(id) })
+		}
+	})
+}
+
+// chatComposer 是底部输入区：工具 chips + 输入框 + 一行「选择栏 + 发送」。
+func (f *Feature) chatComposer(c ui.C, modelIDs []string) {
+	i18n := f.deps.I18n
+	cfg := f.deps.Cfg
 	ui.Column(c).FillWidth().PadX(kit.PagePad).PadY(10).Gap(8).Background(c.Theme().Muted).Children(func() {
 		f.toolChips(c)
 		ui.TextArea(c, &f.input, i18n.T("aichat.chat.input"), i18n.T("aichat.chat.placeholder")).
 			FillWidth().Height(86)
 		ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-			hint := i18n.Tf("aichat.chat.modelHint", "provider", p.Name)
-			if n := aiagent.CountTools(cfg.MCP.Servers, f.deps.Catalog); n > 0 && !cfg.AIChat.MCPDisabled {
-				hint += " · " + i18n.Tf("aichat.chat.toolsOn", "n", strconv.Itoa(n))
+			_, ids := providerLabels(cfg.AIChat.Providers)
+			if picker := ui.Select(c, &f.providerID, ids, f.providerLabel); picker.Changed() {
+				f.ensureChatSelection()
+				f.persistChatPrefs()
 			}
-			if extra := f.toolPickerHint(); extra != "" {
-				hint += " · " + extra
+			if len(modelIDs) == 0 {
+				ui.Text(c, i18n.T("aichat.chat.noModelShort")).FontSize(10).Muted()
+			} else if picker := ui.Select(c, &f.modelID, modelIDs, f.modelLabel); picker.Changed() {
+				f.persistChatPrefs()
 			}
-			ui.Text(c, hint).FontSize(10).Muted().Grow(1).Ellipsis()
+			modes := []string{core.AIChatModeSSE, core.AIChatModeHTTP}
+			if ui.Choice(c, &f.mode, modes, func(m string) string {
+				if m == core.AIChatModeHTTP {
+					return i18n.T("aichat.chat.mode.http")
+				}
+				return i18n.T("aichat.chat.mode.sse")
+			}).Changed() {
+				f.persistChatPrefs()
+			}
+			f.toolPickerButton(c)
+			ui.TextField(c, &f.tempText, i18n.T("aichat.chat.temperature"), "").Width(72)
+			if f.sending {
+				if ui.Button(c, i18n.T("aichat.chat.stop")).DestructiveOutline().Small().Clicked() {
+					f.stopChat()
+				}
+			} else if ui.Button(c, i18n.T("aichat.chat.clear")).Outline().Small().Clicked() {
+				f.clearChat()
+			}
+			ui.Spacer(c).Grow(1)
 			if f.sending {
 				ui.Spinner(c)
 			}
@@ -107,13 +183,35 @@ func (f *Feature) chatView(c ui.C) {
 			}
 		})
 	})
-	// Ctrl+Enter 发送、Esc 停止。
-	if ui.Shortcut(c, ui.Primary, "enter") && !f.sending {
-		f.sendChat()
+}
+
+// sessionDialogs 是删除会话的二次确认。
+func (f *Feature) sessionDialogs(c ui.C) {
+	if !f.sessDeleteOpen {
+		return
 	}
-	if f.sending && ui.Shortcut(c, 0, "escape") {
-		f.stopChat()
+	i18n := f.deps.I18n
+	name := i18n.T("aichat.sess.untitled")
+	if idx := f.sessionIndex(f.sessDeleteID); idx >= 0 {
+		name = f.sessionLabel(f.sessions[idx])
 	}
+	ui.Modal(c, &f.sessDeleteOpen, i18n.T("aichat.sess.deleteTitle"), ui.ModalSpec{Width: 460, Height: 200},
+		func() {
+			ui.Text(c, i18n.Tf("aichat.sess.deleteBody", "name", name)).FontSize(12)
+		},
+		func() {
+			ui.Row(c).Gap(8).Items(ui.Center).Children(func() {
+				ui.Spacer(c).Grow(1)
+				if ui.Button(c, i18n.T("common.cancel")).Outline().Clicked() {
+					f.sessDeleteOpen = false
+					f.invalidate()
+				}
+				if ui.Button(c, i18n.T("aichat.sess.delete")).Destructive().Clicked() {
+					f.sessDeleteOpen = false
+					f.deleteSession(f.sessDeleteID)
+				}
+			})
+		})
 }
 
 // providerLabel / modelLabel 是下拉框的显示名。
@@ -303,6 +401,20 @@ func (f *Feature) sendChat() {
 	now := time.Now()
 	userMsg := Message{ID: newID("m"), Role: roleUser, Content: text, At: now}
 	assistMsg := Message{ID: newID("m"), Role: roleAssistant, At: now}
+	// 先把会话准备好：没有当前会话就新建，首条用户消息顺手当标题。
+	session := f.ensureSession()
+	firstUser := true
+	for _, msg := range f.messages {
+		if msg.Role == roleUser {
+			firstUser = false
+			break
+		}
+	}
+	if firstUser {
+		if title := sessionTitleOf(text); title != "" {
+			session.Title = title
+		}
+	}
 	f.messages = append(f.messages, userMsg, assistMsg)
 	f.input = ""
 	f.sending = true
@@ -312,6 +424,8 @@ func (f *Feature) sendChat() {
 	f.cancel = cancel
 	f.msgList.ScrollToEnd()
 	f.persistChatPrefs()
+	// 立刻落盘一次：即使用户中途关窗口，提问也不会丢。
+	f.persistSession()
 	f.invalidate()
 
 	toolset, executor := f.chatTools(p)
@@ -354,6 +468,7 @@ func (f *Feature) sendChat() {
 				f.err = text
 			}
 			f.msgList.ScrollToEnd()
+			f.persistSession()
 			f.invalidate()
 		})
 	}()
@@ -577,7 +692,7 @@ func (f *Feature) stopChat() {
 	}
 }
 
-// clearChat 清空会话。
+// clearChat 清空当前会话（会话本身保留，标题不变）。
 func (f *Feature) clearChat() {
 	if f.sending {
 		f.stopChat()
@@ -586,6 +701,7 @@ func (f *Feature) clearChat() {
 	f.mdStates = map[string]*mdview.State{}
 	f.reasonOpen = map[string]bool{}
 	f.resetMessageList()
+	f.persistSession()
 	f.invalidate()
 }
 

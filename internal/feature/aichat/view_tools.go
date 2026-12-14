@@ -41,7 +41,7 @@ func (f *Feature) chatTools(p core.AIProvider) (aiagent.Toolset, aiagent.ToolExe
 	return set, aiagent.NewMCPExecutor(cfg.MCP.Servers, f.mcpHeadersFor, f.deps.AppVersion, nil)
 }
 
-// toolPickerButton 是顶栏的工具入口：显示「全部 N」或「选中 M/N」。
+// toolPickerButton 是底部操作行的工具入口：显示「全部 N」或「选中 M/N」。
 func (f *Feature) toolPickerButton(c ui.C) {
 	cfg := f.deps.Cfg
 	if cfg == nil {
@@ -57,7 +57,13 @@ func (f *Feature) toolPickerButton(c ui.C) {
 			label = f.deps.I18n.Tf("aichat.tool.all", "n", strconv.Itoa(total))
 		}
 	}
-	if ui.Button(c, label).Ghost().Small().Disabled(total == 0).Clicked() {
+	// 顶部那行提示搬到底栏后没地方写「为什么没工具」，挂到按钮的 Tooltip 上。
+	hint := f.toolPickerHint()
+	button := ui.Button(c, label).Ghost().Small()
+	if hint != "" {
+		button = button.Tooltip(hint)
+	}
+	if button.Disabled(total == 0).Clicked() {
 		f.openToolPicker(set)
 	}
 }
@@ -416,7 +422,7 @@ func sortStrings(list []string) {
 	}
 }
 
-// toolPickerHint 是聊天页底部的「为什么没工具」提示。
+// toolPickerHint 是「为什么没工具」的说明，挂到工具按钮的 Tooltip 上。
 func (f *Feature) toolPickerHint() string {
 	cfg := f.deps.Cfg
 	if cfg == nil {

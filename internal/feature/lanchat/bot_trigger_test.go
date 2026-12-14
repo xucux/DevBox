@@ -31,7 +31,6 @@ func triggerBot(triggers ...string) core.AIBot {
 // 这是 P6 最核心的一条用例：判定错了的表现是「群里突然刷屏」或「@ 了没反应」，
 // 两者都比崩溃更难排查。
 func TestBotTriggersMatrix(t *testing.T) {
-	self := "self-node"
 	cases := []struct {
 		name     string
 		triggers []string
@@ -70,7 +69,6 @@ func TestBotTriggersMatrix(t *testing.T) {
 				Bot:      triggerBot(tc.triggers...),
 				Override: tc.override,
 				Message:  tc.msg,
-				SelfNode: self,
 				Now:      time.Now(),
 			})
 			if got.Hit != tc.want {
@@ -83,12 +81,13 @@ func TestBotTriggersMatrix(t *testing.T) {
 	}
 }
 
-// 防环与边界：机器人自己、主人自己、系统消息、撤销、超窗、非文本都不该触发。
+// 防环与边界：机器人自己、系统消息、撤销、超窗、非文本都不该触发；
+// 主人的消息**不豁免**——三种入口（@ / 关键词 / 每条消息）对主人同样生效。
 func TestBotTriggersGuards(t *testing.T) {
 	self := "self-node"
 	all := triggerBot(core.BotTriggerAll)
 	base := func() botTriggerInput {
-		return botTriggerInput{Bot: all, Message: botMsg("随便聊聊"), SelfNode: self, Now: time.Now()}
+		return botTriggerInput{Bot: all, Message: botMsg("随便聊聊"), Now: time.Now()}
 	}
 
 	// 基线：应该触发。
@@ -101,26 +100,38 @@ func TestBotTriggersGuards(t *testing.T) {
 	if got := botTriggers(in); got.Hit {
 		t.Fatal("机器人自己发的消息不该触发（防环）")
 	}
-	// 主人自己发的普通消息。
+	// 主人自己发的消息：与别人一样走判定，三种入口都生效。
 	in = base()
 	in.Message.From = self
-	if got := botTriggers(in); got.Hit {
-		t.Fatal("主人自己说的（未 @）不该触发自己的机器人")
+	if got := botTriggers(in); !got.Hit || got.Reason != core.BotTriggerAll {
+		t.Fatalf("主人普通消息在「每条消息都回」下应该触发，实际 %+v", got)
 	}
-	// 主人显式 @ 了机器人：应该触发（群里只有主人时，不放开这条机器人永远没机会说话）。
+	// 主人显式 @ 了机器人（mention 触发）。
+	mention := triggerBot(core.BotTriggerMention)
 	in = base()
+	in.Bot = mention
 	in.Message.From = self
 	in.Message.Text = "@小盒 看下"
 	in.Message.Mentions = []string{"bot_1"}
-	if got := botTriggers(in); !got.Hit {
-		t.Fatal("主人显式 @ 机器人应该触发")
+	if got := botTriggers(in); !got.Hit || got.Reason != core.BotTriggerMention {
+		t.Fatalf("主人显式 @ 机器人应该触发，实际 %+v", got)
 	}
-	// 主人正文里手打 @昵称（旧客户端没有结构化字段）同样算。
+	// 主人手打 @昵称（旧客户端没有结构化字段）同样算。
 	in = base()
+	in.Bot = mention
 	in.Message.From = self
 	in.Message.Text = "@小盒 看下"
 	if got := botTriggers(in); !got.Hit {
 		t.Fatal("主人手打 @昵称也应该触发")
+	}
+	// 主人正文提到关键词（keyword 触发）。
+	keyword := triggerBot(core.BotTriggerKeyword)
+	in = base()
+	in.Bot = keyword
+	in.Message.From = self
+	in.Message.Text = "这里报错了"
+	if got := botTriggers(in); !got.Hit || got.Reason != core.BotTriggerKeyword+":报错" {
+		t.Fatalf("主人提到关键词应该触发，实际 %+v", got)
 	}
 	// 系统消息。
 	in = base()

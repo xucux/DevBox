@@ -32,20 +32,20 @@ const (
 	roleAssistant = "assistant"
 )
 
-// Message 是一条会话消息，只存在内存里（P6 不落盘）。
+// Message 是一条会话消息；随会话记录落到 aichat/sessions.jsonl（不进备份）。
 type Message struct {
-	ID      string
-	Role    string
-	Content string
-	// Reasoning 是模型返回的思考内容；气泡里默认折叠，展开才看全文。
-	// 它只用于展示：既不会随历史回填给模型，也不会进群聊正文。
-	Reasoning string
+	ID   string `json:"id"`
+	Role string `json:"role"`
+	// Content 是正文；Reasoning 是模型思考内容，界面上默认折叠。
+	// 思考只用于展示：既不会随历史回填给模型，也不会进群聊正文。
+	Content   string `json:"content"`
+	Reasoning string `json:"reasoning,omitempty"`
 	// Calls 是这一条回复里发生过的工具调用（按发生顺序），界面上画成调用卡。
-	Calls []ToolActivity
+	Calls []ToolActivity `json:"calls,omitempty"`
 	// Error 表示这条助手消息是一次失败；Stopped 表示用户中途停止。
-	Error   bool
-	Stopped bool
-	At      time.Time
+	Error   bool      `json:"error,omitempty"`
+	Stopped bool      `json:"stopped,omitempty"`
+	At      time.Time `json:"at,omitempty"`
 }
 
 // 工具调用的展示状态。
@@ -58,13 +58,13 @@ const (
 
 // ToolActivity 是一次工具调用在界面上的快照。
 type ToolActivity struct {
-	ID      string
-	Name    string
-	Server  string
-	Args    string
-	Text    string
-	State   string
-	Elapsed time.Duration
+	ID      string        `json:"id"`
+	Name    string        `json:"name"`
+	Server  string        `json:"server,omitempty"`
+	Args    string        `json:"args,omitempty"`
+	Text    string        `json:"text,omitempty"`
+	State   string        `json:"state,omitempty"`
+	Elapsed time.Duration `json:"elapsed,omitempty"`
 }
 
 // findBot 按 ID 找机器人，返回下标；找不到返回 -1。
