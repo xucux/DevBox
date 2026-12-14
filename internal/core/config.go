@@ -336,9 +336,11 @@ type AIChatConfig struct {
 
 	// MCP 工具默认开启，所以用**反向布尔**存：旧配置缺字段时零值即「开」，
 	// 写成 UseMCP 会让所有老用户升级后工具静默消失（D-16 同类坑）。
-	MCPDisabled  bool     `json:"mcpDisabled,omitempty"`
-	MCPMaxRounds int      `json:"mcpMaxRounds"`
-	ToolPick     []string `json:"toolPick,omitempty"`
+	MCPDisabled  bool `json:"mcpDisabled,omitempty"`
+	MCPMaxRounds int  `json:"mcpMaxRounds"`
+	// AutoApproveTools 是「不问就执行」：零值 false = 首次调用前要确认（推荐默认）。
+	AutoApproveTools bool     `json:"autoApproveTools,omitempty"`
+	ToolPick         []string `json:"toolPick,omitempty"`
 
 	// Bots 是局域网群聊里可被邀请的机器人；字节只存配置，密钥沿用供应商的 KeyRef。
 	Bots []AIBot `json:"bots,omitempty"`

@@ -62,6 +62,7 @@ func (f *Feature) chatView(c ui.C) {
 		}).Changed() {
 			f.persistChatPrefs()
 		}
+		f.toolPickerButton(c)
 		ui.TextField(c, &f.tempText, i18n.T("aichat.chat.temperature"), "").Width(96)
 		if f.sending {
 			if ui.Button(c, i18n.T("aichat.chat.stop")).DestructiveOutline().Clicked() {
@@ -83,12 +84,16 @@ func (f *Feature) chatView(c ui.C) {
 	}
 
 	ui.Column(c).FillWidth().PadX(kit.PagePad).PadY(10).Gap(8).Background(c.Theme().Muted).Children(func() {
+		f.toolChips(c)
 		ui.TextArea(c, &f.input, i18n.T("aichat.chat.input"), i18n.T("aichat.chat.placeholder")).
 			FillWidth().Height(86)
 		ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
 			hint := i18n.Tf("aichat.chat.modelHint", "provider", p.Name)
 			if n := aiagent.CountTools(cfg.MCP.Servers, f.deps.Catalog); n > 0 && !cfg.AIChat.MCPDisabled {
 				hint += " · " + i18n.Tf("aichat.chat.toolsOn", "n", strconv.Itoa(n))
+			}
+			if extra := f.toolPickerHint(); extra != "" {
+				hint += " · " + extra
 			}
 			ui.Text(c, hint).FontSize(10).Muted().Grow(1).Ellipsis()
 			if f.sending {
@@ -240,6 +245,7 @@ func (f *Feature) sendChat() {
 		Temperature: temp,
 		Stream:      f.mode == core.AIChatModeSSE,
 		MaxRounds:   f.deps.Cfg.AIChat.MCPMaxRounds,
+		Confirm:     f.askToolConfirm,
 		Executor:    executor,
 		Hooks:       f.chatHooks(run, assistMsg.ID),
 	}
@@ -280,25 +286,6 @@ func joinHint(content, hint string) string {
 		return hint
 	}
 	return content + "\n\n" + hint
-}
-
-// chatTools 按配置准备这次请求的工具集与执行器。
-//
-// 不带工具的情况都要给出「为什么没带」的可见理由，否则用户只会觉得功能坏了：
-// 没启用服务器、供应商是 custom、或者用户关了开关。
-func (f *Feature) chatTools(p core.AIProvider) (aiagent.Toolset, aiagent.ToolExecutor) {
-	cfg := f.deps.Cfg
-	if cfg == nil || cfg.AIChat.MCPDisabled || f.deps.Catalog == nil {
-		return aiagent.Toolset{}, nil
-	}
-	if p.Type != core.AIProtocolOpenAI && p.Type != core.AIProtocolAnthropic {
-		return aiagent.Toolset{}, nil
-	}
-	set := aiagent.BuildToolset(cfg.MCP.Servers, f.deps.Catalog)
-	if set.Len() == 0 {
-		return set, nil
-	}
-	return set, aiagent.NewMCPExecutor(cfg.MCP.Servers, f.mcpHeadersFor, f.deps.AppVersion, nil)
 }
 
 // chatHooks 把循环里的回调转成消息上的调用卡更新。

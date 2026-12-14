@@ -60,6 +60,40 @@ func (s Toolset) Lookup(name string) (MCPTool, bool) {
 	return tool, ok
 }
 
+// Pick 是「已选定工具」的稳定键：serverID + 工具名。
+//
+// 不用模型侧的 mcp__slug__tool：slug 来自服务器名，用户改名后所有选择都会静默失效。
+func Pick(serverID, toolName string) string { return serverID + ":" + toolName }
+
+// Filter 只保留 picks 里的工具；picks 为空时原样返回（= 全量）。
+func (s Toolset) Filter(picks []string) Toolset {
+	if len(picks) == 0 {
+		return s
+	}
+	keep := make(map[string]bool, len(picks))
+	for _, pick := range picks {
+		keep[pick] = true
+	}
+	out := Toolset{byName: make(map[string]MCPTool, len(picks))}
+	for _, item := range s.Tools {
+		if !keep[Pick(item.ServerID, item.Tool.Name)] {
+			continue
+		}
+		out.Tools = append(out.Tools, item)
+		out.byName[item.Exposed] = item
+	}
+	return out
+}
+
+// Names 返回所有工具的稳定键（给选择器回填用）。
+func (s Toolset) Names() []string {
+	out := make([]string, 0, len(s.Tools))
+	for _, item := range s.Tools {
+		out = append(out, Pick(item.ServerID, item.Tool.Name))
+	}
+	return out
+}
+
 // Defs 转成请求里要发的函数定义。
 func (s Toolset) Defs() []ToolDef {
 	if len(s.Tools) == 0 {

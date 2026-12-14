@@ -95,6 +95,16 @@ type Feature struct {
 	modelIndex int
 	modelForm  modelForm
 
+	// 工具选择与调用确认。
+	toolPickOpen       bool
+	toolPickHeight     float32
+	toolQuery          string
+	toolDraft          map[string]bool
+	toolConfirmOpen    *toolConfirm
+	toolConfirmShown   bool
+	toolConfirmArgs    string
+	toolAllowedSession map[string]bool
+
 	// MCP 服务页。
 	mcpSelID      string
 	mcpForm       mcpServerForm
@@ -212,6 +222,8 @@ func (f *Feature) View(c ui.C) {
 	}
 
 	f.dialogs(c)
+	f.toolPickerDialog(c)
+	f.toolConfirmDialog(c)
 	ui.Toasts(c, &f.toaster)
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/ui"
 
+	"github.com/xucux/devbox/internal/aiagent"
 	"github.com/xucux/devbox/internal/core"
 	"github.com/xucux/devbox/internal/kit"
 	"github.com/xucux/devbox/internal/mcpkit"
@@ -119,6 +120,51 @@ func TestRenderAIChatPages(t *testing.T) {
 			_ = file.Close()
 		}
 	}
+
+	// 工具选择器：搜索框 + 按服务器分组 + 勾选。
+	feature.openToolPicker(aiagent.BuildToolset(cfg.MCP.Servers, feature.deps.Catalog))
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Wait(200 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if !session.HasText("选择工具") || !session.HasText("read_file") {
+		t.Fatal("工具选择器未渲染")
+	}
+	if img, err := session.Image(); err == nil {
+		if file, err := os.Create(filepath.Join(dir, "aichat-toolpick.png")); err == nil {
+			_ = png.Encode(file, img)
+			_ = file.Close()
+		}
+	}
+	feature.toolPickOpen = false
+
+	// 调用前确认弹窗。
+	feature.toolConfirmOpen = &toolConfirm{
+		Call:  aiagent.ToolCall{ID: "c1", Arguments: []byte(`{"path":"D:////a.txt"}`)},
+		Tool:  aiagent.MCPTool{Exposed: "mcp__files__read_file", ServerName: "本地文件", Tool: mcpkit.Tool{Name: "read_file"}},
+		reply: make(chan bool, 1),
+	}
+	feature.toolConfirmShown = true
+	feature.toolConfirmArgs = `{"path":"D:////a.txt"}`
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Wait(200 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if !session.HasText("允许一次") {
+		t.Fatal("确认弹窗未渲染")
+	}
+	if img, err := session.Image(); err == nil {
+		if file, err := os.Create(filepath.Join(dir, "aichat-toolconfirm.png")); err == nil {
+			_ = png.Encode(file, img)
+			_ = file.Close()
+		}
+	}
+	feature.toolConfirmShown = false
+	feature.toolConfirmOpen = nil
 
 	feature.tab = tabMCP
 	if err := session.Frame(); err != nil {

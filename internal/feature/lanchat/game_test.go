@@ -206,9 +206,12 @@ func TestDDZAcrossNodes(t *testing.T) {
 	// 满载时前几轮 dial 可能全部错过对端的监听窗口，要等一整轮阶梯（约 61s）才会再试；
 	// 20s/40s 都实测过会卡在边界上，这里给到一个完整阶梯周期之上的 100s。
 	// 失败路径才多花这些时间，正常路径 1.5~15 秒就返回。
+	// 只断言「三个已知节点彼此连上」，不数 peer 总数：开发机上可能真的开着 DevBox，
+	// 对端会按自己缓存的地址反连进来（discovery 关了也拦不住 inbound），
+	// 用 == 2 会把环境噪声当成产品缺陷，还会让失败排查方向完全跑偏。
 	if ok := waitFor(t, 100*time.Second, func() bool {
 		for i := 0; i < 3; i++ {
-			if connectedPeers(features[i].currentEngine().Snapshot()) != 2 {
+			if !peersAllConnected(features[i].currentEngine().Snapshot(), ids, ids[i]) {
 				return false
 			}
 		}
@@ -339,4 +342,23 @@ func TestRoomReadyRules(t *testing.T) {
 	if room.memberIndex("c") != 2 || room.memberIndex("x") != -1 {
 		t.Fatalf("memberIndex snapshot = %+v", room.Members)
 	}
+}
+
+// peersAllConnected 报告快照里 want 里的其它节点是否都已连上（忽略环境里多出来的节点）。
+func peersAllConnected(snapshot Snapshot, want []string, self string) bool {
+	connected := make(map[string]bool, len(snapshot.Peers))
+	for _, peer := range snapshot.Peers {
+		if peer.Connected {
+			connected[peer.NodeID] = true
+		}
+	}
+	for _, id := range want {
+		if id == self {
+			continue
+		}
+		if !connected[id] {
+			return false
+		}
+	}
+	return true
 }
