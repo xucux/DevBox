@@ -26,6 +26,7 @@ type botForm struct {
 	ProviderID   string
 	ModelID      string
 	SystemPrompt string
+	Persona      string
 	Temperature  string
 	Triggers     []string
 	Keywords     []string
@@ -365,7 +366,9 @@ func (f *Feature) botPolicyFields(c ui.C) {
 	i18n := f.deps.I18n
 	ui.Row(c).FillWidth().Gap(12).Items(ui.Center).Children(func() {
 		ui.Text(c, i18n.T("aichat.bot.context")).FontSize(11).Muted()
-		ui.Select(c, &f.botForm.ContextTurns, []int{4, 8, 12, 20, 30}, func(v int) string {
+		// 上限 500：群聊回放动辄几百条，条数上限只是「往前看多远」，
+		// 真正的上下文体积仍由 aiagent 的总字数预算兜底（见 lanchat 的 trimContextRunes）。
+		ui.Select(c, &f.botForm.ContextTurns, []int{4, 8, 12, 20, 30, 50, 100, 200, 500}, func(v int) string {
 			return i18n.Tf("aichat.bot.contextN", "n", strconv.Itoa(v))
 		})
 		ui.Text(c, i18n.T("aichat.bot.cooldown")).FontSize(11).Muted()
@@ -382,13 +385,49 @@ func (f *Feature) botPolicyFields(c ui.C) {
 	})
 }
 
-// botPromptField 是系统提示词。
+// personaSelect 是角色性格下拉框：空值 = 自定义（不注入人设）。
+func (f *Feature) personaSelect(c ui.C) {
+	i18n := f.deps.I18n
+	ids := make([]string, 0, len(aiagent.BotPersonas())+1)
+	labels := map[string]string{"": i18n.T("aichat.bot.persona.custom")}
+	ids = append(ids, "")
+	for _, persona := range aiagent.BotPersonas() {
+		ids = append(ids, persona.ID)
+		// 预设名走 i18n（英文界面也能看懂）；缺词条时回落预置里写死的中文名。
+		label := i18n.T("aichat.bot.persona." + persona.ID)
+		if label == "aichat.bot.persona."+persona.ID {
+			label = persona.Name
+		}
+		labels[persona.ID] = label
+	}
+	ui.Select(c, &f.botForm.Persona, ids, func(v string) string { return labels[v] }).Width(160)
+}
+
+// botPromptField 是角色性格 + 系统提示词。
 func (f *Feature) botPromptField(c ui.C) {
 	i18n := f.deps.I18n
+	ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+		ui.Text(c, i18n.T("aichat.bot.persona")).FontSize(11).Muted()
+		f.personaSelect(c)
+		ui.Text(c, i18n.T("aichat.bot.personaHint")).FontSize(10).Muted().Grow(1).Ellipsis()
+		if ui.Button(c, i18n.T("aichat.bot.promptSample")).Small().Outline().
+			Tooltip(i18n.T("aichat.bot.promptSampleHint")).Clicked() {
+			f.fillBotPromptSample()
+		}
+	})
 	ui.Text(c, i18n.T("aichat.bot.prompt")).FontSize(11).Muted()
 	ui.TextArea(c, &f.botForm.SystemPrompt, "", i18n.T("aichat.bot.promptPlaceholder")).
 		FillWidth().Height(110)
 	ui.Text(c, i18n.T("aichat.bot.promptHint")).FontSize(10).Muted()
+}
+
+// fillBotPromptSample 用一份拟人化的群聊示例替换提示词正文。
+//
+// 覆盖而不是追加：示例是「从哪里开始写」的起点，追加会让两份规矩叠在一起。
+func (f *Feature) fillBotPromptSample() {
+	f.botForm.SystemPrompt = aiagent.BotPromptSample()
+	f.toaster.Show(f.deps.I18n.T("aichat.bot.promptSampleDone"), "", ui.ToastSuccess)
+	f.invalidate()
 }
 
 // botMCPFields 是工具开关与警示。
@@ -479,6 +518,7 @@ func (f *Feature) syncBotForm() {
 		ProviderID:   bot.ProviderID,
 		ModelID:      bot.ModelID,
 		SystemPrompt: bot.SystemPrompt,
+		Persona:      bot.Persona,
 		Temperature:  formatFloat(bot.Temperature),
 		Triggers:     append([]string(nil), bot.Triggers...),
 		Keywords:     append([]string(nil), bot.Keywords...),
@@ -547,6 +587,8 @@ func (f *Feature) addBot() {
 		Name:          f.deps.I18n.T("aichat.bot.newName"),
 		Avatar:        "🤖",
 		Enabled:       true,
+		Persona:       aiagent.PersonaGentle,
+		SystemPrompt:  aiagent.BotPromptSample(),
 		Triggers:      []string{core.BotTriggerMention},
 		ContextTurns:  12,
 		CooldownS:     5,
@@ -613,6 +655,7 @@ func (f *Feature) saveBot() {
 	bot.ProviderID = f.botForm.ProviderID
 	bot.ModelID = f.botForm.ModelID
 	bot.SystemPrompt = f.botForm.SystemPrompt
+	bot.Persona = strings.TrimSpace(f.botForm.Persona)
 	bot.Temperature = temp
 	bot.Triggers = append([]string(nil), f.botForm.Triggers...)
 	bot.Keywords = append([]string(nil), f.botForm.Keywords...)
@@ -823,7 +866,14 @@ func (f *Feature) runBotTest() {
 	f.botTestCancel = cancel
 	f.invalidate()
 
-	system := strings.TrimSpace(f.botForm.SystemPrompt)
+	// 与群聊完全同一条拼装路径：名字 + 角色性格 + 提示词 + 长度约束。
+	// 试聊要是少了性格，用户就会以为「性格没生效」。
+	system := aiagent.BotSystemPrompt(core.AIBot{
+		Name:          f.botForm.Name,
+		Persona:       f.botForm.Persona,
+		SystemPrompt:  f.botForm.SystemPrompt,
+		ReplyMaxRunes: f.botReplyMaxRunes(),
+	})
 	go func() {
 		reply, chatErr := aiagent.Chat(ctx, f.client(), aiagent.ChatRequest{
 			Provider:    p,
@@ -847,6 +897,20 @@ func (f *Feature) runBotTest() {
 			f.invalidate()
 		})
 	}()
+}
+
+// botReplyMaxRunes 返回当前机器人配置里的回复字数上限（草稿没有这个字段）。
+func (f *Feature) botReplyMaxRunes() int {
+	cfg := f.deps.Cfg
+	if cfg == nil {
+		return 400
+	}
+	if idx := findBot(cfg, f.botForm.ID); idx >= 0 {
+		if limit := cfg.AIChat.Bots[idx].ReplyMaxRunes; limit > 0 {
+			return limit
+		}
+	}
+	return 400
 }
 
 // agentStatus 是「MCP 工具开关 + 可用工具数」的一行摘要，列表与详情共用。

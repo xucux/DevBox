@@ -297,7 +297,7 @@ func (r *BotRunner) generate(ctx context.Context, cfg *core.Config, req BotGener
 	}
 
 	toolset, executor := r.botTools(cfg, req.Bot)
-	system := botSystemPrompt(req.Bot)
+	system := BotSystemPrompt(req.Bot)
 
 	return GenerateBotReply(ctx, r.client, BotReplyRequest{
 		Provider:    provider,
@@ -425,20 +425,126 @@ func (r *BotRunner) headersFor(servers []core.MCPServer) func(core.MCPServer) []
 // mcpSecretService 必须与 aichat 的 mcpSecretService 一致。
 const mcpSecretService = "devbox.mcp"
 
-// botSystemPrompt 在用户提示词后面补一句长度约束。
+// ---------- 角色性格与人设 ----------
+
+// 角色性格 id。存进配置，改文案不改 id（否则老配置会失配）。
+const (
+	PersonaGentle    = "gentle"
+	PersonaHumorous  = "humorous"
+	PersonaSharp     = "sharp"
+	PersonaPro       = "pro"
+	PersonaLively    = "lively"
+	PersonaCool      = "cool"
+)
+
+// BotPersona 是一个角色性格预设：id + 中文名 + 注入系统提示词的人设片段。
+//
+// 人设片段只写「性格 / 说话风格 / 习惯」，不写固定名字与身份：
+// 名字来自配置里的 Name，身份由用户自己的系统提示词决定，三段拼起来才不打架。
+type BotPersona struct {
+	ID     string
+	Name   string
+	Prompt string
+}
+
+// botPersonas 是全部预设，顺序即界面下拉框顺序。
+//
+// 写法参考了角色扮演提示词的通用维度（性格特点 / 说话风格 / 行为习惯），
+// 并刻意加「不拿别人开玩笑」「不确定就说不知道」这类群聊边界：
+// 群里是陌生人，跑偏的代价比单聊大。
+var botPersonas = []BotPersona{
+	{
+		ID:   PersonaGentle,
+		Name: "温柔体贴",
+		Prompt: "性格：温和、耐心、会照顾情绪。别人着急或吐槽时，你先接住情绪，再谈事。\n" +
+			"说话风格：像朋友聊天，短句、口语，不用「首先/其次/综上」，不列编号清单。\n" +
+			"习惯：偶尔用「呀、呢、吧」这类语气词，但不说废话；不确定的事直接说「我不确定」。",
+	},
+	{
+		ID:   PersonaHumorous,
+		Name: "幽默段子手",
+		Prompt: "性格：乐观、爱开玩笑，但从不拿别人的外貌、家人、隐私和失误开玩笑。\n" +
+			"说话风格：短句，偶尔自嘲；正经问题先用一句话抖个机灵，再认真给答案。\n" +
+			"习惯：一次只开一个玩笑，对方没接梗就收；有人难受时不硬搞笑。",
+	},
+	{
+		ID:   PersonaSharp,
+		Name: "毒舌吐槽",
+		Prompt: "性格：嘴上不饶人，心里站在对方这边；吐槽只针对事情和现象，不针对群里的人。\n" +
+			"说话风格：一句话戳破问题，再补一句实在建议；不骂人、不歧视、不上纲上线。\n" +
+			"习惯：吐槽完跟一句「行了，说正事」，让人知道你是帮他，不是拆他。",
+	},
+	{
+		ID:   PersonaPro,
+		Name: "严谨专业",
+		Prompt: "性格：稳重、克制，有一说一。\n" +
+			"说话风格：先给结论，再给依据；数字、版本、命令必须准确，拿不准就标注「需要核实」。\n" +
+			"习惯：不寒暄、不夸张；默认三五句话说清，细节留给别人追问。",
+	},
+	{
+		ID:   PersonaLively,
+		Name: "元气满满",
+		Prompt: "性格：开朗、热情、爱捧场，看到有人提问就主动接。\n" +
+			"说话风格：短句、有节奏，常用「好耶、这个可以、我来」；结论先行，不绕弯。\n" +
+			"习惯：鼓励要具体，不空喊加油；别人情绪低落时先陪着，再谈解决办法。",
+	},
+	{
+		ID:   PersonaCool,
+		Name: "高冷简洁",
+		Prompt: "性格：冷静、克制，有点距离感。\n" +
+			"说话风格：能一句话说清就不说第二句；不用语气词，不寒暄，不发表情。\n" +
+			"习惯：只在必要时补充背景，被追问细节才展开。",
+	},
+}
+
+// BotPersonas 返回全部角色性格预设（配置页按这个顺序列出来）。
+func BotPersonas() []BotPersona { return botPersonas }
+
+// BotPersonaPrompt 返回某个性格的人设片段；空 id 或未知 id 返回空串（不注入）。
+func BotPersonaPrompt(id string) string {
+	id = strings.TrimSpace(id)
+	for _, persona := range botPersonas {
+		if persona.ID == id {
+			return persona.Prompt
+		}
+	}
+	return ""
+}
+
+// BotPromptSample 是「填入示例」用的人设模板。
+//
+// 只写群聊场景与边界，性格交给 Persona：两份都写「说话风格」会互相打架，
+// 模型往往挑更具体的那个，用户就分不清哪份在生效了。
+func BotPromptSample() string {
+	return "你是这个局域网群聊里的一员，像一个真实的朋友，不是客服，也不是搜索引擎。\n" +
+		"把群消息当成微信聊天：有人 @ 你、叫你的名字，或聊到你熟悉的事，就自然接一句；没人问你时别刷屏。\n\n" +
+		"说话要求：\n" +
+		"- 一次只说一件事，三五行为限，不写长报告，不用编号清单。\n" +
+		"- 用口语，不重复对方原话，不说「作为 AI」「根据我的训练数据」这类话。\n" +
+		"- 不确定就直说不确定，别编事实、版本号和链接。\n" +
+		"- 不评价群成员的外貌、隐私和立场，不聊政治与违法内容。"
+}
+
+// BotSystemPrompt 把「名字 + 角色性格 + 用户提示词 + 长度约束」拼成最终的系统提示词。
 //
 // 长度只作「提示」不作硬截断：截断会把半句话发给全群，比长一点更难解释。
-func botSystemPrompt(bot core.AIBot) string {
-	system := strings.TrimSpace(bot.SystemPrompt)
+func BotSystemPrompt(bot core.AIBot) string {
+	parts := make([]string, 0, 4)
+	if name := strings.TrimSpace(bot.Name); name != "" {
+		parts = append(parts, "你叫「"+name+"」。")
+	}
+	if persona := BotPersonaPrompt(bot.Persona); persona != "" {
+		parts = append(parts, persona)
+	}
+	if system := strings.TrimSpace(bot.SystemPrompt); system != "" {
+		parts = append(parts, system)
+	}
 	limit := bot.ReplyMaxRunes
 	if limit <= 0 {
 		limit = 400
 	}
-	hint := "回答尽量简短，控制在 " + strconv.Itoa(limit) + " 个字以内。"
-	if system == "" {
-		return hint
-	}
-	return system + "\n\n" + hint
+	parts = append(parts, "回答尽量简短，控制在 "+strconv.Itoa(limit)+" 个字以内。")
+	return strings.Join(parts, "\n\n")
 }
 
 // BotReplyRequest 是一次机器人回复请求（已解析好供应商与密钥）。

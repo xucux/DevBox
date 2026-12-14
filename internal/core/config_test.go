@@ -485,7 +485,8 @@ func TestAIBotDefaultsAndTriggers(t *testing.T) {
 	if len(first.Triggers) != 1 || first.Triggers[0] != BotTriggerMention {
 		t.Fatalf("未设置触发方式应回落 mention：%v", first.Triggers)
 	}
-	if first.ContextTurns != 12 || first.CooldownS != 5 || first.PerMinute != 6 {
+	// 冷却 0 是「不限」这一合法值，不能被当成未设置而回落到默认秒数。
+	if first.ContextTurns != 12 || first.CooldownS != 0 || first.PerMinute != 6 {
 		t.Fatalf("数值默认值不对：%+v", first)
 	}
 	second := cfg.Bots[1]
@@ -494,5 +495,32 @@ func TestAIBotDefaultsAndTriggers(t *testing.T) {
 	}
 	if len(second.Keywords) != 1 || second.Keywords[0] != "报错" {
 		t.Fatalf("关键词应去空白去重：%v", second.Keywords)
+	}
+}
+
+// 冷却 0（不限）、上下文 500、角色性格都要原样保留：这三项都曾被归一化吃掉。
+func TestAIBotPolicyValuesSurviveNormalize(t *testing.T) {
+	cfg := AIChatConfig{Bots: []AIBot{
+		{ID: "b1", Name: "小盒", CooldownS: 0, ContextTurns: 500, Persona: "  gentle  "},
+		{ID: "b2", Name: "小暖", CooldownS: 900, ContextTurns: 1000},
+	}}.WithDefaults()
+
+	first := cfg.Bots[0]
+	if first.CooldownS != 0 {
+		t.Fatalf("冷却 0 = 不限，不该被改成 %d", first.CooldownS)
+	}
+	if first.ContextTurns != 500 {
+		t.Fatalf("上下文上限应是 500，实际 %d", first.ContextTurns)
+	}
+	if first.Persona != "gentle" {
+		t.Fatalf("角色性格应去空白保留，实际 %q", first.Persona)
+	}
+
+	second := cfg.Bots[1]
+	if second.CooldownS != 120 {
+		t.Fatalf("冷却上限应是 120 秒，实际 %d", second.CooldownS)
+	}
+	if second.ContextTurns != 500 {
+		t.Fatalf("上下文超过 500 应夹到 500，实际 %d", second.ContextTurns)
 	}
 }

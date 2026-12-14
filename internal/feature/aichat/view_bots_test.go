@@ -1,6 +1,7 @@
 package aichat
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -169,6 +170,61 @@ func TestAddBotDefaults(t *testing.T) {
 	}
 	if bot.Enabled != true || bot.Avatar == "" {
 		t.Fatalf("应默认启用且有头像: %+v", bot)
+	}
+}
+
+// 冷却选「不限」(0) 保存后必须还是 0：曾经被归一化当成「未设置」改回 5 秒，
+// 表现为「选不限，一保存就跳回别的值」。
+func TestSaveBotKeepsUnlimitedCooldown(t *testing.T) {
+	feature, cfg := botTestFeature(t)
+	feature.botForm.CooldownS = 0
+	feature.saveBot()
+	if feature.err != "" {
+		t.Fatalf("保存不该报错: %s", feature.err)
+	}
+	if got := cfg.AIChat.Bots[0].CooldownS; got != 0 {
+		t.Fatalf("冷却应保持不限(0)，实际 %d", got)
+	}
+	// 重新载入表单也要回显 0，而不是被默认值覆盖。
+	feature.syncBotForm()
+	if feature.botForm.CooldownS != 0 {
+		t.Fatalf("表单回显的冷却应是 0，实际 %d", feature.botForm.CooldownS)
+	}
+}
+
+// 上下文最多 500 条，保存后不能被夹回更小的值。
+func TestSaveBotKeepsLargeContext(t *testing.T) {
+	feature, cfg := botTestFeature(t)
+	feature.botForm.ContextTurns = 500
+	feature.saveBot()
+	if got := cfg.AIChat.Bots[0].ContextTurns; got != 500 {
+		t.Fatalf("上下文应保留 500，实际 %d", got)
+	}
+}
+
+// 角色性格要存进配置，并能在重新载入表单后回显。
+func TestSaveBotPersona(t *testing.T) {
+	feature, cfg := botTestFeature(t)
+	feature.botForm.Persona = "humorous"
+	feature.saveBot()
+	if got := cfg.AIChat.Bots[0].Persona; got != "humorous" {
+		t.Fatalf("角色性格没写回: %q", got)
+	}
+	feature.botForm.Persona = ""
+	feature.syncBotForm()
+	if feature.botForm.Persona != "humorous" {
+		t.Fatalf("表单回显的角色性格不对: %q", feature.botForm.Persona)
+	}
+}
+
+// 「填入示例」用一份现成的群聊提示词覆盖正文。
+func TestFillBotPromptSample(t *testing.T) {
+	feature, _ := botTestFeature(t)
+	feature.botForm.SystemPrompt = "旧内容"
+	feature.fillBotPromptSample()
+	prompt := feature.botForm.SystemPrompt
+	if prompt == "旧内容" || !strings.Contains(prompt, "群聊") {
+		t.Fatalf("示例提示词没填进去: %q", prompt)
 	}
 }
 

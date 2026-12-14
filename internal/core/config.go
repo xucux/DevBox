@@ -522,14 +522,15 @@ type AIBot struct {
 	ProviderID    string    `json:"providerId,omitempty"`
 	ModelID       string    `json:"modelId,omitempty"`
 	SystemPrompt  string    `json:"systemPrompt,omitempty"`
+	Persona       string    `json:"persona,omitempty"` // 角色性格 id；空 = 不做性格注入
 	Temperature   float64   `json:"temperature,omitempty"`
 	Triggers      []string  `json:"triggers,omitempty"`
 	Keywords      []string  `json:"keywords,omitempty"`
-	ContextTurns  int       `json:"contextTurns"` // 0 = 用默认 12
+	ContextTurns  int       `json:"contextTurns"` // 0 = 用默认 12，上限 500
 	ReplyMaxRunes int       `json:"replyMaxRunes"`
 	UseMCP        bool      `json:"useMcp"`
 	MCPServerIDs  []string  `json:"mcpServerIds,omitempty"`
-	CooldownS     int       `json:"cooldownS"` // 0 = 用默认 5
+	CooldownS     int       `json:"cooldownS"` // 0 = 不限
 	PerMinute     int       `json:"perMinute"` // 0 = 用默认 6
 	CreatedAt     time.Time `json:"createdAt,omitempty"`
 	UpdatedAt     time.Time `json:"updatedAt,omitempty"`
@@ -567,10 +568,16 @@ func normalizeBots(list []AIBot) []AIBot {
 				bot.Keywords[i] = string(runes[:32])
 			}
 		}
-		bot.ContextTurns = clampInt(bot.ContextTurns, 1, 50, 12)
+		bot.ContextTurns = clampInt(bot.ContextTurns, 1, 500, 12)
 		bot.ReplyMaxRunes = clampInt(bot.ReplyMaxRunes, 60, 2000, 400)
-		bot.CooldownS = clampInt(bot.CooldownS, 0, 120, 5)
+		// 冷却允许 0 = 不限，所以 fallback 也必须是 0：clampInt 会把 0 换成 fallback，
+		// 之前写 5 导致「选了不限，保存后又变回 5 秒」。
+		bot.CooldownS = clampInt(bot.CooldownS, 0, 120, 0)
 		bot.PerMinute = clampInt(bot.PerMinute, 1, 30, 6)
+		bot.Persona = strings.TrimSpace(bot.Persona)
+		if len([]rune(bot.Persona)) > 32 {
+			bot.Persona = string([]rune(bot.Persona)[:32])
+		}
 		bot.MCPServerIDs = uniqueNonEmpty(bot.MCPServerIDs, 32)
 		out = append(out, bot)
 	}
