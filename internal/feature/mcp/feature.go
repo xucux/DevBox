@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"image"
 	_ "image/gif"
@@ -23,6 +22,7 @@ import (
 
 	"github.com/xucux/devbox/internal/core"
 	"github.com/xucux/devbox/internal/kit"
+	"github.com/xucux/devbox/internal/mcpkit"
 	"github.com/xucux/devbox/internal/platform/clip"
 )
 
@@ -55,19 +55,19 @@ type Feature struct {
 	loaded bool
 
 	url         string
-	transport   TransportKind
+	transport   mcpkit.TransportKind
 	headersText string
 	timeoutS    int
 
-	client     *Client
-	session    Session
+	client     *mcpkit.Client
+	session    mcpkit.Session
 	connected  bool
 	connecting bool
 	// gen 每次连接/断开自增：后台回来的旧结果一律丢弃，避免串会话。
 	gen     int
 	errText string
 
-	tools    []Tool
+	tools    []mcpkit.Tool
 	query    string
 	toolList ui.ListState
 	selected string
@@ -86,7 +86,7 @@ type Feature struct {
 	argsText  string
 	calling   bool
 	callStop  context.CancelFunc
-	result    *CallResult
+	result    *mcpkit.CallResult
 	resultBMP map[int]*gfx.Bitmap
 	resultErr string
 	// structuredContent 的树视图：折叠状态按「下标路径」记，结果变了就清空。
@@ -97,18 +97,18 @@ type Feature struct {
 
 	// 资源与提示词（P3）。
 	sideTab      sideTab
-	resources    []Resource
+	resources    []mcpkit.Resource
 	resList      ui.ListState
 	selectedR    string
-	resResult    *ResourceContent
+	resResult    *mcpkit.ResourceContent
 	resBMP       *gfx.Bitmap
 	resErr       string
 	resLoading   bool
-	prompts      []Prompt
+	prompts      []mcpkit.Prompt
 	promptList   ui.ListState
 	selectedP    string
 	promptArgs   []promptArg
-	promptResult *PromptResult
+	promptResult *mcpkit.PromptResult
 	promptErr    string
 	promptLoad   bool
 
@@ -132,7 +132,7 @@ type Feature struct {
 func New(d Deps) *Feature {
 	f := &Feature{
 		deps:      d,
-		transport: TransportAuto,
+		transport: mcpkit.TransportAuto,
 		timeoutS:  30,
 		logs:      newLogRing(),
 		logOpen:   true,
@@ -143,7 +143,7 @@ func New(d Deps) *Feature {
 			f.timeoutS = d.Cfg.MCP.TimeoutS
 		}
 		if d.Cfg.MCP.Transport != "" {
-			f.transport = TransportKind(d.Cfg.MCP.Transport)
+			f.transport = mcpkit.TransportKind(d.Cfg.MCP.Transport)
 		}
 		f.url = d.Cfg.MCP.URL
 	}
@@ -184,13 +184,13 @@ func (f *Feature) connect() {
 		f.errText = f.deps.I18n.T("mcp.error.badUrl")
 		return
 	}
-	cfg := Config{
+	cfg := mcpkit.Config{
 		URL:       url,
 		Transport: f.transport,
 		Headers:   f.resolveHeaders(url, f.headersText),
 		Timeout:   f.timeoutS,
 	}
-	client := NewClient(cfg, f.deps.AppVersion, f.addLog)
+	client := mcpkit.NewClient(cfg, f.deps.AppVersion, f.addLog)
 
 	f.gen++
 	gen := f.gen
@@ -201,7 +201,7 @@ func (f *Feature) connect() {
 		f.client = nil
 	}
 	f.connected = false
-	f.session = Session{}
+	f.session = mcpkit.Session{}
 	f.tools = nil
 	f.selected = ""
 	f.result = nil
@@ -213,17 +213,16 @@ func (f *Feature) connect() {
 		defer cancel()
 		sess, err := client.Connect(ctx)
 
-		var tools []Tool
-		var resources []Resource
-		var prompts []Prompt
+		var tools []mcpkit.Tool
+		var resources []mcpkit.Resource
+		var prompts []mcpkit.Prompt
 		var toolsErr error
 		if err == nil {
 			toolsCtx, toolsCancel := context.WithTimeout(context.Background(), time.Duration(cfg.Timeout)*time.Second)
 			tools, toolsErr = client.Tools(toolsCtx)
 			toolsCancel()
 			// 未声明 tools 能力的服务器回 -32601：这不是连接失败，按「没有工具」处理。
-			var rpcErr *rpcError
-			if errors.As(toolsErr, &rpcErr) && rpcErr.Code == -32601 {
+			if mcpkit.IsMethodMissing(toolsErr) {
 				tools, toolsErr = nil, nil
 			}
 			// 资源与提示词是按能力声明的，没声明就不发请求。
@@ -246,7 +245,7 @@ func (f *Feature) connect() {
 			}
 			f.connecting = false
 			if err != nil {
-				f.errText = humanizeError(f.deps.I18n, err)
+				f.errText = mcpkit.HumanizeError(f.deps.I18n, err)
 				f.invalidate()
 				return
 			}
@@ -261,7 +260,7 @@ func (f *Feature) connect() {
 			f.resResult = nil
 			f.promptResult = nil
 			if toolsErr != nil {
-				f.errText = humanizeError(f.deps.I18n, toolsErr)
+				f.errText = mcpkit.HumanizeError(f.deps.I18n, toolsErr)
 			}
 			if len(tools) > 0 {
 				f.selected = tools[0].Name
@@ -289,7 +288,7 @@ func (f *Feature) disconnect() {
 		f.client = nil
 	}
 	f.connected = false
-	f.session = Session{}
+	f.session = mcpkit.Session{}
 	f.tools = nil
 	f.resources = nil
 	f.prompts = nil
@@ -303,7 +302,7 @@ func (f *Feature) disconnect() {
 }
 
 // rememberEntry 把这次连接写进「最近服务器」并落盘（窗口线程）。
-func (f *Feature) rememberEntry(cfg Config, sess Session) {
+func (f *Feature) rememberEntry(cfg mcpkit.Config, sess mcpkit.Session) {
 	if f.deps.Cfg == nil {
 		return
 	}
@@ -345,7 +344,7 @@ func (f *Feature) rememberEntry(cfg Config, sess Session) {
 func (f *Feature) pickEntry(entry core.MCPEntry) {
 	f.url = entry.URL
 	if entry.Transport != "" {
-		f.transport = TransportKind(entry.Transport)
+		f.transport = mcpkit.TransportKind(entry.Transport)
 	}
 	if entry.TimeoutS > 0 {
 		f.timeoutS = entry.TimeoutS
@@ -383,22 +382,22 @@ func (f *Feature) clearResult() {
 }
 
 // toolByName 查找工具。
-func (f *Feature) toolByName(name string) Tool {
+func (f *Feature) toolByName(name string) mcpkit.Tool {
 	for _, tool := range f.tools {
 		if tool.Name == name {
 			return tool
 		}
 	}
-	return Tool{}
+	return mcpkit.Tool{}
 }
 
 // visibleTools 按搜索词过滤（名称 + 描述，忽略大小写）。
-func (f *Feature) visibleTools() []Tool {
+func (f *Feature) visibleTools() []mcpkit.Tool {
 	query := strings.ToLower(strings.TrimSpace(f.query))
 	if query == "" {
 		return f.tools
 	}
-	out := make([]Tool, 0, len(f.tools))
+	out := make([]mcpkit.Tool, 0, len(f.tools))
 	for _, tool := range f.tools {
 		if strings.Contains(strings.ToLower(tool.Name), query) ||
 			strings.Contains(strings.ToLower(tool.Display()), query) ||
@@ -450,7 +449,7 @@ func (f *Feature) callTool() {
 			f.calling = false
 			f.callStop = nil
 			if err != nil {
-				f.resultErr = humanizeError(f.deps.I18n, err)
+				f.resultErr = mcpkit.HumanizeError(f.deps.I18n, err)
 				f.invalidate()
 				return
 			}
@@ -474,7 +473,7 @@ func (f *Feature) cancelCall() {
 	}
 	f.calling = false
 	f.resultErr = f.deps.I18n.T("mcp.detail.cancelled")
-	f.addLog(LogEntry{At: time.Now(), Dir: logNotify, Method: "notifications/cancelled",
+	f.addLog(mcpkit.LogEntry{At: time.Now(), Dir: mcpkit.DirNotify, Method: "notifications/cancelled",
 		Payload: `{"reason":"user"}`})
 	f.invalidate()
 }
@@ -534,7 +533,7 @@ func (f *Feature) readResource(uri string) {
 			}
 			f.resLoading = false
 			if err != nil {
-				f.resErr = humanizeError(f.deps.I18n, err)
+				f.resErr = mcpkit.HumanizeError(f.deps.I18n, err)
 				f.invalidate()
 				return
 			}
@@ -546,7 +545,7 @@ func (f *Feature) readResource(uri string) {
 }
 
 // selectPrompt 选中一个提示词：重建参数表单，清掉上一次的展开结果。
-func (f *Feature) selectPrompt(prompt Prompt) {
+func (f *Feature) selectPrompt(prompt mcpkit.Prompt) {
 	f.selectedP = prompt.Name
 	f.promptResult = nil
 	f.promptErr = ""
@@ -595,7 +594,7 @@ func (f *Feature) getPrompt() {
 			}
 			f.promptLoad = false
 			if err != nil {
-				f.promptErr = humanizeError(f.deps.I18n, err)
+				f.promptErr = mcpkit.HumanizeError(f.deps.I18n, err)
 				f.invalidate()
 				return
 			}
@@ -622,7 +621,7 @@ func (f *Feature) ping() {
 				return
 			}
 			if err != nil {
-				f.errText = humanizeError(f.deps.I18n, err)
+				f.errText = mcpkit.HumanizeError(f.deps.I18n, err)
 				f.invalidate()
 				return
 			}
@@ -634,7 +633,7 @@ func (f *Feature) ping() {
 }
 
 // decodeImages 把结果里的 image 块解成位图（上限 220px）。
-func (f *Feature) decodeImages(res *CallResult) {
+func (f *Feature) decodeImages(res *mcpkit.CallResult) {
 	f.resultBMP = map[int]*gfx.Bitmap{}
 	for index, block := range res.Content {
 		if block.Type != "image" {
@@ -668,7 +667,7 @@ func decodeImageBlock(data, mime string, maxDim int) *gfx.Bitmap {
 // addLog 由 transport（可能在不同 goroutine）调用：只写环形缓冲，刷新做节流。
 //
 // 节流期间被吞掉的那次不丢：置一个「稍后再刷」标记，保证最后一条日志一定会上屏。
-func (f *Feature) addLog(entry LogEntry) {
+func (f *Feature) addLog(entry mcpkit.LogEntry) {
 	f.logMu.Lock()
 	f.logs.add(entry)
 	f.logMu.Unlock()
@@ -687,7 +686,7 @@ func (f *Feature) addLog(entry LogEntry) {
 }
 
 // logEntries 返回日志快照（窗口线程）。
-func (f *Feature) logEntries() []LogEntry {
+func (f *Feature) logEntries() []mcpkit.LogEntry {
 	f.logMu.Lock()
 	defer f.logMu.Unlock()
 	return f.logs.entries()
@@ -734,8 +733,8 @@ func (f *Feature) post(fn func()) {
 // ---------- 解析辅助 ----------
 
 // parseHeaderLines 解析「每行 Key: Value」的请求头文本。
-func parseHeaderLines(text string) []Header {
-	var out []Header
+func parseHeaderLines(text string) []mcpkit.Header {
+	var out []mcpkit.Header
 	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -749,7 +748,7 @@ func parseHeaderLines(text string) []Header {
 		if name == "" {
 			continue
 		}
-		out = append(out, Header{Name: name, Value: strings.TrimSpace(value)})
+		out = append(out, mcpkit.Header{Name: name, Value: strings.TrimSpace(value)})
 	}
 	return out
 }
@@ -762,7 +761,7 @@ func formatHeaderLines(headers []core.MCPHeader) string {
 	var lines []string
 	for _, h := range headers {
 		value := h.Value
-		if value == "" && isSecretName(h.Name) {
+		if value == "" && mcpkit.IsSecretName(h.Name) {
 			value = maskedValue
 		}
 		lines = append(lines, h.Name+": "+value)
@@ -771,13 +770,13 @@ func formatHeaderLines(headers []core.MCPHeader) string {
 }
 
 // eraLabel 是界面上显示的协议代际。
-func eraLabel(era Era) string {
+func eraLabel(era mcpkit.Era) string {
 	switch era {
-	case EraModern:
+	case mcpkit.EraModern:
 		return "modern"
-	case EraHandshake:
+	case mcpkit.EraHandshake:
 		return "handshake"
-	case EraSSE:
+	case mcpkit.EraSSE:
 		return "sse"
 	default:
 		return string(era)

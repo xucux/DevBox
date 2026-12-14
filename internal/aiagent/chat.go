@@ -1,4 +1,4 @@
-package aichat
+package aiagent
 
 import (
 	"bufio"
@@ -11,6 +11,12 @@ import (
 	"strings"
 
 	"github.com/xucux/devbox/internal/core"
+)
+
+// 消息角色。
+const (
+	RoleUser      = "user"
+	RoleAssistant = "assistant"
 )
 
 // ChatMessage 是发给供应商的一条消息。
@@ -88,7 +94,7 @@ func TestConnection(ctx context.Context, client *http.Client, p core.AIProvider,
 		Provider:  p,
 		APIKey:    key,
 		Model:     model,
-		Messages:  []ChatMessage{{Role: roleUser, Content: "ping"}},
+		Messages:  []ChatMessage{{Role: RoleUser, Content: "ping"}},
 		MaxTokens: 8,
 		Stream:    false,
 	}, nil)

@@ -8,12 +8,13 @@ import (
 	"time"
 
 	"github.com/xucux/devbox/internal/core"
+	"github.com/xucux/devbox/internal/mcpkit"
 )
 
 func TestLogRingWraps(t *testing.T) {
 	ring := newLogRing()
 	for i := 0; i < logLimit+5; i++ {
-		ring.add(LogEntry{Method: "m" + itoa(i)})
+		ring.add(mcpkit.LogEntry{Method: "m" + itoa(i)})
 	}
 	entries := ring.entries()
 	if len(entries) != logLimit {
@@ -30,7 +31,7 @@ func TestLogRingWraps(t *testing.T) {
 
 func TestLogClipPayload(t *testing.T) {
 	text := strings.Repeat("x", logPayloadMax+10)
-	clipped := clipPayload(text)
+	clipped := mcpkit.ClipPayload(text)
 	if len(clipped) <= logPayloadMax {
 		t.Fatalf("没有截断: %d", len(clipped))
 	}
@@ -41,7 +42,7 @@ func TestLogClipPayload(t *testing.T) {
 
 func TestMaskPayload(t *testing.T) {
 	input := `{"authorization":"Bearer abcdef123456","params":{"apiKey":"secret-value","text":"hello"}}`
-	masked := maskPayload(input)
+	masked := mcpkit.MaskPayload(input)
 	if strings.Contains(masked, "abcdef123456") || strings.Contains(masked, "secret-value") {
 		t.Fatalf("凭据没有打码: %s", masked)
 	}
@@ -54,22 +55,22 @@ func TestMaskPayload(t *testing.T) {
 }
 
 func TestRedactURL(t *testing.T) {
-	got := redactURL("http://host/mcp?token=abc&x=1")
+	got := mcpkit.RedactURL("http://host/mcp?token=abc&x=1")
 	if strings.Contains(got, "abc") {
 		t.Fatalf("查询串凭据没有打码: %s", got)
 	}
 	if !strings.Contains(got, "x=1") {
 		t.Fatalf("普通参数不该被改动: %s", got)
 	}
-	if got := redactText("连接 http://host/mcp?token=abc 失败"); strings.Contains(got, "abc") {
-		t.Fatalf("redactText 没打码: %s", got)
+	if got := mcpkit.RedactText("连接 http://host/mcp?token=abc 失败"); strings.Contains(got, "abc") {
+		t.Fatalf("mcpkit.RedactText 没打码: %s", got)
 	}
 }
 
 func TestExportLogs(t *testing.T) {
 	root := t.TempDir()
 	feature := New(Deps{Paths: core.Paths{Root: root}})
-	feature.logs.add(LogEntry{At: time.Now(), Dir: logRequest, Method: "tools/list",
+	feature.logs.add(mcpkit.LogEntry{At: time.Now(), Dir: mcpkit.DirRequest, Method: "tools/list",
 		Payload: `{"authorization":"Bearer topsecret"}`})
 
 	path, err := feature.exportLogs()

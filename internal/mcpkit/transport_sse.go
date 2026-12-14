@@ -1,4 +1,4 @@
-package mcp
+package mcpkit
 
 import (
 	"context"
@@ -90,12 +90,12 @@ func (t *sseTransport) open(ctx context.Context) error {
 				case endpointCh <- target:
 				default:
 				}
-				t.log(LogEntry{At: time.Now(), Dir: logNotify, Method: "endpoint", Payload: target})
+				t.log(LogEntry{At: time.Now(), Dir: DirNotify, Method: "endpoint", Payload: target})
 				return true
 			}
 			msg, ok := parseRPCMessage(ev.Data)
 			if !ok {
-				t.log(LogEntry{At: time.Now(), Dir: logNotify, Payload: ev.Data})
+				t.log(LogEntry{At: time.Now(), Dir: DirNotify, Payload: ev.Data})
 				return true
 			}
 			if msg.isResponse() {
@@ -109,13 +109,13 @@ func (t *sseTransport) open(ctx context.Context) error {
 					default:
 					}
 				} else {
-					t.log(LogEntry{At: time.Now(), Dir: logNotify, ID: id, Payload: ev.Data})
+					t.log(LogEntry{At: time.Now(), Dir: DirNotify, ID: id, Payload: ev.Data})
 				}
 				return true
 			}
 			// 服务端的请求/通知：只记录。旧版协议允许 server 发起 sampling 等请求，
 			// 测试台不实现那些能力，回错误帧反而会让对端挂住，静默记录最安全。
-			t.log(LogEntry{At: time.Now(), Dir: logNotify, Method: msg.Method,
+			t.log(LogEntry{At: time.Now(), Dir: DirNotify, Method: msg.Method,
 				ID: strings.Trim(string(msg.ID), `"`), Payload: ev.Data})
 			return true
 		})
@@ -180,7 +180,7 @@ func (t *sseTransport) send(ctx context.Context, method, id string, body []byte)
 	started := time.Now()
 	resp, err := t.client.Do(req)
 	if err != nil {
-		t.log(LogEntry{At: started, Dir: logError, Method: method, Err: err.Error()})
+		t.log(LogEntry{At: started, Dir: DirError, Method: method, Err: err.Error()})
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -189,11 +189,11 @@ func (t *sseTransport) send(ctx context.Context, method, id string, body []byte)
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes))
 		var msg rpcMessage
 		if json.Unmarshal(raw, &msg) == nil && msg.Error != nil {
-			t.log(LogEntry{At: started, Dir: logResponse, Method: method, ID: id,
+			t.log(LogEntry{At: started, Dir: DirResponse, Method: method, ID: id,
 				HTTP: resp.StatusCode, ElapsedMS: time.Since(started).Milliseconds(), Payload: string(raw)})
 			return &reply{Error: msg.Error}, nil
 		}
-		t.log(LogEntry{At: started, Dir: logError, Method: method, HTTP: resp.StatusCode,
+		t.log(LogEntry{At: started, Dir: DirError, Method: method, HTTP: resp.StatusCode,
 			ElapsedMS: time.Since(started).Milliseconds(), Payload: string(raw)})
 		return nil, &httpError{Status: resp.StatusCode, Body: string(raw), Header: resp.Status}
 	}
@@ -204,18 +204,18 @@ func (t *sseTransport) send(ctx context.Context, method, id string, body []byte)
 		readErr := readSSE(ctx, resp.Body, func(ev sseEvent) bool {
 			msg, ok := parseRPCMessage(ev.Data)
 			if !ok {
-				t.log(LogEntry{At: started, Dir: logNotify, Payload: ev.Data})
+				t.log(LogEntry{At: started, Dir: DirNotify, Payload: ev.Data})
 				return true
 			}
 			if msg.isResponse() && msg.idMatches(id) {
 				out = &reply{Result: msg.Result, Error: msg.Error}
 				return false
 			}
-			t.log(LogEntry{At: started, Dir: logNotify, Method: msg.Method, Payload: ev.Data})
+			t.log(LogEntry{At: started, Dir: DirNotify, Method: msg.Method, Payload: ev.Data})
 			return true
 		})
 		if out != nil {
-			t.log(LogEntry{At: started, Dir: logResponse, Method: method, ID: id,
+			t.log(LogEntry{At: started, Dir: DirResponse, Method: method, ID: id,
 				ElapsedMS: time.Since(started).Milliseconds()})
 			return out, nil
 		}
@@ -228,7 +228,7 @@ func (t *sseTransport) send(ctx context.Context, method, id string, body []byte)
 			return nil, readErr
 		}
 		if msg, ok := parseRPCMessage(string(raw)); ok {
-			t.log(LogEntry{At: started, Dir: logResponse, Method: method, ID: id,
+			t.log(LogEntry{At: started, Dir: DirResponse, Method: method, ID: id,
 				HTTP: resp.StatusCode, Bytes: len(raw), ElapsedMS: time.Since(started).Milliseconds(), Payload: string(raw)})
 			return &reply{Result: msg.Result, Error: msg.Error}, nil
 		}
@@ -239,7 +239,7 @@ func (t *sseTransport) send(ctx context.Context, method, id string, body []byte)
 	if waiter == nil {
 		return nil, nil
 	}
-	t.log(LogEntry{At: started, Dir: logResponse, Method: method, ID: id,
+	t.log(LogEntry{At: started, Dir: DirResponse, Method: method, ID: id,
 		HTTP: resp.StatusCode, ElapsedMS: time.Since(started).Milliseconds()})
 	select {
 	case result := <-waiter:

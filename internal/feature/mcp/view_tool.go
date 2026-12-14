@@ -13,6 +13,7 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
+	"github.com/xucux/devbox/internal/mcpkit"
 	"github.com/xucux/devbox/internal/platform/clip"
 )
 
@@ -173,7 +174,7 @@ func (f *Feature) formFieldRow(c ui.C, field *formField) {
 			}
 		})
 		if field.Kind == fieldUnsupported {
-			ui.Text(c, firstNonEmpty(field.Text, i18n.T("mcp.detail.useRawJson"))).FontSize(10).Muted().Mono()
+			ui.Text(c, mcpkit.FirstNonEmpty(field.Text, i18n.T("mcp.detail.useRawJson"))).FontSize(10).Muted().Mono()
 			return
 		}
 		f.formFieldControl(c, field)
@@ -277,7 +278,7 @@ func (f *Feature) resultView(c ui.C) {
 				case "resource":
 					f.resourceBlock(key, block)
 				default:
-					ui.Text(key, clipPayload(string(block.Raw))).FontSize(10).Mono().Muted()
+					ui.Text(key, mcpkit.ClipPayload(string(block.Raw))).FontSize(10).Mono().Muted()
 				}
 			}
 			if f.structTree != nil {
@@ -291,7 +292,7 @@ func (f *Feature) resultView(c ui.C) {
 }
 
 // imageBlock 是 image 块：缩略图 + 复制 base64 / 存为文件。
-func (f *Feature) imageBlock(c ui.C, block ContentBlock, bitmap *gfx.Bitmap) {
+func (f *Feature) imageBlock(c ui.C, block mcpkit.ContentBlock, bitmap *gfx.Bitmap) {
 	i18n := f.deps.I18n
 	ui.Column(c).Gap(4).Children(func() {
 		if bitmap != nil {
@@ -300,7 +301,7 @@ func (f *Feature) imageBlock(c ui.C, block ContentBlock, bitmap *gfx.Bitmap) {
 			ui.Text(c, i18n.Tf("mcp.detail.imageBlock", "mime", block.MIMEType)).FontSize(11).Muted()
 		}
 		ui.Row(c).Gap(6).Items(ui.Center).Children(func() {
-			ui.Text(c, firstNonEmpty(block.MIMEType, "image/*")).FontSize(9).Muted().Mono()
+			ui.Text(c, mcpkit.FirstNonEmpty(block.MIMEType, "image/*")).FontSize(9).Muted().Mono()
 			ui.Spacer(c)
 			if ui.Button(c, i18n.T("mcp.detail.copyBase64")).Ghost().XSmall().Clicked() {
 				f.copyText(block.Data)
@@ -313,7 +314,7 @@ func (f *Feature) imageBlock(c ui.C, block ContentBlock, bitmap *gfx.Bitmap) {
 }
 
 // resourceBlock 是 content 里 type=resource 的块。
-func (f *Feature) resourceBlock(c ui.C, block ContentBlock) {
+func (f *Feature) resourceBlock(c ui.C, block mcpkit.ContentBlock) {
 	i18n := f.deps.I18n
 	label := block.URI
 	if block.Resource != nil {
@@ -399,7 +400,7 @@ func lastPathSegment(path string) string {
 }
 
 // saveImageBlock 把图片块解码后写到数据目录，并把路径复制到剪贴板。
-func (f *Feature) saveImageBlock(block ContentBlock) {
+func (f *Feature) saveImageBlock(block mcpkit.ContentBlock) {
 	i18n := f.deps.I18n
 	raw, err := base64.StdEncoding.DecodeString(block.Data)
 	if err != nil {
@@ -557,17 +558,17 @@ func (f *Feature) promptPane(c ui.C) {
 }
 
 // promptByName 查找提示词。
-func (f *Feature) promptByName(name string) Prompt {
+func (f *Feature) promptByName(name string) mcpkit.Prompt {
 	for _, prompt := range f.prompts {
 		if prompt.Name == name {
 			return prompt
 		}
 	}
-	return Prompt{Name: name}
+	return mcpkit.Prompt{Name: name}
 }
 
 // promptResultText 把提示词结果拼成可复制的文本。
-func promptResultText(result *PromptResult) string {
+func promptResultText(result *mcpkit.PromptResult) string {
 	var builder strings.Builder
 	if result.Description != "" {
 		builder.WriteString(result.Description)
@@ -588,12 +589,12 @@ func promptResultText(result *PromptResult) string {
 // 凭据头会带上占位符：真实 token 在系统密钥链里，不能写进剪贴板。
 func (f *Feature) copyMCPConfig() {
 	kind := "http"
-	if f.session.Transport == TransportSSE {
+	if f.session.Transport == mcpkit.TransportSSE {
 		kind = "sse"
 	}
 	headers := map[string]string{}
 	for _, header := range parseHeaderLines(f.headersText) {
-		if isSecretName(header.Name) {
+		if mcpkit.IsSecretName(header.Name) {
 			headers[header.Name] = "Bearer <token>"
 			continue
 		}
@@ -604,7 +605,7 @@ func (f *Feature) copyMCPConfig() {
 		entry["headers"] = headers
 	}
 	raw, err := json.MarshalIndent(map[string]any{
-		"mcpServers": map[string]any{firstNonEmpty(f.session.ServerName, "mcp-server"): entry},
+		"mcpServers": map[string]any{mcpkit.FirstNonEmpty(f.session.ServerName, "mcp-server"): entry},
 	}, "", "  ")
 	if err != nil {
 		f.errText = err.Error()

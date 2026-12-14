@@ -1,4 +1,4 @@
-package mcp
+package mcpkit
 
 import (
 	"context"
@@ -319,7 +319,7 @@ func (c *Client) connectSSE(ctx context.Context) (Session, error) {
 	sess := Session{
 		Transport:       TransportSSE,
 		Era:             EraSSE,
-		ProtocolVersion: firstNonEmpty(result.ProtocolVersion, versionSSE),
+		ProtocolVersion: FirstNonEmpty(result.ProtocolVersion, versionSSE),
 		ServerName:      result.ServerInfo.Name,
 		ServerVersion:   result.ServerInfo.Version,
 		Instructions:    result.Instructions,
@@ -505,7 +505,7 @@ func (c *Client) ReadResource(ctx context.Context, uri string) (ResourceContent,
 		}
 		if out.Blob == "" && item.Blob != "" {
 			out.Blob = item.Blob
-			out.MIMEType = firstNonEmpty(item.MIMEType, out.MIMEType)
+			out.MIMEType = FirstNonEmpty(item.MIMEType, out.MIMEType)
 		}
 		if item.Text != "" {
 			texts = append(texts, item.Text)
@@ -606,7 +606,7 @@ func contentText(raw json.RawMessage) string {
 			return block.Resource.Text
 		}
 	}
-	return clipPayload(string(raw))
+	return ClipPayload(string(raw))
 }
 
 // joinErrors 把多条探测失败合成一条可读的错误。
@@ -642,7 +642,7 @@ func joinStrings(list []string) string {
 	return out
 }
 
-func firstNonEmpty(values ...string) string {
+func FirstNonEmpty(values ...string) string {
 	for _, v := range values {
 		if v != "" {
 			return v

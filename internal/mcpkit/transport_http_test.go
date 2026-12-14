@@ -1,4 +1,4 @@
-package mcp
+package mcpkit
 
 import (
 	"context"
@@ -229,7 +229,7 @@ func TestConnectModern(t *testing.T) {
 	// 流里的通知要进日志，且日志里能看出这是一条通知而不是响应。
 	var sawNotify bool
 	for _, entry := range sink.all() {
-		if entry.Dir == logNotify && strings.Contains(entry.Payload, "notifications/progress") {
+		if entry.Dir == DirNotify && strings.Contains(entry.Payload, "notifications/progress") {
 			sawNotify = true
 		}
 	}
@@ -393,7 +393,7 @@ func TestErrorMapping(t *testing.T) {
 			if err == nil {
 				t.Fatal("期望连接失败")
 			}
-			message := humanizeError(newTestI18n(t), err)
+			message := HumanizeError(newTestI18n(t), err)
 			if tc.contains != "" && !strings.Contains(message, tc.contains) {
 				t.Fatalf("错误文案 = %q，应包含 %q", message, tc.contains)
 			}

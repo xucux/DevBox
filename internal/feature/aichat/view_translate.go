@@ -7,6 +7,7 @@ import (
 
 	"github.com/vivaui/viva/ui"
 
+	"github.com/xucux/devbox/internal/aiagent"
 	"github.com/xucux/devbox/internal/core"
 	"github.com/xucux/devbox/internal/kit"
 	"github.com/xucux/devbox/internal/platform/clip"
@@ -130,15 +131,15 @@ func (f *Feature) startTranslate() {
 	f.translateCancel = cancel
 	f.invalidate()
 
-	req := ChatRequest{
+	req := aiagent.ChatRequest{
 		Provider: p,
 		APIKey:   key,
 		Model:    m.ID,
-		Messages: []ChatMessage{{Role: roleUser, Content: prompt}},
+		Messages: []aiagent.ChatMessage{{Role: roleUser, Content: prompt}},
 		Stream:   false,
 	}
 	go func() {
-		result, chatErr := Chat(ctx, f.client(), req, nil)
+		result, chatErr := aiagent.Chat(ctx, f.client(), req, nil)
 		f.post(func() {
 			if run != f.translateRun {
 				return

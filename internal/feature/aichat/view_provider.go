@@ -10,6 +10,7 @@ import (
 
 	"github.com/vivaui/viva/ui"
 
+	"github.com/xucux/devbox/internal/aiagent"
 	"github.com/xucux/devbox/internal/core"
 	"github.com/xucux/devbox/internal/kit"
 )
@@ -440,7 +441,7 @@ func (f *Feature) testConnection() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		err := TestConnection(ctx, f.client(), p, key, model.ID)
+		err := aiagent.TestConnection(ctx, f.client(), p, key, model.ID)
 		f.post(func() {
 			f.testing = false
 			if err != nil {

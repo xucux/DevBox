@@ -1,4 +1,4 @@
-package mcp
+package mcpkit
 
 import (
 	"context"
@@ -97,10 +97,10 @@ func (t *httpTransport) send(ctx context.Context, method, id string, body []byte
 	}
 
 	started := time.Now()
-	entry := LogEntry{At: started, Dir: logRequest, Method: method, ID: id, Payload: string(body)}
+	entry := LogEntry{At: started, Dir: DirRequest, Method: method, ID: id, Payload: string(body)}
 	resp, err := t.client.Do(req)
 	if err != nil {
-		entry.Dir, entry.Err, entry.ElapsedMS = logError, err.Error(), time.Since(started).Milliseconds()
+		entry.Dir, entry.Err, entry.ElapsedMS = DirError, err.Error(), time.Since(started).Milliseconds()
 		t.log(entry)
 		return nil, err
 	}
@@ -109,7 +109,7 @@ func (t *httpTransport) send(ctx context.Context, method, id string, body []byte
 	sessionID := resp.Header.Get(headerSession)
 	if id == "" {
 		defer drain(resp.Body)
-		t.log(LogEntry{At: started, Dir: logResponse, Method: method, HTTP: resp.StatusCode,
+		t.log(LogEntry{At: started, Dir: DirResponse, Method: method, HTTP: resp.StatusCode,
 			ElapsedMS: time.Since(started).Milliseconds()})
 		if resp.StatusCode >= 400 {
 			return nil, &httpError{Status: resp.StatusCode, Body: readSnippet(resp.Body), Header: resp.Status}
@@ -124,11 +124,11 @@ func (t *httpTransport) send(ctx context.Context, method, id string, body []byte
 		if json.Unmarshal(raw, &msg) == nil && msg.Error != nil {
 			result.Error = msg.Error
 		} else {
-			t.log(LogEntry{At: started, Dir: logError, Method: method, HTTP: resp.StatusCode,
+			t.log(LogEntry{At: started, Dir: DirError, Method: method, HTTP: resp.StatusCode,
 				ElapsedMS: time.Since(started).Milliseconds(), Payload: string(raw)})
 			return nil, &httpError{Status: resp.StatusCode, Body: string(raw), Header: resp.Status}
 		}
-		t.log(LogEntry{At: started, Dir: logResponse, Method: method, ID: id, HTTP: resp.StatusCode,
+		t.log(LogEntry{At: started, Dir: DirResponse, Method: method, ID: id, HTTP: resp.StatusCode,
 			ElapsedMS: time.Since(started).Milliseconds(), Payload: string(raw)})
 		return result, nil
 	}
@@ -141,21 +141,21 @@ func (t *httpTransport) send(ctx context.Context, method, id string, body []byte
 			}
 			msg, ok := parseRPCMessage(ev.Data)
 			if !ok {
-				t.log(LogEntry{At: started, Dir: logNotify, Method: method, Payload: ev.Data})
+				t.log(LogEntry{At: started, Dir: DirNotify, Method: method, Payload: ev.Data})
 				return true
 			}
 			if msg.isResponse() && msg.idMatches(id) {
 				out = &reply{Result: msg.Result, Error: msg.Error, SessionID: sessionID}
-				t.log(LogEntry{At: started, Dir: logResponse, Method: method, ID: id, HTTP: resp.StatusCode,
+				t.log(LogEntry{At: started, Dir: DirResponse, Method: method, ID: id, HTTP: resp.StatusCode,
 					ElapsedMS: time.Since(started).Milliseconds(), Payload: ev.Data})
 				return false
 			}
-			t.log(LogEntry{At: started, Dir: logNotify, Method: msg.Method, ID: strings.Trim(string(msg.ID), `"`),
+			t.log(LogEntry{At: started, Dir: DirNotify, Method: msg.Method, ID: strings.Trim(string(msg.ID), `"`),
 				HTTP: resp.StatusCode, Payload: ev.Data})
 			return true
 		})
 		if err != nil && out == nil {
-			t.log(LogEntry{At: started, Dir: logError, Method: method, HTTP: resp.StatusCode,
+			t.log(LogEntry{At: started, Dir: DirError, Method: method, HTTP: resp.StatusCode,
 				ElapsedMS: time.Since(started).Milliseconds(), Err: err.Error()})
 			return nil, err
 		}
@@ -167,14 +167,14 @@ func (t *httpTransport) send(ctx context.Context, method, id string, body []byte
 
 	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
 	if readErr != nil {
-		t.log(LogEntry{At: started, Dir: logError, Method: method, Err: readErr.Error()})
+		t.log(LogEntry{At: started, Dir: DirError, Method: method, Err: readErr.Error()})
 		return nil, readErr
 	}
-	t.log(LogEntry{At: started, Dir: logResponse, Method: method, ID: id, HTTP: resp.StatusCode,
+	t.log(LogEntry{At: started, Dir: DirResponse, Method: method, ID: id, HTTP: resp.StatusCode,
 		Bytes: len(raw), ElapsedMS: time.Since(started).Milliseconds(), Payload: string(raw)})
 	msg, ok := parseRPCMessage(string(raw))
 	if !ok {
-		return nil, fmt.Errorf("响应不是 JSON-RPC：%s", clipPayload(string(raw)))
+		return nil, fmt.Errorf("响应不是 JSON-RPC：%s", ClipPayload(string(raw)))
 	}
 	return &reply{Result: msg.Result, Error: msg.Error, SessionID: sessionID}, nil
 }

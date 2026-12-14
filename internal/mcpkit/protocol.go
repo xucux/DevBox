@@ -6,7 +6,7 @@
 //   - 覆盖三代传输：2026-07-28 现代（无握手、无 session、每条请求带 _meta）、
 //     2025-xx 握手代（initialize + Mcp-Session-Id）、2024-11-05 旧版 HTTP+SSE；
 //   - 不做 stdio（那要管子进程与 Windows 控制台闪烁，见 AGENTS 铁律 15），也不做 OAuth。
-package mcp
+package mcpkit
 
 import (
 	"encoding/json"
@@ -133,7 +133,7 @@ type Resource struct {
 
 // Display 返回界面上显示的名字。
 func (r Resource) Display() string {
-	return firstNonEmpty(r.Title, r.Name, r.URI)
+	return FirstNonEmpty(r.Title, r.Name, r.URI)
 }
 
 // ResourceContent 是 resources/read 的结果（文本或 base64 blob）。
@@ -153,7 +153,7 @@ type Prompt struct {
 }
 
 // Display 返回界面上显示的名字。
-func (p Prompt) Display() string { return firstNonEmpty(p.Title, p.Name) }
+func (p Prompt) Display() string { return FirstNonEmpty(p.Title, p.Name) }
 
 // PromptArgument 是 prompt 模板的一个参数。
 type PromptArgument struct {

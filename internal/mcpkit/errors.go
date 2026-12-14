@@ -1,4 +1,4 @@
-package mcp
+package mcpkit
 
 import (
 	"context"
@@ -10,11 +10,11 @@ import (
 	"github.com/xucux/devbox/internal/kit"
 )
 
-// humanizeError 把底层错误翻成给人看的一句话（计划 §5.7）。
+// HumanizeError 把底层错误翻成给人看的一句话（计划 §5.7）。
 //
 // 原始错误仍然进日志与「复制详情」，这里只负责让错误条读得懂：
 // 401/403 要告诉人去设置里填 Authorization，-32022 要列出服务器支持的版本。
-func humanizeError(i18n *kit.I18n, err error) string {
+func HumanizeError(i18n *kit.I18n, err error) string {
 	if err == nil {
 		return ""
 	}
@@ -43,7 +43,7 @@ func humanizeError(i18n *kit.I18n, err error) string {
 		case 406:
 			return i18n.T("mcp.error.notAcceptable")
 		}
-		return redactText(httpErr.Error())
+		return RedactText(httpErr.Error())
 	}
 	switch {
 	case errors.Is(err, context.Canceled):
@@ -55,25 +55,25 @@ func humanizeError(i18n *kit.I18n, err error) string {
 	if errors.As(err, &netErr) && netErr.Timeout() {
 		return i18n.T("mcp.error.timeout")
 	}
-	return redactText(err.Error())
+	return RedactText(err.Error())
 }
 
-// redactText 把文本里出现的 URL 查询串凭据打码（日志与错误条都会用到）。
-func redactText(text string) string {
+// RedactText 把文本里出现的 URL 查询串凭据打码（日志与错误条都会用到）。
+func RedactText(text string) string {
 	if !strings.Contains(text, "?") {
 		return text
 	}
 	fields := strings.Fields(text)
 	for index, field := range fields {
 		if strings.Contains(field, "?") {
-			fields[index] = redactURL(field)
+			fields[index] = RedactURL(field)
 		}
 	}
 	return strings.Join(fields, " ")
 }
 
-// redactURL 把 URL 查询串里疑似凭据的参数值替换成 ****。
-func redactURL(raw string) string {
+// RedactURL 把 URL 查询串里疑似凭据的参数值替换成 ****。
+func RedactURL(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return raw
@@ -81,7 +81,7 @@ func redactURL(raw string) string {
 	query := u.Query()
 	changed := false
 	for name := range query {
-		if isSecretName(name) {
+		if IsSecretName(name) {
 			query.Set(name, "****")
 			changed = true
 		}
@@ -91,4 +91,25 @@ func redactURL(raw string) string {
 	}
 	u.RawQuery = query.Encode()
 	return u.String()
+}
+
+// IsSecretName 判断查询参数名 / 头名是否像凭据。
+//
+// 只按关键词粗判：MCP server 的鉴权头五花八门，宁可多打码也不要把 token 写进日志与工单。
+func IsSecretName(name string) bool {
+	lower := strings.ToLower(name)
+	for _, token := range []string{"token", "secret", "key", "password", "passwd", "auth", "cookie", "sig", "signature"} {
+		if strings.Contains(lower, token) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsMethodMissing 报告错误是不是「服务器没有这个方法」（JSON-RPC -32601）。
+//
+// 界面要区分「连接失败」与「这个 server 就是没有 tools」——后者不是错误，是空列表。
+func IsMethodMissing(err error) bool {
+	var rpcErr *rpcError
+	return errors.As(err, &rpcErr) && rpcErr.Code == -32601
 }

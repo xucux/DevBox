@@ -22,8 +22,8 @@ import (
 
 func TestRenderWorkbench(t *testing.T) {
 	i18n := newTestI18n(t)
-	sink := &logSink{}
-	server := modernServer(t, sink)
+	sink := &stubLog{}
+	server := stubModernServer(t, sink)
 	defer server.Close()
 
 	feature := New(Deps{
@@ -95,7 +95,7 @@ func TestRenderWorkbench(t *testing.T) {
 // TestRenderResourcesAndPrompts 覆盖 P3 的两个只读面板：资源读取与提示词展开。
 func TestRenderResourcesAndPrompts(t *testing.T) {
 	i18n := newTestI18n(t)
-	server := handshakeServer(t)
+	server := stubHandshakeServer(t)
 	defer server.Close()
 
 	feature := New(Deps{
@@ -242,4 +242,17 @@ func shot(t *testing.T, session *headless.Session, name string) {
 		t.Fatal(err)
 	}
 	t.Logf("截图已写入 %s", path)
+}
+
+// newTestI18n 返回中文词典（目检里的文案断言也用它）。
+//
+// 协议层的测试在 internal/mcpkit，那边有一份同名 helper；测试不能跨包共用未导出函数，
+// 这里各留一份比导出一个只在测试里用的 API 更干净。
+func newTestI18n(t *testing.T) *kit.I18n {
+	t.Helper()
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatalf("加载词典失败: %v", err)
+	}
+	return i18n
 }

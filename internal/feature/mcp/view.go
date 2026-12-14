@@ -10,6 +10,7 @@ import (
 
 	"github.com/xucux/devbox/internal/core"
 	"github.com/xucux/devbox/internal/kit"
+	"github.com/xucux/devbox/internal/mcpkit"
 )
 
 // View 声明整页：连接条 + 左列表 + 右详情 + 底部日志。
@@ -63,8 +64,8 @@ func (f *Feature) connectBar(c ui.C) {
 		})
 		ui.Spacer(c)
 		ui.Select(c, &f.transport,
-			[]TransportKind{TransportAuto, TransportStream, TransportSSE},
-			func(v TransportKind) string { return transportLabel(i18n, v) })
+			[]mcpkit.TransportKind{mcpkit.TransportAuto, mcpkit.TransportStream, mcpkit.TransportSSE},
+			func(v mcpkit.TransportKind) string { return transportLabel(i18n, v) })
 		url := ui.TextField(c, &f.url, "", i18n.T("mcp.urlPlaceholder")).Grow(1).Mono()
 		if url.Submitted() {
 			f.connect()
@@ -395,11 +396,11 @@ func (f *Feature) logPanel(c ui.C, full bool) {
 			row.Element.Children(func() {
 				color := theme.Foreground
 				switch entry.Dir {
-				case logResponse:
+				case mcpkit.DirResponse:
 					color = theme.MutedForeground
-				case logError:
+				case mcpkit.DirError:
 					color = theme.Danger
-				case logNotify:
+				case mcpkit.DirNotify:
 					color = theme.Primary
 				}
 				ui.Text(row.C, formatLogEntry(entry)).FontSize(10).Mono().Color(color).Ellipsis()
@@ -445,7 +446,7 @@ func (f *Feature) historyPanel(c ui.C) {
 				Hit(ui.ID(cc), entry.URL).Hover(ui.Look{}.Background(theme.Hover))
 			clicked := row.Clicked()
 			row.Children(func() {
-				ui.Text(cc, redactText(entry.URL)).FontSize(11).Mono().Ellipsis()
+				ui.Text(cc, mcpkit.RedactText(entry.URL)).FontSize(11).Mono().Ellipsis()
 				meta := strings.TrimSpace(entry.Transport)
 				if entry.Detected != "" {
 					meta += " · " + entry.Detected
@@ -548,9 +549,9 @@ func (f *Feature) logsText() string {
 }
 
 // formatLogEntry 是一行日志摘要。
-func formatLogEntry(entry LogEntry) string {
+func formatLogEntry(entry mcpkit.LogEntry) string {
 	arrow := "<-"
-	if entry.Dir == logRequest {
+	if entry.Dir == mcpkit.DirRequest {
 		arrow = "->"
 	}
 	line := entry.At.Format("15:04:05") + " " + arrow + " " + entry.Method
@@ -580,7 +581,7 @@ func formatLogEntry(entry LogEntry) string {
 }
 
 // resultSummary 是结果的一行元信息。
-func resultSummary(result *CallResult) string {
+func resultSummary(result *mcpkit.CallResult) string {
 	return fmt.Sprintf("%dms · %s", result.ElapsedMS, humanBytes(result.Bytes))
 }
 
@@ -601,11 +602,11 @@ func humanBytes(size int) string {
 }
 
 // transportLabel 是传输下拉的文案。
-func transportLabel(i18n *kit.I18n, kind TransportKind) string {
+func transportLabel(i18n *kit.I18n, kind mcpkit.TransportKind) string {
 	switch kind {
-	case TransportStream:
+	case mcpkit.TransportStream:
 		return i18n.T("mcp.transport.stream")
-	case TransportSSE:
+	case mcpkit.TransportSSE:
 		return i18n.T("mcp.transport.sse")
 	default:
 		return i18n.T("mcp.transport.auto")

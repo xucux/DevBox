@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/xucux/devbox/internal/mcpkit"
 	"sort"
 	"strconv"
 	"strings"
@@ -303,7 +304,7 @@ func flattenProperties(prefix []string, props map[string]json.RawMessage, requir
 			Path:        path,
 			Depth:       depth,
 			Name:        name,
-			Title:       firstNonEmpty(desc.title, name),
+			Title:       mcpkit.FirstNonEmpty(desc.title, name),
 			Description: desc.description,
 			Group:       strings.Join(prefix, "."),
 			Required:    required[name],

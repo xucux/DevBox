@@ -46,6 +46,8 @@ DevBox/
 │   ├── kit/                    # 主题令牌、i18n、通用列表/表格适配、Toast、错误提示
 │   ├── core/                   # 配置读写、bbolt 存储、日志、路径、错误类型
 │   ├── platform/               # 平台抽象接口（platform.go）+ windows/ + linux/
+│   ├── mcpkit/                 # MCP 协议客户端（三传输 + 工具/资源/提示词），纯标准库、无 UI
+│   ├── aiagent/                # 大模型请求与工具循环（openai/anthropic 两族）+ 机器人运行时
 │   └── feature/                # 每个功能一个子包，见 §5
 ├── assets/                     # go:embed：i18n json、manual json、software.md、图标
 ├── plan/                       # 迭代计划（含 README 索引）
@@ -56,6 +58,10 @@ DevBox/
 规则：
 - **feature 之间不允许互相 import**。跨功能通信走 `internal/core/handoff`（见 §6）或 `kit` 公共件。
 - **业务代码不直接调 Win32/Linux syscall**，一律走 `internal/platform` 接口；平台实现用 build tag 分文件。
+- **`internal/mcpkit` / `internal/aiagent` 是「被多个 feature 用的库包」，不是 `utils`**：
+  前者只放 MCP 协议（三传输、JSON-RPC、工具调用），后者只放模型请求与工具循环；两者都
+  **不许 import `viva/ui`**，也不许 import 任何 `internal/feature/*`。跨 feature 需要同一种能力时先看是不是这两类；
+  纯工具函数优先留在用它的那个 feature 里，别再造一层。
 - **`internal/platform` 只准依赖 `golang.org/x/sys` 与标准库**。需要 Viva 能力的封装另起子包
   （已有 `platform/caps`、`platform/clip`）：同一个包内同时 import `viva/app` 与 `x/sys/windows` 时，
   Go 1.27 的 PIE 测试二进制会在 init 阶段以 `0xffffffff` 退出——

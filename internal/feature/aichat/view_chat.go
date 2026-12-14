@@ -10,6 +10,7 @@ import (
 	"github.com/vivaui/viva/ui"
 	mdview "github.com/vivaui/viva/ui/markdown"
 
+	"github.com/xucux/devbox/internal/aiagent"
 	"github.com/xucux/devbox/internal/core"
 	"github.com/xucux/devbox/internal/kit"
 )
@@ -225,7 +226,7 @@ func (f *Feature) sendChat() {
 	f.persistChatPrefs()
 	f.invalidate()
 
-	req := ChatRequest{
+	req := aiagent.ChatRequest{
 		Provider:    p,
 		APIKey:      key,
 		Model:       m.ID,
@@ -251,7 +252,7 @@ func (f *Feature) sendChat() {
 			last = time.Now()
 			f.post(func() { f.updateMessage(run, assistMsg.ID, partial, false, false) })
 		}
-		result, chatErr := Chat(ctx, f.client(), req, onDelta)
+		result, chatErr := aiagent.Chat(ctx, f.client(), req, onDelta)
 		f.post(func() {
 			if run != f.runID {
 				return

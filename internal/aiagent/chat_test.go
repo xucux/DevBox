@@ -1,4 +1,4 @@
-package aichat
+package aiagent
 
 import (
 	"context"
@@ -150,9 +150,9 @@ func TestChatHTTPErrorBody(t *testing.T) {
 
 func TestChatEndpointRules(t *testing.T) {
 	cases := []struct {
-		name  string
-		p     core.AIProvider
-		want  string
+		name string
+		p    core.AIProvider
+		want string
 	}{
 		{"openai-base", core.AIProvider{Type: core.AIProtocolOpenAI, BaseURL: "https://api.deepseek.com/"}, "https://api.deepseek.com/v1/chat/completions"},
 		{"openai-v1", core.AIProvider{Type: core.AIProtocolOpenAI, BaseURL: "https://x/v1"}, "https://x/v1/chat/completions"},

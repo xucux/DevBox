@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/xucux/devbox/internal/aiagent"
 	"github.com/xucux/devbox/internal/core"
 )
 
@@ -128,8 +129,8 @@ func indexOf(list []string, value string) int {
 }
 
 // chatMessages 把当前会话转换成请求消息；跳过失败的助手消息与空内容。
-func chatMessages(messages []Message) []ChatMessage {
-	out := make([]ChatMessage, 0, len(messages))
+func chatMessages(messages []Message) []aiagent.ChatMessage {
+	out := make([]aiagent.ChatMessage, 0, len(messages))
 	for _, m := range messages {
 		if m.Error || m.Stopped {
 			continue
@@ -138,7 +139,7 @@ func chatMessages(messages []Message) []ChatMessage {
 		if content == "" {
 			continue
 		}
-		out = append(out, ChatMessage{Role: m.Role, Content: content})
+		out = append(out, aiagent.ChatMessage{Role: m.Role, Content: content})
 	}
 	return out
 }

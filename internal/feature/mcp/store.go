@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	vivaapp "github.com/vivaui/viva/app"
+	"github.com/xucux/devbox/internal/mcpkit"
 )
 
 // 自定义请求头里的凭据不进 config.json（计划 §4.4）：
@@ -61,11 +62,11 @@ func (f *Feature) loadHeaderSecret(rawURL, name string) (string, error) {
 //   - 凭据头的值被打码或留空 → 从密钥链取（界面上看不到明文）；
 //   - 凭据头填了明文 → 顺手写进密钥链，配置里不落明文；
 //   - 非凭据头原样发送。
-func (f *Feature) resolveHeaders(rawURL, text string) []Header {
+func (f *Feature) resolveHeaders(rawURL, text string) []mcpkit.Header {
 	headers := parseHeaderLines(text)
 	for i := range headers {
 		header := &headers[i]
-		if !isSecretName(header.Name) {
+		if !mcpkit.IsSecretName(header.Name) {
 			continue
 		}
 		if header.Value == "" || header.Value == maskedValue || strings.HasPrefix(header.Value, "••") {
@@ -81,7 +82,7 @@ func (f *Feature) resolveHeaders(rawURL, text string) []Header {
 
 // maskedHeaderValue 是回填配置时给凭据头的显示值。
 func maskedHeaderValue(name, value string) string {
-	if isSecretName(name) {
+	if mcpkit.IsSecretName(name) {
 		return ""
 	}
 	return value
