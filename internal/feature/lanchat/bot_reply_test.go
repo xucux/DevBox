@@ -216,6 +216,72 @@ func TestBotIgnoresMasterChatter(t *testing.T) {
 	}
 }
 
+// H5（手机代发）的群消息同样要触发：主人在手机上 @ 机器人是一个意思。
+//
+// h5SendText 的群聊分支要求 engine 非空，这里给一个**未 Start** 的引擎：
+// sendTo / leaderConnLocked 在没有任何连接时安静失败，正好是
+// 「不联网也能走完落库 → mentionsFor → 触发判定」的最小环境。
+func TestBotRepliesWhenH5Mentions(t *testing.T) {
+	runner := &fakeBotRunner{replies: []string{"收到"}}
+	bot := triggerBot(core.BotTriggerMention)
+	feature := botE2EFeature(t, runner, bot)
+	feature.setEngine(NewEngine(EngineDeps{Identity: feature.ident, Config: feature.cfg, Handler: feature}))
+
+	session := &h5Session{Name: "测试手机", MobileID: "mobile-1"}
+	if err := feature.h5SendText(session, GroupConvID("g1"), "@小盒 在吗"); err != nil {
+		t.Fatalf("手机代发失败: %v", err)
+	}
+
+	// 手机手打的「@昵称」必须被反查成结构化 Mentions，机器人靠它精确命中。
+	messages, err := feature.chat.Messages(GroupConvID("g1"), 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent *Message
+	for i := range messages {
+		if messages[i].From == feature.ident.NodeID && messages[i].Bot == nil {
+			sent = &messages[i]
+		}
+	}
+	if sent == nil {
+		t.Fatal("手机代发的消息应落库")
+	}
+	if len(sent.Mentions) != 1 || sent.Mentions[0] != bot.ID {
+		t.Fatalf("手机手打的 @ 应反查成结构化 Mentions，实际 %v", sent.Mentions)
+	}
+
+	waitForBots(t, func() bool {
+		ms, err := feature.chat.Messages(GroupConvID("g1"), 50)
+		if err != nil {
+			return false
+		}
+		for _, m := range ms {
+			if m.Bot != nil && m.Bot.ID == bot.ID {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// 手机上没 @ 的普通消息同样不触发（与桌面端同一套守卫）。
+func TestBotIgnoresH5Chatter(t *testing.T) {
+	runner := &fakeBotRunner{replies: []string{"不该出现"}}
+	bot := triggerBot(core.BotTriggerAll)
+	feature := botE2EFeature(t, runner, bot)
+	feature.setEngine(NewEngine(EngineDeps{Identity: feature.ident, Config: feature.cfg, Handler: feature}))
+
+	session := &h5Session{Name: "测试手机", MobileID: "mobile-1"}
+	if err := feature.h5SendText(session, GroupConvID("g1"), "随便记一句"); err != nil {
+		t.Fatalf("手机代发失败: %v", err)
+	}
+
+	time.Sleep(50 * time.Millisecond)
+	if takes, _ := runner.snapshot(); takes != 0 {
+		t.Fatalf("手机未 @ 的普通消息不该触发，实际 take=%d", takes)
+	}
+}
+
 // 机器人自己发的消息不能再次触发（防环）：否则会无限自问自答。
 func TestBotDoesNotReplyToItself(t *testing.T) {
 	runner := &fakeBotRunner{replies: []string{"不该出现"}}
