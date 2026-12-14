@@ -133,7 +133,11 @@ func (f *Feature) providerDetail(c ui.C) {
 		ui.Divider(c)
 		ui.Scroll(c).Grow(1).Scrollbars().Children(func() {
 			ui.Column(c).FillWidth().Pad(kit.PagePad).Gap(10).Children(func() {
+				// 标题一律自己画：ui.TextField/TextArea 的 Label 只进无障碍树，不画在界面上；
+				// 只靠 placeholder 的话，填了内容或 placeholder 为空时就认不出这一项是什么。
+				ui.Text(c, i18n.T("aichat.provider.name")).FontSize(11).Muted()
 				ui.TextField(c, &f.form.Name, i18n.T("aichat.provider.name"), "")
+				ui.Text(c, i18n.T("aichat.provider.slug")).FontSize(11).Muted()
 				ui.TextField(c, &f.form.Slug, i18n.T("aichat.provider.slug"), "").ReadOnly(true)
 				ui.Text(c, i18n.T("aichat.provider.slugHint")).FontSize(10).Muted()
 
@@ -149,6 +153,7 @@ func (f *Feature) providerDetail(c ui.C) {
 					return i18n.T("aichat.provider.type.custom")
 				}).FillWidth()
 
+				ui.Text(c, i18n.T("aichat.provider.baseURL")).FontSize(11).Muted()
 				ui.TextField(c, &f.form.BaseURL, i18n.T("aichat.provider.baseURL"), i18n.T("aichat.provider.baseURLHint"))
 				ui.Switch(c, &f.form.RawURL, i18n.T("aichat.provider.rawURL"))
 				ui.Text(c, i18n.T("aichat.provider.rawURLHint")).FontSize(10).Muted()
@@ -156,6 +161,7 @@ func (f *Feature) providerDetail(c ui.C) {
 
 				// 密钥：绑 ui.Field 才能在运行时切 Secure（显示/隐藏明文）。
 				// Secure 是「每帧根据 keyVisible 重设」而不是一次性的 Box 选项。
+				ui.Text(c, i18n.T("aichat.provider.apiKey")).FontSize(11).Muted()
 				f.keyField.Secure = !f.keyVisible
 				ui.Row(c).FillWidth().Gap(8).Items(ui.End).Children(func() {
 					ui.Column(c).Grow(1).Children(func() {
@@ -180,9 +186,12 @@ func (f *Feature) providerDetail(c ui.C) {
 					}
 				})
 
+				ui.Text(c, i18n.T("aichat.provider.remark")).FontSize(11).Muted()
 				ui.TextField(c, &f.form.Remark, i18n.T("aichat.provider.remark"), "")
+				ui.Text(c, i18n.T("aichat.provider.headers")).FontSize(11).Muted()
 				ui.TextArea(c, &f.form.Headers, i18n.T("aichat.provider.headers"), i18n.T("aichat.provider.jsonHint")).
 					Mono().Height(70).FillWidth()
+				ui.Text(c, i18n.T("aichat.provider.body")).FontSize(11).Muted()
 				ui.TextArea(c, &f.form.Body, i18n.T("aichat.provider.body"), i18n.T("aichat.provider.jsonHint")).
 					Mono().Height(90).FillWidth()
 

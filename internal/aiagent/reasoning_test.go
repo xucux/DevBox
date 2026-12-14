@@ -130,6 +130,95 @@ func TestReasoningSeparatedFromTextAnthropicStream(t *testing.T) {
 	}
 }
 
+// 有的供应商把思考写在正文里（腾讯混元 `<think:xxxx>…</think:xxxx>`），
+// 非流式也要拆开，不能原样输出给用户。
+func TestInlineThinkTagNonStream(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"好的<think:6124c78e>先分析一下</think:6124c78e>这是答案"}}]}`)
+	}))
+	defer server.Close()
+
+	result, err := Run(context.Background(), server.Client(), RunRequest{
+		Provider: openaiProvider(server.URL),
+		APIKey:   "sk-1",
+		Model:    "m1",
+		Messages: []ChatMessage{{Role: RoleUser, Content: "hi"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Text != "好的这是答案" {
+		t.Fatalf("正文不该带内联思考: %q", result.Text)
+	}
+	if result.Reasoning != "先分析一下" {
+		t.Fatalf("内联思考没拆出来: %q", result.Reasoning)
+	}
+}
+
+// 流式里标签会被切在两条 chunk 之间（`<thi` + `nk>`），也必须完整识别。
+func TestInlineThinkTagStreamAcrossChunks(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, chunk := range []string{
+			`data: {"choices":[{"delta":{"content":"前言<thi"}}]}` + "\n\n",
+			`data: {"choices":[{"delta":{"content":"nk:ab12>想一"}}]}` + "\n\n",
+			`data: {"choices":[{"delta":{"content":"下</thi"}}]}` + "\n\n",
+			`data: {"choices":[{"delta":{"content":"nk:ab12>答案"}}]}` + "\n\n",
+			"data: [DONE]\n\n",
+		} {
+			_, _ = io.WriteString(w, chunk)
+		}
+	}))
+	defer server.Close()
+
+	var textDeltas, reasonDeltas []string
+	result, err := Run(context.Background(), server.Client(), RunRequest{
+		Provider: openaiProvider(server.URL),
+		APIKey:   "sk-1",
+		Model:    "m1",
+		Messages: []ChatMessage{{Role: RoleUser, Content: "hi"}},
+		Stream:   true,
+		Hooks: RunHooks{
+			OnText:      func(delta string) { textDeltas = append(textDeltas, delta) },
+			OnReasoning: func(delta string) { reasonDeltas = append(reasonDeltas, delta) },
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Text != "前言答案" || strings.Join(textDeltas, "") != "前言答案" {
+		t.Fatalf("流式正文串了思考: text=%q deltas=%v", result.Text, textDeltas)
+	}
+	if result.Reasoning != "想一下" || strings.Join(reasonDeltas, "") != "想一下" {
+		t.Fatalf("流式思考没拆出来: reasoning=%q deltas=%v", result.Reasoning, reasonDeltas)
+	}
+}
+
+// 标签没闭合时不能吞字符：残留的半个标签按正文还回去。
+func TestInlineThinkUnclosedTagKeptAsText(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"content":"答案<think"}}]}`+"\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	result, err := Run(context.Background(), server.Client(), RunRequest{
+		Provider: openaiProvider(server.URL),
+		APIKey:   "sk-1",
+		Model:    "m1",
+		Messages: []ChatMessage{{Role: RoleUser, Content: "hi"}},
+		Stream:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Text != "答案<think" {
+		t.Fatalf("未闭合的标签不该丢字符: %q", result.Text)
+	}
+}
+
 // 群聊机器人只发正文：供应商返回思考时，回复文本里不该出现思考。
 func TestBotReplyDropsReasoning(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

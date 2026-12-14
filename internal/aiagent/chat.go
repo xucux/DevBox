@@ -427,6 +427,8 @@ func readOnce(body io.Reader, protocol string) (Turn, error) {
 		}
 		turn.Text = text.String()
 		turn.Reasoning = thinking.String()
+		// 协议字段之外，正文里也可能内联 <think…>…</think…>。
+		turn.Text, turn.Reasoning = splitInlineThink(turn.Text, turn.Reasoning)
 		return turn, nil
 	}
 
@@ -469,6 +471,8 @@ func readOnce(body io.Reader, protocol string) (Turn, error) {
 	if turn.Reasoning == "" {
 		turn.Reasoning = rawText(choice.Message.Reasoning)
 	}
+	// 协议字段之外，正文里也可能内联 <think…>…</think…>。
+	turn.Text, turn.Reasoning = splitInlineThink(turn.Text, turn.Reasoning)
 	for _, call := range choice.Message.ToolCalls {
 		args := json.RawMessage(strings.TrimSpace(call.Function.Arguments))
 		if len(args) == 0 {
@@ -552,8 +556,10 @@ type streamState struct {
 	onReason func(string)
 	text     strings.Builder
 	reason   strings.Builder
-	order    []int
-	byIndex  map[int]*flowCall
+	// think 负责把正文里内联的 <think…>…</think…> 拆到思考里（部分供应商不走协议字段）。
+	think   inlineThink
+	order   []int
+	byIndex map[int]*flowCall
 }
 
 // flowCall 是一个正在累积的工具调用。
@@ -582,6 +588,21 @@ func (s *streamState) addReasoning(delta string) {
 	}
 }
 
+// addText 累积一段正文增量，同时把内联思考块拆到思考通道。
+func (s *streamState) addText(delta string) {
+	if delta == "" {
+		return
+	}
+	text, think := s.think.Feed(delta)
+	if text != "" {
+		s.text.WriteString(text)
+		if s.onDelta != nil {
+			s.onDelta(text)
+		}
+	}
+	s.addReasoning(think)
+}
+
 // slot 按 index 取（或建）一个工具调用槽。
 func (s *streamState) slot(index int) *flowCall {
 	if call, ok := s.byIndex[index]; ok {
@@ -595,7 +616,8 @@ func (s *streamState) slot(index int) *flowCall {
 
 // turn 汇总成一次完整回复；参数为空的调用补 {}，避免下游把空串当坏 JSON。
 func (s *streamState) turn() Turn {
-	out := Turn{Text: s.text.String(), Reasoning: s.reason.String()}
+	restText, restThink := s.think.Finish()
+	out := Turn{Text: s.text.String() + restText, Reasoning: s.reason.String() + restThink}
 	sort.Ints(s.order)
 	for _, index := range s.order {
 		call := s.byIndex[index]
@@ -669,12 +691,7 @@ func handleAnthropicEvent(payload string, state *streamState) error {
 			// 思考块的签名，界面上没有可展示内容。
 		default:
 			// 老版本没有 delta.type，正文直接在 delta.text 里。
-			if chunk.Delta.Text != "" {
-				state.text.WriteString(chunk.Delta.Text)
-				if state.onDelta != nil {
-					state.onDelta(chunk.Delta.Text)
-				}
-			}
+			state.addText(chunk.Delta.Text)
 		}
 	}
 	return nil
@@ -722,12 +739,7 @@ func handleOpenAIEvent(payload string, state *streamState) error {
 	} else {
 		state.addReasoning(rawText(delta.Reasoning))
 	}
-	if delta.Content != "" {
-		state.text.WriteString(delta.Content)
-		if state.onDelta != nil {
-			state.onDelta(delta.Content)
-		}
-	}
+	state.addText(delta.Content)
 	for _, part := range delta.ToolCalls {
 		slot := state.slot(part.Index)
 		if part.ID != "" {
