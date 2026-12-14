@@ -36,10 +36,13 @@ type ChatMessage struct {
 
 // ChatRequest 是一次对话请求。
 type ChatRequest struct {
-	Provider    core.AIProvider
-	APIKey      string
-	Model       string
-	Messages    []ChatMessage
+	Provider core.AIProvider
+	APIKey   string
+	Model    string
+	Messages []ChatMessage
+	// System 是系统提示词。两家位置不同：OpenAI 是 messages[0]，Anthropic 是顶层 system 字段，
+	// 混在 messages 里发给 Anthropic 会被当成普通 user 内容（模型不会当它是约束）。
+	System      string
 	Temperature float64
 	Stream      bool
 	MaxTokens   int
@@ -177,6 +180,9 @@ func buildPayload(req ChatRequest) map[string]any {
 		messages = anthropicMessages(req.Messages)
 	} else {
 		messages = openAIMessages(req.Messages)
+		if system := strings.TrimSpace(req.System); system != "" {
+			messages = append([]map[string]any{{"role": "system", "content": system}}, messages.([]map[string]any)...)
+		}
 	}
 	payload := map[string]any{
 		"model":    req.Model,
@@ -187,6 +193,9 @@ func buildPayload(req ChatRequest) map[string]any {
 		payload["temperature"] = req.Temperature
 	}
 	if req.Provider.Type == core.AIProtocolAnthropic {
+		if system := strings.TrimSpace(req.System); system != "" {
+			payload["system"] = system
+		}
 		maxTokens := req.MaxTokens
 		if maxTokens <= 0 {
 			maxTokens = 4096

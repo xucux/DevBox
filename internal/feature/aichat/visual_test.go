@@ -35,6 +35,14 @@ func TestRenderAIChatPages(t *testing.T) {
 		Enabled: true,
 		Models:  []core.AIModel{{ID: "deepseek-chat", Name: "DeepSeek Chat", Stream: true, ContextMax: 65536}},
 	}}
+	cfg.AIChat.Bots = []core.AIBot{{
+		ID: "bot_1", Name: "小盒", Avatar: "🤖", Enabled: true,
+		ProviderID: "p1", ModelID: "deepseek-chat", Temperature: 0.7,
+		Triggers:     []string{core.BotTriggerMention, core.BotTriggerKeyword},
+		Keywords:     []string{"帮助", "报错"},
+		SystemPrompt: "你是群里的助手，回答简短。",
+		ContextTurns: 12, CooldownS: 5, PerMinute: 6, ReplyMaxRunes: 400,
+	}}
 	cfg.MCP.Servers = []core.MCPServer{{
 		ID:          "mcp_1",
 		Name:        "本地文件",
@@ -179,17 +187,28 @@ func TestRenderAIChatPages(t *testing.T) {
 	if !session.HasText("read_file") {
 		t.Fatal("工具清单未渲染")
 	}
+	if img, err := session.Image(); err == nil {
+		if file, err := os.Create(filepath.Join(dir, "aichat-mcp.png")); err == nil {
+			_ = png.Encode(file, img)
+			_ = file.Close()
+		}
+	}
 
-	img, err := session.Image()
-	if err != nil {
+	feature.tab = tabBots
+	if err := session.Frame(); err != nil {
 		t.Fatal(err)
 	}
-	file, err := os.Create(filepath.Join(dir, "aichat-mcp.png"))
-	if err != nil {
+	if err := session.Wait(200 * time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
-	if err := png.Encode(file, img); err != nil {
-		t.Fatal(err)
+	if !session.HasText("机器人详情") || !session.HasText("什么时候回复") {
+		t.Fatal("机器人页未渲染")
 	}
+	if img, err := session.Image(); err == nil {
+		if file, err := os.Create(filepath.Join(dir, "aichat-bots.png")); err == nil {
+			_ = png.Encode(file, img)
+			_ = file.Close()
+		}
+	}
+
 }

@@ -39,10 +39,12 @@ type ToolExecutor interface {
 
 // RunRequest 是一次带工具的对话。
 type RunRequest struct {
-	Provider    core.AIProvider
-	APIKey      string
-	Model       string
-	Messages    []ChatMessage
+	Provider core.AIProvider
+	APIKey   string
+	Model    string
+	Messages []ChatMessage
+	// System 是系统提示词（机器人的人设）；位置差异由协议层处理。
+	System      string
 	Toolset     Toolset
 	Temperature float64
 	Stream      bool
@@ -112,6 +114,7 @@ func Run(ctx context.Context, client *http.Client, req RunRequest) (RunResult, e
 			APIKey:      req.APIKey,
 			Model:       req.Model,
 			Messages:    messages,
+			System:      req.System,
 			Temperature: req.Temperature,
 			Stream:      req.Stream,
 			MaxTokens:   req.MaxTokens,

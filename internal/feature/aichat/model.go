@@ -20,6 +20,7 @@ const (
 	tabTranslate
 	tabProviders
 	tabMCP
+	tabBots
 )
 
 // secretService 是系统密钥链里的服务名；account 使用供应商的 KeyRef（默认 slug）。
@@ -61,6 +62,35 @@ type ToolActivity struct {
 	Text    string
 	State   string
 	Elapsed time.Duration
+}
+
+// findBot 按 ID 找机器人，返回下标；找不到返回 -1。
+func findBot(cfg *core.Config, id string) int {
+	if cfg == nil || id == "" {
+		return -1
+	}
+	for idx := range cfg.AIChat.Bots {
+		if cfg.AIChat.Bots[idx].ID == id {
+			return idx
+		}
+	}
+	return -1
+}
+
+// botTriggerSummary 是一行触发摘要（列表与详情共用）。
+func botTriggerSummary(bot core.AIBot) []string {
+	labels := make([]string, 0, len(bot.Triggers))
+	for _, trigger := range bot.Triggers {
+		switch trigger {
+		case core.BotTriggerAll:
+			labels = append(labels, "每条消息")
+		case core.BotTriggerKeyword:
+			labels = append(labels, "关键词")
+		case core.BotTriggerMention:
+			labels = append(labels, "被 @")
+		}
+	}
+	return labels
 }
 
 // findServer 按 ID 找 MCP 服务器，返回下标；找不到返回 -1。

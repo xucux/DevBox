@@ -95,6 +95,20 @@ type Feature struct {
 	modelIndex int
 	modelForm  modelForm
 
+	// 机器人。
+	botSelID      string
+	botForm       botForm
+	botList       ui.ListState
+	botDeleteOpen bool
+	botDeleteID   string
+	botTestOpen   bool
+	botTestInput  string
+	botTestLines  []botTestLine
+	botTestBusy   bool
+	botTestErr    string
+	botTestRun    int64
+	botTestCancel context.CancelFunc
+
 	// 工具选择与调用确认。
 	toolPickOpen       bool
 	toolPickHeight     float32
@@ -197,7 +211,7 @@ func (f *Feature) View(c ui.C) {
 	i18n := f.deps.I18n
 
 	f.errorBar(c)
-	tabs := []int{tabChat, tabTranslate, tabProviders, tabMCP}
+	tabs := []int{tabChat, tabTranslate, tabProviders, tabMCP, tabBots}
 	ui.Tabs(c, &f.tab, tabs, func(v int) string {
 		switch v {
 		case tabTranslate:
@@ -206,6 +220,8 @@ func (f *Feature) View(c ui.C) {
 			return i18n.T("aichat.tab.providers")
 		case tabMCP:
 			return i18n.T("aichat.tab.mcp")
+		case tabBots:
+			return i18n.T("aichat.tab.bots")
 		}
 		return i18n.T("aichat.tab.chat")
 	}).Line()
@@ -217,6 +233,8 @@ func (f *Feature) View(c ui.C) {
 		f.providerView(c)
 	case tabMCP:
 		f.mcpView(c)
+	case tabBots:
+		f.botView(c)
 	default:
 		f.chatView(c)
 	}
@@ -276,6 +294,7 @@ func (f *Feature) load() {
 	f.syncForm()
 	f.resetProviderList()
 	f.resetMCPList()
+	f.resetBotList()
 	f.resetMessageList()
 	f.checkKeys()
 }
@@ -309,6 +328,23 @@ func (f *Feature) resetMCPList() {
 		Label:       func(i int) string { return f.mcpServerNameAt(i) },
 	}
 	f.resetMCPToolList()
+}
+
+// resetBotList 重建机器人列表状态。
+func (f *Feature) resetBotList() {
+	f.botList = ui.ListState{
+		NoTypeahead: true,
+		Label:       func(i int) string { return f.botNameAt(i) },
+	}
+}
+
+// botNameAt 返回机器人列表第 i 项的名字。
+func (f *Feature) botNameAt(i int) string {
+	cfg := f.deps.Cfg
+	if cfg == nil || i < 0 || i >= len(cfg.AIChat.Bots) {
+		return ""
+	}
+	return cfg.AIChat.Bots[i].Name
 }
 
 // mcpServerNameAt 返回列表第 i 项的显示名。

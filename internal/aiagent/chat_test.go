@@ -194,3 +194,42 @@ func TestChatStopCanceled(t *testing.T) {
 		t.Fatal("取消后应返回错误")
 	}
 }
+
+// 系统提示词的位置两家不同：OpenAI 是 messages[0]，Anthropic 是顶层字段。
+// 混在 messages 里发给 Anthropic 会被当普通 user 内容，机器人的人设就形同虚设。
+func TestSystemPromptPlacement(t *testing.T) {
+	openai := buildPayload(ChatRequest{
+		Provider: core.AIProvider{Type: core.AIProtocolOpenAI},
+		Model:    "gpt",
+		System:   "你是群里的助手",
+		Messages: []ChatMessage{{Role: RoleUser, Content: "hi"}},
+	})
+	messages, _ := openai["messages"].([]map[string]any)
+	if len(messages) != 2 || messages[0]["role"] != "system" || messages[0]["content"] != "你是群里的助手" {
+		t.Fatalf("OpenAI 系统提示词位置不对: %+v", messages)
+	}
+
+	anthropic := buildPayload(ChatRequest{
+		Provider: core.AIProvider{Type: core.AIProtocolAnthropic},
+		Model:    "claude",
+		System:   "你是群里的助手",
+		Messages: []ChatMessage{{Role: RoleUser, Content: "hi"}},
+	})
+	if anthropic["system"] != "你是群里的助手" {
+		t.Fatalf("Anthropic 应放在顶层 system: %+v", anthropic)
+	}
+	messages, _ = anthropic["messages"].([]map[string]any)
+	if len(messages) != 1 || messages[0]["role"] != "user" {
+		t.Fatalf("Anthropic 的 messages 不该混入 system: %+v", messages)
+	}
+
+	// 空系统提示词不产生空 system 消息。
+	empty := buildPayload(ChatRequest{
+		Provider: core.AIProvider{Type: core.AIProtocolOpenAI},
+		Model:    "gpt",
+		Messages: []ChatMessage{{Role: RoleUser, Content: "hi"}},
+	})
+	if messages, _ := empty["messages"].([]map[string]any); len(messages) != 1 {
+		t.Fatalf("空系统提示词不该加消息: %+v", messages)
+	}
+}
