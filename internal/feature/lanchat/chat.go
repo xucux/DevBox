@@ -752,6 +752,10 @@ func (f *Feature) deliverMessage(msg Message) bool {
 			return false
 		}
 		engine.SendGroupMessage(msg, group.Members)
+		// 主人自己在群里说的话也走一遍机器人判定：显式 @ 了就该回。
+		// 判定内部会挡掉普通闲聊（主人非 @ 的消息不触发，避免自问自答），
+		// 这里只负责把消息递进判定入口（botTriggers 的主人豁免只对 @ 放行）。
+		f.maybeReplyAsBots(msg)
 		return true
 	}
 	peerID := DirectPeerID(msg.ConvID, f.ident.NodeID)

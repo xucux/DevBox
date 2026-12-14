@@ -225,6 +225,8 @@ func (f *Feature) h5SendText(session *h5Session, convID, text string) error {
 			return err
 		}
 		engine.SendGroupMessage(msg, group.Members)
+		// 手机代发也算主人发的：显式 @ 机器人时同样要回（判定内部挡掉普通闲聊）。
+		f.maybeReplyAsBots(msg)
 	} else {
 		peerID := DirectPeerID(convID, self)
 		if peerID == "" {

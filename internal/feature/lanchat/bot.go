@@ -90,8 +90,10 @@ func botTriggers(in botTriggerInput) botTriggerResult {
 	if msg.Bot != nil {
 		return botTriggerResult{}
 	}
-	// 3. 主人自己说的话不触发自己的机器人。
-	if in.SelfNode != "" && msg.From == in.SelfNode {
+	// 3. 主人自己说的话不触发自己的机器人（否则自问自答）；
+	//    但主人显式 @ 了它（结构化 Mentions 或正文 @昵称）就该回——
+	//    群里只有主人一个人时，不放开这条机器人永远没机会说话。
+	if in.SelfNode != "" && msg.From == in.SelfNode && !botMentioned(msg, in.Bot) {
 		return botTriggerResult{}
 	}
 	// 4. 离线回放的旧消息不回。

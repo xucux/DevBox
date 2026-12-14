@@ -172,6 +172,50 @@ func TestBotRepliesWhenMentioned(t *testing.T) {
 	}
 }
 
+// 主人自己在群里 @ 机器人也要回：群里只有主人一个人时，这是机器人唯一的入口。
+//
+// 回归背景：主人发的消息原先被「主人说话不触发」一刀切挡掉，表现为
+// 「群里 @ 它没反应，试聊面板却一切正常」（fixdoc/2026-12-14）。
+func TestBotRepliesWhenMasterMentions(t *testing.T) {
+	runner := &fakeBotRunner{replies: []string{"我在"}}
+	bot := triggerBot(core.BotTriggerMention)
+	feature := botE2EFeature(t, runner, bot)
+
+	msg := botMsg("@小盒 在吗")
+	msg.From = feature.ident.NodeID
+	msg.Mentions = []string{bot.ID}
+	feature.maybeReplyAsBots(msg)
+
+	waitForBots(t, func() bool {
+		messages, err := feature.chat.Messages(GroupConvID("g1"), 50)
+		if err != nil {
+			return false
+		}
+		for _, m := range messages {
+			if m.Bot != nil && m.Bot.ID == bot.ID {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// 主人自己的普通闲聊（没有 @）依旧不触发，防止自问自答。
+func TestBotIgnoresMasterChatter(t *testing.T) {
+	runner := &fakeBotRunner{replies: []string{"不该出现"}}
+	bot := triggerBot(core.BotTriggerAll)
+	feature := botE2EFeature(t, runner, bot)
+
+	msg := botMsg("随便记一句")
+	msg.From = feature.ident.NodeID
+	feature.maybeReplyAsBots(msg)
+
+	time.Sleep(50 * time.Millisecond)
+	if takes, _ := runner.snapshot(); takes != 0 {
+		t.Fatalf("主人未 @ 的普通消息不该触发，实际 take=%d", takes)
+	}
+}
+
 // 机器人自己发的消息不能再次触发（防环）：否则会无限自问自答。
 func TestBotDoesNotReplyToItself(t *testing.T) {
 	runner := &fakeBotRunner{replies: []string{"不该出现"}}

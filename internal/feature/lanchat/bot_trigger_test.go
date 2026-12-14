@@ -101,11 +101,26 @@ func TestBotTriggersGuards(t *testing.T) {
 	if got := botTriggers(in); got.Hit {
 		t.Fatal("机器人自己发的消息不该触发（防环）")
 	}
-	// 主人自己发的消息。
+	// 主人自己发的普通消息。
 	in = base()
 	in.Message.From = self
 	if got := botTriggers(in); got.Hit {
-		t.Fatal("主人自己说的不该触发自己的机器人")
+		t.Fatal("主人自己说的（未 @）不该触发自己的机器人")
+	}
+	// 主人显式 @ 了机器人：应该触发（群里只有主人时，不放开这条机器人永远没机会说话）。
+	in = base()
+	in.Message.From = self
+	in.Message.Text = "@小盒 看下"
+	in.Message.Mentions = []string{"bot_1"}
+	if got := botTriggers(in); !got.Hit {
+		t.Fatal("主人显式 @ 机器人应该触发")
+	}
+	// 主人正文里手打 @昵称（旧客户端没有结构化字段）同样算。
+	in = base()
+	in.Message.From = self
+	in.Message.Text = "@小盒 看下"
+	if got := botTriggers(in); !got.Hit {
+		t.Fatal("主人手打 @昵称也应该触发")
 	}
 	// 系统消息。
 	in = base()
