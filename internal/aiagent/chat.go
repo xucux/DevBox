@@ -52,13 +52,18 @@ type ChatRequest struct {
 
 // Turn 是模型的一次完整回复（可能是纯文本，也可能带着要调用的工具）。
 type Turn struct {
-	Text      string
+	Text string
+	// Reasoning 是模型的思考内容（DeepSeek 的 reasoning_content、Anthropic 的 thinking 块）。
+	// 它只给界面展示，**永远不拼进 Text**：群聊机器人只用 Text，才不会把推理发进群里。
+	Reasoning string
 	ToolCalls []ToolCall
 }
 
-// TurnHooks 是流式过程中的回调；OnDelta 在调用方 goroutine 上执行。
+// TurnHooks 是流式过程中的回调；都在调用方 goroutine 上执行。
 type TurnHooks struct {
 	OnDelta func(string)
+	// OnReasoning 收到一段思考增量；供应商不给思考内容时永远不会被调用。
+	OnReasoning func(string)
 }
 
 // Chat 调用供应商并返回完整回复；流式模式下每收到一段增量就调用 onDelta。
@@ -128,7 +133,7 @@ func runTurn(ctx context.Context, client *http.Client, req ChatRequest, hooks Tu
 	}
 
 	if req.Stream {
-		return readStream(resp.Body, req.Provider.Type, hooks.OnDelta)
+		return readStream(resp.Body, req.Provider.Type, hooks)
 	}
 	return readOnce(resp.Body, req.Provider.Type)
 }
@@ -387,11 +392,12 @@ func readOnce(body io.Reader, protocol string) (Turn, error) {
 	if protocol == core.AIProtocolAnthropic {
 		var chunk struct {
 			Content []struct {
-				Type  string          `json:"type"`
-				Text  string          `json:"text"`
-				ID    string          `json:"id"`
-				Name  string          `json:"name"`
-				Input json.RawMessage `json:"input"`
+				Type     string          `json:"type"`
+				Text     string          `json:"text"`
+				Thinking string          `json:"thinking"`
+				ID       string          `json:"id"`
+				Name     string          `json:"name"`
+				Input    json.RawMessage `json:"input"`
 			} `json:"content"`
 			Error *struct {
 				Message string `json:"message"`
@@ -404,11 +410,13 @@ func readOnce(body io.Reader, protocol string) (Turn, error) {
 			return Turn{}, fmt.Errorf("%s", chunk.Error.Message)
 		}
 		var turn Turn
-		var text strings.Builder
+		var text, thinking strings.Builder
 		for _, part := range chunk.Content {
 			switch part.Type {
 			case "text":
 				text.WriteString(part.Text)
+			case "thinking":
+				thinking.WriteString(part.Thinking)
 			case "tool_use":
 				args := part.Input
 				if len(bytes.TrimSpace(args)) == 0 {
@@ -418,14 +426,17 @@ func readOnce(body io.Reader, protocol string) (Turn, error) {
 			}
 		}
 		turn.Text = text.String()
+		turn.Reasoning = thinking.String()
 		return turn, nil
 	}
 
 	var chunk struct {
 		Choices []struct {
 			Message struct {
-				Content   string `json:"content"`
-				ToolCalls []struct {
+				Content          string          `json:"content"`
+				ReasoningContent json.RawMessage `json:"reasoning_content"`
+				Reasoning        json.RawMessage `json:"reasoning"`
+				ToolCalls        []struct {
 					ID       string `json:"id"`
 					Function struct {
 						Name      string `json:"name"`
@@ -454,6 +465,10 @@ func readOnce(body io.Reader, protocol string) (Turn, error) {
 	if turn.Text == "" {
 		turn.Text = choice.Text
 	}
+	turn.Reasoning = rawText(choice.Message.ReasoningContent)
+	if turn.Reasoning == "" {
+		turn.Reasoning = rawText(choice.Message.Reasoning)
+	}
 	for _, call := range choice.Message.ToolCalls {
 		args := json.RawMessage(strings.TrimSpace(call.Function.Arguments))
 		if len(args) == 0 {
@@ -468,11 +483,11 @@ func readOnce(body io.Reader, protocol string) (Turn, error) {
 //
 // 不假设 chunk 边界：bufio.Scanner 按行切分，空行结束一个事件；
 // 一个事件里多条 data 行按行拼接（SSE 规范）。
-func readStream(body io.Reader, protocol string, onDelta func(string)) (Turn, error) {
+func readStream(body io.Reader, protocol string, hooks TurnHooks) (Turn, error) {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 64<<10), 4<<20)
 
-	state := newStreamState(protocol, onDelta)
+	state := newStreamState(protocol, hooks)
 	var (
 		event string
 		data  []string
@@ -534,7 +549,9 @@ var errStreamDone = fmt.Errorf("stream done")
 type streamState struct {
 	protocol string
 	onDelta  func(string)
+	onReason func(string)
 	text     strings.Builder
+	reason   strings.Builder
 	order    []int
 	byIndex  map[int]*flowCall
 }
@@ -545,8 +562,24 @@ type flowCall struct {
 	args strings.Builder
 }
 
-func newStreamState(protocol string, onDelta func(string)) *streamState {
-	return &streamState{protocol: protocol, onDelta: onDelta, byIndex: map[int]*flowCall{}}
+func newStreamState(protocol string, hooks TurnHooks) *streamState {
+	return &streamState{
+		protocol: protocol,
+		onDelta:  hooks.OnDelta,
+		onReason: hooks.OnReasoning,
+		byIndex:  map[int]*flowCall{},
+	}
+}
+
+// addReasoning 累积一段思考增量并回调；思考与正文走两条独立通道。
+func (s *streamState) addReasoning(delta string) {
+	if delta == "" {
+		return
+	}
+	s.reason.WriteString(delta)
+	if s.onReason != nil {
+		s.onReason(delta)
+	}
 }
 
 // slot 按 index 取（或建）一个工具调用槽。
@@ -562,7 +595,7 @@ func (s *streamState) slot(index int) *flowCall {
 
 // turn 汇总成一次完整回复；参数为空的调用补 {}，避免下游把空串当坏 JSON。
 func (s *streamState) turn() Turn {
-	out := Turn{Text: s.text.String()}
+	out := Turn{Text: s.text.String(), Reasoning: s.reason.String()}
 	sort.Ints(s.order)
 	for _, index := range s.order {
 		call := s.byIndex[index]
@@ -603,6 +636,7 @@ func handleAnthropicEvent(payload string, state *streamState) error {
 		Delta struct {
 			Type        string `json:"type"`
 			Text        string `json:"text"`
+			Thinking    string `json:"thinking"`
 			PartialJSON string `json:"partial_json"`
 		} `json:"delta"`
 		Error *struct {
@@ -628,6 +662,11 @@ func handleAnthropicEvent(payload string, state *streamState) error {
 			if slot, ok := state.byIndex[chunk.Index]; ok {
 				slot.args.WriteString(chunk.Delta.PartialJSON)
 			}
+		case "thinking_delta":
+			// 扩展思考：推理过程单独累计，不混进正文。
+			state.addReasoning(chunk.Delta.Thinking)
+		case "signature_delta":
+			// 思考块的签名，界面上没有可展示内容。
 		default:
 			// 老版本没有 delta.type，正文直接在 delta.text 里。
 			if chunk.Delta.Text != "" {
@@ -646,8 +685,13 @@ func handleOpenAIEvent(payload string, state *streamState) error {
 	var chunk struct {
 		Choices []struct {
 			Delta struct {
-				Content   string `json:"content"`
-				ToolCalls []struct {
+				Content string `json:"content"`
+				// 思考内容各家字段名不同（DeepSeek 用 reasoning_content，OpenRouter 一类用 reasoning），
+				// 少数网关还会把它写成对象/数组——用 RawMessage 收，解不成字符串就跳过，
+				// 否则一条 chunk 解析失败会把正文也丢掉。
+				ReasoningContent json.RawMessage `json:"reasoning_content"`
+				Reasoning        json.RawMessage `json:"reasoning"`
+				ToolCalls        []struct {
 					Index    int    `json:"index"`
 					ID       string `json:"id"`
 					Function struct {
@@ -672,6 +716,12 @@ func handleOpenAIEvent(payload string, state *streamState) error {
 		return nil
 	}
 	delta := chunk.Choices[0].Delta
+	// 两个字段同时出现的供应商极少：优先 reasoning_content，避免同一段思考被记两遍。
+	if text := rawText(delta.ReasoningContent); text != "" {
+		state.addReasoning(text)
+	} else {
+		state.addReasoning(rawText(delta.Reasoning))
+	}
 	if delta.Content != "" {
 		state.text.WriteString(delta.Content)
 		if state.onDelta != nil {
@@ -689,4 +739,19 @@ func handleOpenAIEvent(payload string, state *streamState) error {
 		slot.args.WriteString(part.Function.Arguments)
 	}
 	return nil
+}
+
+// rawText 把 JSON 字符串字段解成文本；对象、数组、null 一律当「没有」。
+//
+// 思考字段必须扛得住这种形态差异：解不出来只丢思考，不能让整条 chunk 解析失败，
+// 否则正文也会跟着消失（用户看到的是「模型没说话」）。
+func rawText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var text string
+	if err := json.Unmarshal(raw, &text); err != nil {
+		return ""
+	}
+	return text
 }

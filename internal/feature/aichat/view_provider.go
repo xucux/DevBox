@@ -62,7 +62,7 @@ func (f *Feature) providerView(c ui.C) {
 			}).Grow(1).FillWidth()
 			if idx := f.providerL.Selected(); idx >= 0 && idx < len(providers) && providers[idx].ID != f.selID {
 				f.selID = providers[idx].ID
-				f.keyDraft = ""
+				f.setKeyText("")
 				f.syncForm()
 				f.invalidate()
 			}
@@ -154,8 +154,21 @@ func (f *Feature) providerDetail(c ui.C) {
 				ui.Text(c, i18n.T("aichat.provider.rawURLHint")).FontSize(10).Muted()
 				ui.Switch(c, &f.form.Enabled, i18n.T("aichat.provider.enabled"))
 
-				ui.TextField(c, &f.keyDraft, i18n.T("aichat.provider.apiKey"), f.keyPlaceholder()).
-					Secure().FillWidth()
+				// 密钥：绑 ui.Field 才能在运行时切 Secure（显示/隐藏明文）。
+				// Secure 是「每帧根据 keyVisible 重设」而不是一次性的 Box 选项。
+				f.keyField.Secure = !f.keyVisible
+				ui.Row(c).FillWidth().Gap(8).Items(ui.End).Children(func() {
+					ui.Column(c).Grow(1).Children(func() {
+						ui.TextField(c, &f.keyField, i18n.T("aichat.provider.apiKey"), f.keyPlaceholder()).FillWidth()
+					})
+					label := i18n.T("aichat.provider.keyShow")
+					if f.keyVisible {
+						label = i18n.T("aichat.provider.keyHide")
+					}
+					if ui.Button(c, label).Ghost().Small().IconOnly().Icon(kit.IconActionPreview).Tooltip(label).Clicked() {
+						f.toggleKeyVisible()
+					}
+				})
 				ui.Row(c).Gap(8).Items(ui.Center).Children(func() {
 					if f.keyState[f.form.ID] {
 						ui.Text(c, i18n.T("aichat.provider.keySaved")).FontSize(10).Muted()
@@ -203,10 +216,24 @@ func (f *Feature) modelSection(c ui.C) {
 		ui.Text(c, i18n.T("aichat.provider.models")).FontSize(12).Bold()
 		ui.Text(c, fmt.Sprintf("%d", len(f.form.Models))).FontSize(10).Muted()
 		ui.Spacer(c).Grow(1)
+		// 拉取只对 OpenAI / Anthropic 两族开放：custom 网关的模型清单格式千差万别。
+		fetchable := f.form.Type == core.AIProtocolOpenAI || f.form.Type == core.AIProtocolAnthropic
+		fetchLabel := i18n.T("aichat.provider.fetchModels")
+		fetch := ui.Button(c, fetchLabel).Outline().Small().Loading(f.remoteBusy).Disabled(!fetchable)
+		if !fetchable {
+			fetch = fetch.Tooltip(i18n.T("aichat.provider.fetchCustom"))
+		}
+		if fetch.Clicked() {
+			f.fetchModels()
+		}
 		if ui.Button(c, i18n.T("aichat.provider.addModel")).Small().Clicked() {
 			f.openModelDialog(-1)
 		}
 	})
+	// 拉取失败不弹窗（很常见，太吵）：在按钮下面给一行红字。
+	if f.remoteErr != "" {
+		ui.Text(c, f.remoteErr).FontSize(10).Color(c.Theme().Danger).OverflowWrap(ui.OverflowWrapAnywhere)
+	}
 	if len(f.form.Models) == 0 {
 		ui.Text(c, i18n.T("aichat.provider.noModels")).FontSize(11).Muted()
 		return
@@ -259,7 +286,57 @@ func (f *Feature) syncForm() {
 		Body:    jsonText(p.Body),
 		Models:  append([]core.AIModel(nil), p.Models...),
 	}
-	f.keyDraft = ""
+	f.keyVisible = false
+	f.setKeyText("")
+}
+
+// keyText 读密钥输入框当前内容。
+//
+// 必须在声明 TextField 之后读：绑 ui.Field 时读的是编辑器本身，
+// 平台在帧一开始就把按键写进去了，声明前读拿到的是上一帧的值。
+func (f *Feature) keyText() string {
+	return strings.TrimSpace(f.keyField.Text())
+}
+
+// setKeyText 把文本写进密钥输入框并复位可见性（切供应商/保存后不该还开着明文）。
+func (f *Feature) setKeyText(text string) {
+	f.keyField.SetText(text)
+	f.keyVisible = false
+}
+
+// toggleKeyVisible 切换密钥明文显示。
+//
+// 已保存的密钥平时不回填输入框（配置里只有 KeyRef，值在系统密钥链），
+// 所以点「显示」时若输入框是空的，就按需把密钥链里的那份读出来——
+// 否则这个按钮对已保存的密钥等于没用。
+func (f *Feature) toggleKeyVisible() {
+	f.keyVisible = !f.keyVisible
+	if f.keyVisible && f.keyText() == "" {
+		f.revealSavedKey()
+	}
+	f.invalidate()
+}
+
+// revealSavedKey 把已保存的密钥读进输入框，供「显示明文」使用。
+//
+// 明文只停在这个编辑器里，不回填配置、不落盘、不进日志；密钥链里没有值时保持空。
+func (f *Feature) revealSavedKey() {
+	cfg := f.deps.Cfg
+	idx := findProvider(cfg, f.form.ID)
+	if cfg == nil || idx < 0 {
+		return
+	}
+	key, err := f.loadSecret(cfg.AIChat.Providers[idx])
+	if err != nil {
+		f.fail(err)
+		return
+	}
+	if key = strings.TrimSpace(key); key == "" {
+		f.markKey(f.form.ID, false)
+		return
+	}
+	f.keyField.SetText(key)
+	f.markKey(f.form.ID, true)
 }
 
 // addProvider 新建一个空白供应商并立即选中。
@@ -280,7 +357,7 @@ func (f *Feature) addProvider() {
 	}
 	cfg.AIChat.Providers = append(cfg.AIChat.Providers, p)
 	f.selID = p.ID
-	f.keyDraft = ""
+	f.setKeyText("")
 	f.syncForm()
 	if err := f.saveConfig(); err != nil {
 		f.fail(err)
@@ -343,13 +420,13 @@ func (f *Feature) saveProvider() {
 	f.deps.Cfg.AIChat.Providers[idx] = updated
 	f.deps.Cfg.AIChat = f.deps.Cfg.AIChat.WithDefaults()
 
-	if key := strings.TrimSpace(f.keyDraft); key != "" {
+	if key := f.keyText(); key != "" {
 		if err := f.storeSecret(updated, key); err != nil {
 			f.fail(err)
 			return
 		}
 		f.markKey(updated.ID, true)
-		f.keyDraft = ""
+		f.setKeyText("")
 	}
 	// WithDefaults 可能重排，按 ID 找回。
 	f.selID = updated.ID
@@ -383,7 +460,7 @@ func (f *Feature) clearKey() {
 		f.fail(err)
 		return
 	}
-	f.keyDraft = ""
+	f.setKeyText("")
 	f.markKey(f.form.ID, false)
 	f.toaster.Show(f.deps.I18n.T("aichat.provider.keyCleared"), "", ui.ToastSuccess)
 	f.invalidate()
@@ -428,7 +505,7 @@ func (f *Feature) testConnection() {
 		f.failText(f.deps.I18n.T("aichat.provider.noModelsTest"))
 		return
 	}
-	key := strings.TrimSpace(f.keyDraft)
+	key := f.keyText()
 	if key == "" {
 		existing := f.providerAt(findProvider(f.deps.Cfg, p.ID))
 		key, err = f.loadSecret(existing)

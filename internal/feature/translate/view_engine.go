@@ -60,11 +60,7 @@ func (f *Feature) engineDialog(c ui.C) {
 				ui.Text(c, i18n.T("translate.engine.dialogHint")).FontSize(10).Muted().PadTop(6)
 			})
 		},
-		func() {
-			if ui.Button(c, i18n.T("common.close")).Ghost().Clicked() {
-				f.engineOpen = false
-			}
-		})
+		nil)
 }
 
 // engineRow 是一个服务商：状态点 + 名称 +（使用中）+ 右端状态与「配置」。
@@ -127,8 +123,37 @@ func (f *Feature) openCredential(id EngineID) {
 		}
 	}
 	f.credErr, f.credInfo, f.credBusy = "", "", false
+	f.credVisible = false
 	f.credOpen = true
 	f.invalidate()
+}
+
+// secretField 声明一个密钥输入框：Secure 随 credVisible 每帧重设。
+//
+// 同一个 ID 的 TextField 会复用同一个 widget（base.namedFieldOf），
+// 所以这里每帧条件传 .Secure() 是安全的——不需要绑 ui.Field。
+func (f *Feature) secretField(c ui.C, value *string, label, placeholder string, autoFocus bool) ui.Box {
+	box := ui.TextField(c, value, label, placeholder)
+	if !f.credVisible {
+		box = box.Secure()
+	}
+	if autoFocus {
+		box = box.AutoFocus()
+	}
+	return box
+}
+
+// secretToggle 是「显示/隐藏明文」按钮。
+func (f *Feature) secretToggle(c ui.C) {
+	i18n := f.deps.I18n
+	label := i18n.T("translate.cred.show")
+	if f.credVisible {
+		label = i18n.T("translate.cred.hide")
+	}
+	if ui.Button(c, label).Ghost().Small().IconOnly().Icon(kit.IconActionPreview).Tooltip(label).Clicked() {
+		f.credVisible = !f.credVisible
+		f.invalidate()
+	}
 }
 
 // credentialDialog 声明凭证弹窗：字段随引擎变化，确定 = 保存 + 立刻探活。
@@ -149,9 +174,13 @@ func (f *Feature) credentialDialog(c ui.C) {
 					fieldLabel(c, i18n.T("translate.cred.accessKeyId"))
 					ui.TextField(c, &f.credForm.secretID, i18n.T("translate.cred.accessKeyId"),
 						i18n.T("translate.cred.secretIdHint")).AutoFocus()
-					fieldLabel(c, i18n.T("translate.cred.accessKeySecret"))
-					ui.TextField(c, &f.credForm.secretKey, i18n.T("translate.cred.accessKeySecret"),
-						i18n.T("translate.cred.secretKeyHint")).Secure()
+					ui.Row(c).FillWidth().Items(ui.End).Gap(6).Children(func() {
+						fieldLabel(c, i18n.T("translate.cred.accessKeySecret"))
+						ui.Spacer(c).Grow(1)
+						f.secretToggle(c)
+					})
+					f.secretField(c, &f.credForm.secretKey, i18n.T("translate.cred.accessKeySecret"),
+						i18n.T("translate.cred.secretKeyHint"), false)
 					fieldLabel(c, i18n.T("translate.cred.region"))
 					regionLabels, regionCodes := f.regionOptions()
 					f.regionChoice = labelForRegion(i18n, f.credForm.region)
@@ -161,15 +190,23 @@ func (f *Feature) credentialDialog(c ui.C) {
 						}
 					}
 				case EngineDeepL:
-					fieldLabel(c, i18n.T("translate.cred.authKey"))
-					ui.TextField(c, &f.credForm.authKey, i18n.T("translate.cred.authKey"),
-						i18n.T("translate.cred.authKeyHint")).Secure().AutoFocus()
+					ui.Row(c).FillWidth().Items(ui.End).Gap(6).Children(func() {
+						fieldLabel(c, i18n.T("translate.cred.authKey"))
+						ui.Spacer(c).Grow(1)
+						f.secretToggle(c)
+					})
+					f.secretField(c, &f.credForm.authKey, i18n.T("translate.cred.authKey"),
+						i18n.T("translate.cred.authKeyHint"), true)
 					ui.Text(c, i18n.T("translate.cred.deeplHint")).FontSize(11).Muted()
 				default:
 					fieldLabel(c, i18n.T("translate.cred.accessKeyId"))
 					ui.TextField(c, &f.credForm.accessKeyID, i18n.T("translate.cred.accessKeyId"), "").AutoFocus()
-					fieldLabel(c, i18n.T("translate.cred.accessKeySecret"))
-					ui.TextField(c, &f.credForm.accessKeySecret, i18n.T("translate.cred.accessKeySecret"), "").Secure()
+					ui.Row(c).FillWidth().Items(ui.End).Gap(6).Children(func() {
+						fieldLabel(c, i18n.T("translate.cred.accessKeySecret"))
+						ui.Spacer(c).Grow(1)
+						f.secretToggle(c)
+					})
+					f.secretField(c, &f.credForm.accessKeySecret, i18n.T("translate.cred.accessKeySecret"), "", false)
 				}
 
 				if ui.Button(c, i18n.T("translate.cred.help")).Ghost().Small().Clicked() {

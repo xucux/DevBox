@@ -192,7 +192,9 @@ func TestAliyunProbe(t *testing.T) {
 	if err != nil {
 		t.Fatalf("探活失败: %v", err)
 	}
-	if hits != 1 || probe.Latency <= 0 {
+	// Latency 是 time.Since 的结果：本机 loopback + httptest 快到可能落在同一纳秒，
+	// 断言 >0 会偶发失败（2026-12-14 基线 15 次里就有 1 次）。真正要验的是「发了一次请求」。
+	if hits != 1 || probe.Latency < 0 {
 		t.Fatalf("探活次数/延迟不对: hits=%d probe=%+v", hits, probe)
 	}
 }

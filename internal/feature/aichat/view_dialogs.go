@@ -17,6 +17,7 @@ import (
 func (f *Feature) dialogs(c ui.C) {
 	f.deleteDialog(c)
 	f.modelDialog(c)
+	f.remoteModelDialog(c)
 	f.importDialog(c)
 	f.exportDialog(c)
 	f.promptDialog(c)
@@ -59,13 +60,25 @@ func (f *Feature) modelDialog(c ui.C) {
 	}
 	ui.Modal(c, &f.modelOpen, title, ui.ModalSpec{Width: 560},
 		func() {
-			ui.Column(c).FillWidth().Gap(10).Children(func() {
+			ui.Column(c).FillWidth().Gap(6).Children(func() {
+				// TextField 的 label 只是无障碍名，不会画在界面上；每项自己画一行标题。
+				ui.Text(c, i18n.T("aichat.model.id")).FontSize(11).Muted()
 				ui.TextField(c, &f.modelForm.ID, i18n.T("aichat.model.id"), i18n.T("aichat.model.idHint"))
+				ui.Text(c, i18n.T("aichat.model.name")).FontSize(11).Muted()
 				ui.TextField(c, &f.modelForm.Name, i18n.T("aichat.model.name"), "")
-				ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Children(func() {
-					ui.TextField(c, &f.modelForm.Context, i18n.T("aichat.model.context"), "").Grow(1)
-					ui.TextField(c, &f.modelForm.Output, i18n.T("aichat.model.output"), "").Grow(1)
-					ui.TextField(c, &f.modelForm.Temperature, i18n.T("aichat.model.temperature"), "").Width(120)
+				ui.Row(c).FillWidth().Gap(10).Items(ui.End).Children(func() {
+					ui.Column(c).Grow(1).Gap(4).Children(func() {
+						ui.Text(c, i18n.T("aichat.model.context")).FontSize(11).Muted()
+						ui.TextField(c, &f.modelForm.Context, i18n.T("aichat.model.context"), "")
+					})
+					ui.Column(c).Grow(1).Gap(4).Children(func() {
+						ui.Text(c, i18n.T("aichat.model.output")).FontSize(11).Muted()
+						ui.TextField(c, &f.modelForm.Output, i18n.T("aichat.model.output"), "")
+					})
+					ui.Column(c).Width(150).Gap(4).Children(func() {
+						ui.Text(c, i18n.T("aichat.model.temperature")).FontSize(11).Muted()
+						ui.TextField(c, &f.modelForm.Temperature, i18n.T("aichat.model.temperature"), "")
+					})
 				})
 				ui.Switch(c, &f.modelForm.Stream, i18n.T("aichat.model.stream"))
 			})

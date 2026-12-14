@@ -168,6 +168,32 @@ func TestHandleGroupOpBotPermissions(t *testing.T) {
 	}
 }
 
+// 机器人拉群/移除必须幂等：发起方会先把乐观改动写进本机库，主节点再读到时就
+// 已经是「已经在群里 / 已经不在群里」，不能因此判失败并把界面回滚掉。
+func TestBotOpsAreIdempotent(t *testing.T) {
+	feature := newGroupTestFeature(t)
+	owner := feature.ident.NodeID
+	botTestGroup(t, feature, BotRef{ID: "bot_1", Name: "小A"})
+
+	again := feature.HandleGroupOp(groupOpMsg{Op: GroupOpInviteBot, Actor: owner,
+		Group: Group{ID: "g1", Bots: []BotRef{{ID: "bot_1", Name: "小A"}}}})
+	if again.ID == "" {
+		t.Fatal("重复邀请应按成功处理（否则界面会回滚掉刚加进去的机器人）")
+	}
+	if len(again.Bots) != 1 {
+		t.Fatalf("重复邀请不该加出第二个: %+v", again.Bots)
+	}
+
+	if group := feature.HandleGroupOp(groupOpMsg{Op: GroupOpKickBot, Actor: owner,
+		Group: Group{ID: "g1", Bots: []BotRef{{ID: "bot_1"}}}}); group.ID == "" {
+		t.Fatal("移除机器人失败")
+	}
+	if group := feature.HandleGroupOp(groupOpMsg{Op: GroupOpKickBot, Actor: owner,
+		Group: Group{ID: "g1", Bots: []BotRef{{ID: "bot_1"}}}}); group.ID == "" {
+		t.Fatal("重复移除应按成功处理（乐观删除后主节点看到的就是已移除）")
+	}
+}
+
 // 机器人消息的 From 是主人：仍然要能撤销（撤销按 From 判定是自己发的）。
 func TestBotMessageIsRevocable(t *testing.T) {
 	feature := newGroupTestFeature(t)

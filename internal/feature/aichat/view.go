@@ -69,6 +69,8 @@ type Feature struct {
 	runID      int64
 	cancel     context.CancelFunc
 	mdStates   map[string]*mdview.State
+	// reasonOpen 记录哪条消息的「思考过程」被展开；缺省即折叠（不落盘）。
+	reasonOpen map[string]bool
 
 	// 快速翻译。
 	src              string
@@ -83,9 +85,12 @@ type Feature struct {
 	promptDraft      string
 
 	// 供应商。
-	selID      string
-	form       providerForm
-	keyDraft   string
+	selID string
+	form  providerForm
+	// keyField 是密钥输入框的编辑器状态（而不是 *string）：
+	// 只有绑 ui.Field 才能在运行时切 Secure（显示/隐藏明文）。
+	keyField   ui.Field
+	keyVisible bool // 是否显示明文；切换供应商/保存后复位为 false
 	keyState   map[string]bool
 	keyChecked map[string]bool
 	checking   bool
@@ -94,6 +99,16 @@ type Feature struct {
 	deleteOpen bool
 	deleteID   string
 	testing    bool
+
+	// 模型拉取（远端清单）：只进草稿，保存供应商时才落盘。
+	remoteOpen   bool
+	remoteBusy   bool
+	remoteErr    string
+	remoteModels []core.AIModel
+	remotePick   map[string]bool
+	remoteQuery  string
+	remoteL      ui.ListState
+	remoteRun    int64
 
 	// 模型弹窗。
 	modelOpen  bool
@@ -180,6 +195,7 @@ func New(d Deps) *Feature {
 		deps:       d,
 		notice:     alert.New(),
 		mdStates:   map[string]*mdview.State{},
+		reasonOpen: map[string]bool{},
 		keyState:   map[string]bool{},
 		keyChecked: map[string]bool{},
 	}

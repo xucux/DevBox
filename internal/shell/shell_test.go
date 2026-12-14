@@ -196,9 +196,15 @@ func TestAboutShowsVersionHistory(t *testing.T) {
 		t.Fatal("版本详情弹窗没有渲染 Markdown 正文")
 	}
 
-	click(t, driver, "关闭")
+	// 弹窗底部不再放「关闭」按钮：Esc 与右上角 ✕ 走同一条关闭路径。
+	if err := driver.Key(gfx.KeyEscape, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
 	if shows(driver, "版本历史详情") {
-		t.Fatal("点「关闭」后版本详情弹窗仍然可见")
+		t.Fatal("按 Esc 后版本详情弹窗仍然可见")
 	}
 }
 

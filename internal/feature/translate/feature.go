@@ -101,6 +101,8 @@ type Feature struct {
 	credBusy     bool
 	credErr      string
 	credInfo     string
+	// credVisible 控制密钥字段是否显示明文；打开弹窗/保存后复位为 false。
+	credVisible  bool
 	regionChoice string
 
 	toaster ui.Toaster

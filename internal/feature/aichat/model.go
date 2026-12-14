@@ -37,6 +37,9 @@ type Message struct {
 	ID      string
 	Role    string
 	Content string
+	// Reasoning 是模型返回的思考内容；气泡里默认折叠，展开才看全文。
+	// 它只用于展示：既不会随历史回填给模型，也不会进群聊正文。
+	Reasoning string
 	// Calls 是这一条回复里发生过的工具调用（按发生顺序），界面上画成调用卡。
 	Calls []ToolActivity
 	// Error 表示这条助手消息是一次失败；Stopped 表示用户中途停止。

@@ -234,7 +234,17 @@ func (f *Feature) HandleGroupOp(op groupOpMsg) Group {
 		added := 0
 		for _, bot := range op.Group.Bots {
 			bot.Owner = strings.TrimSpace(bot.Owner)
-			if bot.ID == "" || bot.Owner != op.Actor || group.HasBot(bot.ID) {
+			if bot.ID == "" {
+				continue
+			}
+			// 幂等：发起方会先把机器人乐观写进本机库再发这条 op，主节点读到的
+			// 资料里它就已经在了。这种情况按成功算——否则「自己就是群主」的邀请
+			// 永远会被判成「已经在群里」，界面还会回滚掉刚加进去的机器人。
+			if group.HasBot(bot.ID) {
+				added++
+				continue
+			}
+			if bot.Owner != op.Actor {
 				continue
 			}
 			bot.Triggers = cleanTriggerList(bot.Triggers)
@@ -289,6 +299,8 @@ func (f *Feature) HandleGroupOp(op groupOpMsg) Group {
 				}
 			}
 			if index < 0 {
+				// 幂等：本机乐观删除已经先落库，主节点看到的就是「已经不在群里」。
+				removed++
 				continue
 			}
 			if !group.IsOwner(op.Actor) && group.Bots[index].Owner != op.Actor {

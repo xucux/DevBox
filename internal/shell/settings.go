@@ -426,7 +426,6 @@ func (s *Shell) versionDetail(c ui.C) {
 		return
 	}
 	entry := s.history[s.historyIdx]
-	i18n := s.deps.I18n
 	title := s.versionTitle(entry)
 	if title != "" {
 		title = "v" + entry.Version + " · " + title
@@ -436,11 +435,7 @@ func (s *Shell) versionDetail(c ui.C) {
 
 	ui.Modal(c, &s.historyOpen, title, ui.ModalSpec{Width: 720, Height: 480},
 		func() { s.versionDetailBody(c, entry) },
-		func() {
-			if ui.Button(c, i18n.T("common.close")).Clicked() {
-				s.historyOpen = false
-			}
-		},
+		nil,
 	)
 }
 

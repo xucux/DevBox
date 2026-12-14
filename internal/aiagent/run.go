@@ -61,6 +61,7 @@ type RunRequest struct {
 // RunHooks 是循环过程中的回调；都在调用方 goroutine 上执行。
 type RunHooks struct {
 	OnText      func(delta string)
+	OnReasoning func(delta string)
 	OnToolStart func(call ToolCall, tool MCPTool)
 	OnToolEnd   func(record CallRecord)
 	OnRound     func(round int)
@@ -80,6 +81,8 @@ type CallRecord struct {
 // RunResult 是整轮对话的结果。
 type RunResult struct {
 	Text string
+	// Reasoning 是整轮累积的思考内容；只给界面展示，不回填给模型、不进群聊正文。
+	Reasoning string
 	// Rounds 是实际发起的模型轮数（1 = 没调工具）。
 	Rounds int
 	Calls  []CallRecord
@@ -119,12 +122,13 @@ func Run(ctx context.Context, client *http.Client, req RunRequest) (RunResult, e
 			Stream:      req.Stream,
 			MaxTokens:   req.MaxTokens,
 			Tools:       defs,
-		}, TurnHooks{OnDelta: req.Hooks.OnText})
+		}, TurnHooks{OnDelta: req.Hooks.OnText, OnReasoning: req.Hooks.OnReasoning})
 		if err != nil {
 			return result, err
 		}
 		result.Rounds++
 		result.Text = joinText(result.Text, turn.Text)
+		result.Reasoning = joinText(result.Reasoning, turn.Reasoning)
 		if len(turn.ToolCalls) == 0 {
 			return result, nil
 		}

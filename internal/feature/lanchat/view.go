@@ -1242,12 +1242,7 @@ func (f *Feature) avatarPickerDialog(c ui.C) {
 				})
 			})
 		},
-		func() {
-			if chatIconButton(c, kit.IconActionClose, i18n.T("common.cancel")).Clicked() {
-				f.avatarPickerOpen = false
-				f.invalidate()
-			}
-		})
+		nil)
 }
 
 // announcementDialog 展示群公告详情。
@@ -1270,12 +1265,7 @@ func (f *Feature) announcementDialog(c ui.C) {
 				})
 			})
 		},
-		func() {
-			if chatIconButton(c, kit.IconActionClose, i18n.T("common.cancel")).Clicked() {
-				f.annOpen = false
-				f.invalidate()
-			}
-		})
+		nil)
 }
 
 // openGroupDialog 打开群成员或群设置弹窗，并同步草稿字段。
@@ -1372,14 +1362,7 @@ func (f *Feature) groupMembersDialog(c ui.C) {
 				}
 			})
 		},
-		func() {
-			if chatIconButton(c, kit.IconActionClose, i18n.T("common.cancel")).Clicked() {
-				f.membersOpen = false
-				f.kickConfirm = ""
-				f.invitePicks = nil
-				f.invalidate()
-			}
-		})
+		nil)
 }
 
 func (f *Feature) groupMemberRow(c ui.C, group Group, member string, owner bool) {

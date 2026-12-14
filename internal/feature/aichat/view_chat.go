@@ -5,7 +5,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 	mdview "github.com/vivaui/viva/ui/markdown"
 
@@ -156,6 +158,9 @@ func (f *Feature) messageRow(row ui.ListRow) {
 			}
 			ui.Text(row.C, role).FontSize(10).Muted()
 			f.toolCallRows(row.C, msg)
+			if msg.Role == roleAssistant && strings.TrimSpace(msg.Reasoning) != "" {
+				f.reasoningRows(row.C, msg)
+			}
 			if msg.Role == roleAssistant && !msg.Error {
 				f.markdownRow(row.C, msg)
 			} else {
@@ -187,6 +192,80 @@ func (f *Feature) markdownRow(c ui.C, msg Message) {
 		height = 22
 	}
 	mdview.View(c, "assistant", state).FillWidth().Height(height)
+	c.After(func() {
+		if state.Height() != height {
+			f.invalidate()
+		}
+	})
+}
+
+// reasoningRows 在正文上方画「思考过程」折叠头：默认收起，点一下展开全文。
+//
+// 折叠只决定正文是否显示；生成过程中收起态也要有转圈，否则用户会以为卡住了。
+func (f *Feature) reasoningRows(c ui.C, msg Message) {
+	i18n := f.deps.I18n
+	theme := c.Theme()
+	open := f.reasonOpen[msg.ID]
+	label := i18n.T("aichat.chat.reasoning")
+	chars := i18n.Tf("aichat.chat.reasoning.chars", "n",
+		strconv.Itoa(utf8.RuneCountInString(strings.TrimSpace(msg.Reasoning))))
+
+	cc := c.Key("aichat.reason." + msg.ID)
+	head := ui.Row(cc).FillWidth().Gap(6).Items(ui.Center).PadY(3).PadX(4).Radius(6).
+		HitWith(ui.ID(cc), label, gfx.HitOptions{Role: gfx.RoleButton, Cursor: gfx.PointerCursorHand}).
+		Focus(ui.Look{}.Ring(1, theme.Ring)).
+		Hover(ui.Look{}.Background(theme.Hover))
+	if head.Clicked() {
+		if open {
+			delete(f.reasonOpen, msg.ID)
+		} else {
+			f.reasonOpen[msg.ID] = true
+		}
+	}
+	head.Children(func() {
+		chevron := kit.IconChevronRight
+		if open {
+			chevron = kit.IconChevronDown
+		}
+		ui.Icon(cc, chevron).Size(11, 11).Color(theme.MutedForeground)
+		ui.Text(cc, label).FontSize(10).Muted()
+		ui.Text(cc, chars).FontSize(9).Muted()
+		if f.sending && strings.TrimSpace(msg.Content) == "" {
+			ui.Spacer(cc).Grow(1)
+			ui.Spinner(cc)
+		}
+	})
+	if !open {
+		return
+	}
+	f.reasoningText(c, msg)
+}
+
+// reasoningText 用 Markdown 渲染展开后的思考内容，整体弱化成次要文字色。
+func (f *Feature) reasoningText(c ui.C, msg Message) {
+	key := msg.ID + ".reason"
+	state := f.mdStates[key]
+	if state == nil {
+		state = &mdview.State{}
+		f.mdStates[key] = state
+	}
+	state.Source = strings.TrimSpace(msg.Reasoning)
+	state.Style = mdview.Style{
+		Size:       c.Theme().Metrics.FontSizeS,
+		LineHeight: 17,
+		Highlight:  kit.HighlightCode,
+	}
+	look := kit.MarkdownLook(*c.Theme())
+	// 思考内容整体弱化：正文、引用与链接都用次要文字色，读的时候不抢正文的注意力。
+	look.Text = c.Theme().MutedForeground
+	look.Muted = c.Theme().MutedForeground
+	look.Link = c.Theme().MutedForeground
+	state.Look = look
+	height := state.Height()
+	if height <= 0 {
+		height = 18
+	}
+	mdview.View(c, "reasoning", state).FillWidth().Height(height)
 	c.After(func() {
 		if state.Height() != height {
 			f.invalidate()
@@ -262,16 +341,16 @@ func (f *Feature) sendChat() {
 				if result.Exceeded {
 					content = joinHint(content, f.deps.I18n.T("aichat.chat.roundsExceeded"))
 				}
-				f.updateMessage(run, assistMsg.ID, content, false, false)
+				f.updateMessage(run, assistMsg.ID, content, result.Reasoning, false, false)
 			case ctx.Err() == context.Canceled:
 				content := result.Text
 				if strings.TrimSpace(content) == "" {
 					content = f.deps.I18n.T("aichat.chat.stoppedEmpty")
 				}
-				f.updateMessage(run, assistMsg.ID, content, false, true)
+				f.updateMessage(run, assistMsg.ID, content, result.Reasoning, false, true)
 			default:
 				text := kit.Humanize(chatErr)
-				f.updateMessage(run, assistMsg.ID, text, true, false)
+				f.updateMessage(run, assistMsg.ID, text, result.Reasoning, true, false)
 				f.err = text
 			}
 			f.msgList.ScrollToEnd()
@@ -298,6 +377,15 @@ func (f *Feature) chatHooks(run int64, messageID string) aiagent.RunHooks {
 					return
 				}
 				f.appendMessageText(messageID, delta)
+				f.invalidate()
+			})
+		},
+		OnReasoning: func(delta string) {
+			f.post(func() {
+				if run != f.runID {
+					return
+				}
+				f.appendMessageReasoning(messageID, delta)
 				f.invalidate()
 			})
 		},
@@ -352,6 +440,16 @@ func (f *Feature) appendMessageText(id, delta string) {
 	for i := range f.messages {
 		if f.messages[i].ID == id {
 			f.messages[i].Content += delta
+			return
+		}
+	}
+}
+
+// appendMessageReasoning 追加一段思考内容（与正文分开，界面上折叠展示）。
+func (f *Feature) appendMessageReasoning(id, delta string) {
+	for i := range f.messages {
+		if f.messages[i].ID == id {
+			f.messages[i].Reasoning += delta
 			return
 		}
 	}
@@ -486,12 +584,15 @@ func (f *Feature) clearChat() {
 	}
 	f.messages = nil
 	f.mdStates = map[string]*mdview.State{}
+	f.reasonOpen = map[string]bool{}
 	f.resetMessageList()
 	f.invalidate()
 }
 
 // updateMessage 按 ID 更新助手消息；run 不匹配时忽略。
-func (f *Feature) updateMessage(run int64, id, content string, isErr, stopped bool) {
+//
+// reasoning 一并覆盖：流式增量可能因为节流丢帧，最终结果才是权威值。
+func (f *Feature) updateMessage(run int64, id, content, reasoning string, isErr, stopped bool) {
 	if run != f.runID {
 		return
 	}
@@ -500,6 +601,9 @@ func (f *Feature) updateMessage(run int64, id, content string, isErr, stopped bo
 			continue
 		}
 		f.messages[i].Content = content
+		if strings.TrimSpace(reasoning) != "" {
+			f.messages[i].Reasoning = reasoning
+		}
 		f.messages[i].Error = isErr
 		f.messages[i].Stopped = stopped
 		return
