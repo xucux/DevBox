@@ -2083,6 +2083,7 @@
   "aichat.bot.testThinking": "正在生成…",
   "aichat.bot.testPlaceholder": "输入一句话…",
   "aichat.bot.avatarCurrent": "当前 {avatar}",
+  "aichat.bot.lastError": "上次生成失败：{err}",
   "lanchat.bot.section": "机器人",
   "lanchat.bot.badge": "AI",
   "lanchat.bot.remove": "移除机器人",

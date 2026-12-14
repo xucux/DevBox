@@ -197,10 +197,28 @@ func Boot(o Options) error {
 	if notesStore != nil {
 		noteSource = lanchatNotesSource{store: notesStore}
 	}
+	// 工具目录（mcp/catalog.json）放在数据根下：它是缓存不是真相，删掉只是重连一次，
+	// 所以不进 WebDAV 备份白名单。aichat 与机器人运行时共用同一份（工具清单只有一份真相）。
+	mcpCatalog := aiagent.OpenCatalog(filepath.Join(o.Paths.Root, "mcp", "catalog.json"))
+	// 机器人运行时：群聊里「让机器人说话」的能力。
+	// 它只读配置与密钥链，不反向依赖任何 feature（AGENTS §3）。
+	botRunner := aiagent.NewBotRunner(aiagent.BotRunnerDeps{
+		Config:     func() *core.Config { return o.Config },
+		LoadSecret: vivaapp.LoadSecret,
+		Catalog:    mcpCatalog,
+		AppVersion: o.Version,
+		Log: func(msg string, args ...any) {
+			if o.Logger != nil {
+				o.Logger.Info(msg, args...)
+			}
+		},
+	})
+	botRunner.Sync(o.Config.AIChat.Bots)
 	lanchatFeature := lanchat.New(lanchat.Deps{
 		I18n:         i18n,
 		Notes:        noteSource,
 		Bots:         func() []core.AIBot { return append([]core.AIBot(nil), o.Config.AIChat.Bots...) },
+		BotRunner:    botRunner,
 		AppVersion:   o.Version,
 		Paths:        o.Paths,
 		DB:           lanchatDB,
@@ -316,16 +334,17 @@ func Boot(o Options) error {
 
 	// AI 助手：供应商配置 + 聊天 + 翻译 + MCP 服务 + 机器人；密钥进系统密钥链。
 	//
-	// 工具目录（mcp/catalog.json）放在数据根下：它是缓存不是真相，删掉只是重连一次，
-	// 所以不进 WebDAV 备份白名单。
+	// 工具目录与机器人运行时在上面已经建好（lanchat 也要用），这里直接复用。
 	aichatFeature := aichat.New(aichat.Deps{
 		I18n:       i18n,
 		Cfg:        o.Config,
 		SaveConfig: saveConfig,
 		Invalidate: func() { invalidator.Invalidate() },
-		Catalog:    aiagent.OpenCatalog(filepath.Join(o.Paths.Root, "mcp", "catalog.json")),
+		Catalog:    mcpCatalog,
 		Paths:      o.Paths,
 		AppVersion: o.Version,
+		BotSync:    botRunner.Sync,
+		BotError:   botRunner.LastError,
 	})
 	views["aichat"] = aichatFeature
 	handoff.RegisterNamed("aichat", aichatFeature, "aichat.insert.translate")

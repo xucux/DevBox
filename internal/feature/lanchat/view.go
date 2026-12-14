@@ -1,6 +1,7 @@
 package lanchat
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -70,6 +71,9 @@ type Deps struct {
 	// Bots 返回本机创建的机器人（配置在 AI 助手 › 机器人页）。
 	// 只读、只在窗口线程调用：机器人进群只能由创建者发起（计划 D-33）。
 	Bots func() []core.AIBot
+	// BotRunner 生成机器人回复（调模型 + 可选工具）。
+	// 为 nil 时机器人只进群不说话（测试、或还没装配好）。
+	BotRunner BotRunner
 	// AppVersion 是本机应用版本（如 0.1.17），随发现/握手/心跳广播给对端；
 	// 用于邀请机器人前确认主节点认不认新的群操作（见 version.go）。
 	AppVersion string
@@ -226,6 +230,8 @@ type Feature struct {
 	// botAlignTried 记录「已尝试过的机器人快照对齐」（群 ID/机器人 ID）：
 	// 主节点一直拒绝时不能每帧重发。
 	botAlignTried map[string]bool
+	// botCancel 是「停止生成」用的取消句柄（按群/机器人键）；只在窗口线程读写。
+	botCancel map[string]context.CancelFunc
 
 	// 群成员 / 群设置弹窗；groupDialogConv 把弹窗钉在打开时的会话上，
 	// 避免切换到别的会话后误改另一个群。
@@ -500,6 +506,7 @@ func (f *Feature) OnHide() {
 
 // Close 在应用退出时停掉网络、手机互联与未完成的传输。
 func (f *Feature) Close() {
+	f.StopBotReplies()
 	f.stopH5()
 	f.stopEngine()
 	f.stopBurnTimers()

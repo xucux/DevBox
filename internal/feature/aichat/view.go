@@ -37,6 +37,12 @@ type Deps struct {
 	Paths core.Paths
 	// AppVersion 进 MCP clientInfo，server 侧日志能看出是谁连的。
 	AppVersion string
+	// BotSync 把最新的机器人清单同步给群聊运行时（aiagent.BotRunner）。
+	// 为 nil 时机器人只能配置、不会在群里说话（测试）。
+	BotSync func([]core.AIBot)
+	// BotError 返回某个机器人最近一次生成失败的原因；空表示没有错误。
+	// 生成失败不在群里发（会很吵），只能在这里显式告知。
+	BotError func(botID string) string
 }
 
 // Feature 是 AI 助手页。字段只在窗口线程读写。

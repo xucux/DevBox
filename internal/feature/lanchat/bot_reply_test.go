@@ -1,0 +1,296 @@
+package lanchat
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/xucux/devbox/internal/aiagent"
+	"github.com/xucux/devbox/internal/core"
+	corestore "github.com/xucux/devbox/internal/core/store"
+	"github.com/xucux/devbox/internal/kit"
+)
+
+// fakeBotRunner 是 BotRunner 的替身：不联网，只记下被问了什么。
+type fakeBotRunner struct {
+	mu       sync.Mutex
+	replies  []string
+	takes    int
+	dones    int
+	errors   map[string]string
+	lastMsgs []aiagent.ChatMessage
+}
+
+func (f *fakeBotRunner) Take(string, int, int) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.takes++
+	return true
+}
+
+func (f *fakeBotRunner) Done(string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dones++
+}
+
+func (f *fakeBotRunner) Generate(_ context.Context, req aiagent.BotGenerateRequest) (aiagent.BotGenerateResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastMsgs = req.Messages
+	if len(f.replies) == 0 {
+		return aiagent.BotGenerateResult{Text: "", Rounds: 1}, nil
+	}
+	text := f.replies[0]
+	f.replies = f.replies[1:]
+	return aiagent.BotGenerateResult{Text: text, Rounds: 1}, nil
+}
+
+func (f *fakeBotRunner) RecordError(botID, text string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.errors == nil {
+		f.errors = map[string]string{}
+	}
+	if text == "" {
+		delete(f.errors, botID)
+		return
+	}
+	f.errors[botID] = text
+}
+
+func (f *fakeBotRunner) snapshot() (takes, dones int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.takes, f.dones
+}
+
+// botE2EFeature 造一个「群里已邀请机器人 + 有 BotRunner」的 feature。
+//
+// 不用 newGroupTestFeature：它为了避开并发问题把 Post 全部丢弃，
+// 而机器人回复正是在 Post 回调里发出的（会永远等不到）。这里也不起引擎：
+// 回复只需要落库，sendBotMessage 对 nil 引擎是安全的。
+func botE2EFeature(t *testing.T, runner BotRunner, bot core.AIBot) *Feature {
+	t.Helper()
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := corestore.Open(filepath.Join(t.TempDir(), "lanchat.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	feature := New(Deps{
+		I18n:      i18n,
+		Bots:      func() []core.AIBot { return []core.AIBot{bot} },
+		BotRunner: runner,
+		// Post 留 nil = 内联执行：测试没有窗口线程，回调必须当场跑。
+	})
+	feature.loaded = true
+	feature.ident = Identity{NodeID: "self-node"}
+	feature.cfg = DefaultConfig()
+	feature.cfg.Nickname = "本机"
+	feature.chat = NewChatStore(db, "self-node")
+
+	owner := feature.ident.NodeID
+	group := normalizeGroup(Group{
+		ID: "g1", Name: "项目群", Owner: owner, Members: []string{owner, "peer-a"},
+	})
+	if err := feature.chat.SaveGroup(group); err != nil {
+		t.Fatal(err)
+	}
+	// 机器人进群（走真实的 op，权限校验一起过）。Owner 必须填发起人，
+	// 否则 HandleGroupOp 会按「不是自己创建的」直接拒绝。
+	invited := feature.HandleGroupOp(groupOpMsg{Op: GroupOpInviteBot, Actor: owner,
+		Group: Group{ID: "g1", Bots: []BotRef{{ID: bot.ID, Name: bot.Name, Avatar: bot.Avatar, Owner: owner}}}})
+	if invited.ID == "" || !invited.HasBot(bot.ID) {
+		t.Fatalf("机器人进群失败: %+v", invited.Bots)
+	}
+	feature.activeConv = GroupConvID("g1")
+	feature.groupDialogConv = GroupConvID("g1")
+	return feature
+}
+
+// 端到端：@ 机器人 → 触发 → 生成 → 落库一条带 Bot 标记的回复。
+//
+// 这条用例把「触发、限频占位、生成、发送、Bot 元信息」串起来验证，
+// 任何一环漏了都会表现成「@ 了它但不说话」。
+func TestBotRepliesWhenMentioned(t *testing.T) {
+	runner := &fakeBotRunner{replies: []string{"是端口被占用了"}}
+	bot := triggerBot(core.BotTriggerMention)
+	feature := botE2EFeature(t, runner, bot)
+
+	msg := botMsg("@小盒 帮我看下")
+	msg.Mentions = []string{bot.ID}
+	feature.maybeReplyAsBots(msg)
+
+	// 生成在 goroutine 里，Post 在测试下同步执行（deps.Post 为 nil），但要等它跑完。
+	waitForBots(t, func() bool {
+		messages, err := feature.chat.Messages(GroupConvID("g1"), 50)
+		if err != nil {
+			return false
+		}
+		for _, m := range messages {
+			if m.Bot != nil && m.Bot.ID == bot.ID {
+				return true
+			}
+		}
+		return false
+	})
+
+	messages, err := feature.chat.Messages(GroupConvID("g1"), 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reply *Message
+	for i := range messages {
+		if messages[i].Bot != nil {
+			reply = &messages[i]
+		}
+	}
+	if reply == nil {
+		t.Fatal("应落库一条机器人回复")
+	}
+	if reply.Text != "是端口被占用了" {
+		t.Fatalf("回复正文 = %q", reply.Text)
+	}
+	if reply.From != feature.ident.NodeID {
+		t.Fatalf("From 应是主人节点，实际 %q", reply.From)
+	}
+	if reply.FromNick != bot.Name {
+		t.Fatalf("FromNick 应是机器人名（旧客户端降级显示），实际 %q", reply.FromNick)
+	}
+	// 限频占位与释放必须成对，否则这个机器人以后永远不说话。
+	takes, dones := runner.snapshot()
+	if takes != 1 || dones != 1 {
+		t.Fatalf("限频占位/释放不配对: take=%d done=%d", takes, dones)
+	}
+}
+
+// 机器人自己发的消息不能再次触发（防环）：否则会无限自问自答。
+func TestBotDoesNotReplyToItself(t *testing.T) {
+	runner := &fakeBotRunner{replies: []string{"不该出现"}}
+	bot := triggerBot(core.BotTriggerAll)
+	feature := botE2EFeature(t, runner, bot)
+
+	msg := botMsg("我是机器人说的话")
+	msg.Bot = &BotMeta{ID: bot.ID, Name: bot.Name, Owner: feature.ident.NodeID}
+	feature.maybeReplyAsBots(msg)
+
+	time.Sleep(50 * time.Millisecond)
+	if takes, _ := runner.snapshot(); takes != 0 {
+		t.Fatalf("机器人自己的消息不该触发生成，实际 take=%d", takes)
+	}
+}
+
+// 群级覆盖优先：本群改成「只被 @」后，说关键词不该回。
+func TestBotRespectsGroupOverride(t *testing.T) {
+	runner := &fakeBotRunner{replies: []string{"不该出现"}}
+	bot := triggerBot(core.BotTriggerKeyword)
+	feature := botE2EFeature(t, runner, bot)
+
+	// 把本群规则覆盖成「只被 @」。
+	feature.setBotTriggers(bot.ID, []string{core.BotTriggerMention})
+
+	feature.maybeReplyAsBots(botMsg("这里报错了"))
+	time.Sleep(50 * time.Millisecond)
+	if takes, _ := runner.snapshot(); takes != 0 {
+		t.Fatalf("覆盖为只被 @ 后关键词不该触发，实际 take=%d", takes)
+	}
+}
+
+// 别人创建的机器人由别人跑，本机不代劳。
+func TestBotSkipsOthersBots(t *testing.T) {
+	runner := &fakeBotRunner{replies: []string{"不该出现"}}
+	bot := triggerBot(core.BotTriggerAll)
+	feature := botE2EFeature(t, runner, bot)
+
+	// 把群资料里的机器人主人改成别人。
+	group, ok := feature.groupForConv(GroupConvID("g1"))
+	if !ok {
+		t.Fatal("群资料应已存在")
+	}
+	group.Bots[0].Owner = "nodeB"
+	if err := feature.chat.SaveGroup(group); err != nil {
+		t.Fatal(err)
+	}
+
+	feature.maybeReplyAsBots(botMsg("随便聊聊"))
+	time.Sleep(50 * time.Millisecond)
+	if takes, _ := runner.snapshot(); takes != 0 {
+		t.Fatalf("别人的机器人不该由本机运行，实际 take=%d", takes)
+	}
+}
+
+// 生成失败不发群消息，但要把原因记进运行时（界面显示「为什么它不说话」）。
+func TestBotGenerateFailureRecorded(t *testing.T) {
+	runner := &failingRunner{}
+	bot := triggerBot(core.BotTriggerAll)
+	feature := botE2EFeature(t, runner, bot)
+
+	feature.maybeReplyAsBots(botMsg("随便聊聊"))
+	waitForBots(t, func() bool {
+		runner.mu.Lock()
+		defer runner.mu.Unlock()
+		return runner.errs[bot.ID] != ""
+	})
+
+	messages, _ := feature.chat.Messages(GroupConvID("g1"), 50)
+	for _, m := range messages {
+		if m.Bot != nil {
+			t.Fatal("生成失败时不该往群里发消息")
+		}
+	}
+	runner.mu.Lock()
+	defer runner.mu.Unlock()
+	if !strings.Contains(runner.errs[bot.ID], "密钥") {
+		t.Fatalf("应记录失败原因，实际 %q", runner.errs[bot.ID])
+	}
+}
+
+// failingRunner 模拟「生成直接报错」。
+type failingRunner struct {
+	mu   sync.Mutex
+	errs map[string]string
+}
+
+func (f *failingRunner) Take(string, int, int) bool { return true }
+func (f *failingRunner) Done(string)                {}
+func (f *failingRunner) Generate(context.Context, aiagent.BotGenerateRequest) (aiagent.BotGenerateResult, error) {
+	return aiagent.BotGenerateResult{}, errNoKeyForTest{}
+}
+
+func (f *failingRunner) RecordError(botID, text string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.errs == nil {
+		f.errs = map[string]string{}
+	}
+	if text == "" {
+		delete(f.errs, botID)
+		return
+	}
+	f.errs[botID] = text
+}
+
+type errNoKeyForTest struct{}
+
+func (errNoKeyForTest) Error() string { return "供应商没有配置密钥" }
+
+// waitForBots 等一个异步条件成立；超时则失败。
+func waitForBots(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("等待机器人回复超时")
+}

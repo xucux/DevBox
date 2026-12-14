@@ -211,4 +211,24 @@ func TestRenderAIChatPages(t *testing.T) {
 		}
 	}
 
+	// 空态：左栏只有 280 宽，长句必须折行、不能横着跑出面板。
+	cfg.MCP.Servers = nil
+	feature.mcpSelID = ""
+	feature.tab = tabMCP
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Wait(200 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if !session.HasText("还没有 MCP 服务器") {
+		t.Fatal("MCP 空态未渲染")
+	}
+	if img, err := session.Image(); err == nil {
+		if file, err := os.Create(filepath.Join(dir, "aichat-mcp-empty.png")); err == nil {
+			_ = png.Encode(file, img)
+			_ = file.Close()
+		}
+	}
+
 }

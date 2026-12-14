@@ -2083,6 +2083,7 @@
   "aichat.bot.testThinking": "Generating…",
   "aichat.bot.testPlaceholder": "Say something…",
   "aichat.bot.avatarCurrent": "Current {avatar}",
+  "aichat.bot.lastError": "Last attempt failed: {err}",
   "lanchat.bot.section": "Bots",
   "lanchat.bot.badge": "AI",
   "lanchat.bot.remove": "Remove bot",

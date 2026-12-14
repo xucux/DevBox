@@ -51,8 +51,9 @@ func (f *Feature) providerView(c ui.C) {
 			})
 			ui.Divider(c)
 			if len(providers) == 0 {
-				ui.Column(c).Grow(1).FillWidth().Items(ui.Center).Children(func() {
-					ui.Text(c, i18n.T("aichat.provider.empty")).FontSize(12).Muted().Pad(16)
+				// 与 MCP 列表同一套空态写法：Wrap 折行，避免长句撑出左栏。
+				ui.Column(c).Grow(1).FillWidth().Pad(16).Children(func() {
+					ui.Wrap(c, i18n.T("aichat.provider.empty")).FontSize(12).Muted().TextCenter()
 				})
 				return
 			}

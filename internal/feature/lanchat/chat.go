@@ -38,6 +38,10 @@ func (f *Feature) HandleMessage(msg Message) {
 	if msg.File != nil {
 		f.autoAcceptFile(msg)
 	}
+	// 机器人只在「确实插入了新消息」时考虑回复：重复投递不该触发两次。
+	if inserted {
+		f.maybeReplyAsBots(msg)
+	}
 	f.post(func() {
 		if f.viewingConversation(msg.ConvID) {
 			_ = f.chat.MarkRead(msg.ConvID)
@@ -114,6 +118,8 @@ func (f *Feature) HandleSubmit(msg Message) {
 		if msg.File != nil {
 			f.autoAcceptFile(msg)
 		}
+		// 主节点也是「本机收到了一条新群消息」：机器人同样要在这里有机会回复。
+		f.maybeReplyAsBots(msg)
 		f.post(func() {
 			if f.viewingConversation(msg.ConvID) {
 				_ = f.chat.MarkRead(msg.ConvID)

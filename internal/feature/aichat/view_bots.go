@@ -78,8 +78,9 @@ func (f *Feature) botView(c ui.C) {
 			})
 			ui.Divider(c)
 			if len(bots) == 0 {
-				ui.Column(c).Grow(1).FillWidth().Items(ui.Center).Children(func() {
-					ui.Text(c, i18n.T("aichat.bot.empty")).FontSize(12).Muted().Pad(16)
+				// 与 MCP/供应商列表同一套空态写法：Wrap 折行，避免长句撑出左栏。
+				ui.Column(c).Grow(1).FillWidth().Pad(16).Children(func() {
+					ui.Wrap(c, i18n.T("aichat.bot.empty")).FontSize(12).Muted().TextCenter()
 				})
 				return
 			}
@@ -149,6 +150,22 @@ func botModelLabel(cfg *core.Config, bot core.AIBot) string {
 	return provider.Name + " · " + model
 }
 
+// botRuntimeError 显示机器人最近一次生成失败的原因。
+//
+// 生成失败不在群里发消息（会把群刷屏），用户只能在这里看到「为什么它不说话」。
+// 保存配置或重新试聊成功后由运行时清掉。
+func (f *Feature) botRuntimeError(c ui.C) {
+	if f.deps.BotError == nil {
+		return
+	}
+	text := strings.TrimSpace(f.deps.BotError(f.botForm.ID))
+	if text == "" {
+		return
+	}
+	ui.Text(c, f.deps.I18n.Tf("aichat.bot.lastError", "err", text)).
+		FontSize(10).Color(c.Theme().Danger).OverflowWrap(ui.OverflowWrapAnywhere)
+}
+
 // botDetail 是右侧详情。
 func (f *Feature) botDetail(c ui.C) {
 	i18n := f.deps.I18n
@@ -177,6 +194,7 @@ func (f *Feature) botDetail(c ui.C) {
 		ui.Scroll(c).Grow(1).Scrollbars().Children(func() {
 			ui.Column(c).FillWidth().PadX(kit.PagePad).PadY(10).Gap(8).Children(func() {
 				f.botBasicFields(c, cfg)
+				f.botRuntimeError(c)
 				f.botTriggerFields(c)
 				f.botPolicyFields(c)
 				f.botPromptField(c)
@@ -551,6 +569,7 @@ func (f *Feature) addBot() {
 		f.fail(err)
 		return
 	}
+	f.syncBots()
 	f.botList.Select(len(cfg.AIChat.Bots) - 1)
 	f.toaster.Show(f.deps.I18n.T("aichat.bot.added"), "", ui.ToastSuccess)
 	f.invalidate()
@@ -607,9 +626,20 @@ func (f *Feature) saveBot() {
 		f.fail(err)
 		return
 	}
+	f.syncBots()
 	f.syncBotForm()
 	f.toaster.Show(i18n.T("aichat.bot.saved"), "", ui.ToastSuccess)
 	f.invalidate()
+}
+
+// syncBots 把机器人清单同步给群聊运行时。
+//
+// 不同步的后果是「改了提示词/换了模型，群里还是按旧配置说话」，而界面上完全看不出。
+func (f *Feature) syncBots() {
+	if f.deps.BotSync == nil || f.deps.Cfg == nil {
+		return
+	}
+	f.deps.BotSync(append([]core.AIBot(nil), f.deps.Cfg.AIChat.Bots...))
 }
 
 // deleteBot 删除机器人。
@@ -624,6 +654,7 @@ func (f *Feature) deleteBot(id, name string) {
 		f.fail(err)
 		return
 	}
+	f.syncBots()
 	f.botSelID = ""
 	f.botForm = botForm{Triggers: []string{core.BotTriggerMention}, ContextTurns: 12, CooldownS: 5, PerMinute: 6}
 	if len(cfg.AIChat.Bots) > 0 {

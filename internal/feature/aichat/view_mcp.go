@@ -80,8 +80,9 @@ func (f *Feature) mcpView(c ui.C) {
 			})
 			ui.Divider(c)
 			if len(servers) == 0 {
-				ui.Column(c).Grow(1).FillWidth().Items(ui.Center).Children(func() {
-					ui.Text(c, i18n.T("aichat.mcp.empty")).FontSize(12).Muted().Pad(16)
+				// 左栏只有 280 宽：Wrap 按容器宽度折行，否则长句会横着跑出面板。
+				ui.Column(c).Grow(1).FillWidth().Pad(16).Children(func() {
+					ui.Wrap(c, i18n.T("aichat.mcp.empty")).FontSize(12).Muted().TextCenter()
 				})
 				return
 			}
