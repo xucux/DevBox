@@ -1,6 +1,8 @@
 package core
 
 import (
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -37,6 +39,9 @@ type Config struct {
 // 头信息里的 Authorization/token 属于凭据，按计划 P2 迁到系统密钥链；
 // 当前先与条目一起落 config.json（界面里打码显示，文档里写明这一点）。
 type MCPConfig struct {
+	// Servers 是可复用的服务器注册表（AI 助手「MCP 服务」页与管理共用的唯一来源）。
+	Servers []MCPServer `json:"servers,omitempty"`
+	// Entries 是旧版「最近 8 个服务器」，只读兼容：加载时迁移进 Servers，写盘不再输出。
 	Entries  []MCPEntry `json:"entries,omitempty"`
 	TimeoutS int        `json:"timeoutS,omitempty"`
 	// Transport 是上次用的传输选择（auto / stream / sse）。
@@ -62,6 +67,132 @@ type MCPEntry struct {
 type MCPHeader struct {
 	Name  string `json:"name"`
 	Value string `json:"value,omitempty"`
+}
+
+// MCPServer 是一个可复用的 MCP 服务器配置。
+//
+// 工具清单不在这里：几十个工具的描述会让 config.json 每次保存都写几十 KB，
+// 它缓存在 <数据目录>/mcp/catalog.json（计划 §4.2）。
+type MCPServer struct {
+	ID        string      `json:"id"`
+	Name      string      `json:"name,omitempty"`
+	URL       string      `json:"url"`
+	Transport string      `json:"transport,omitempty"` // auto | stream | sse
+	Headers   []MCPHeader `json:"headers,omitempty"`
+	TimeoutS  int         `json:"timeoutS,omitempty"`
+	Enabled   bool        `json:"enabled"`
+
+	// ToolDeny 非空表示「这些工具不带进聊天」；空 = 全量（需求默认）。
+	// ToolAllow 是白名单高级用法，界面不暴露，两者互斥时以 Allow 为准。
+	ToolAllow []string `json:"toolAllow,omitempty"`
+	ToolDeny  []string `json:"toolDeny,omitempty"`
+
+	Detected      string    `json:"detected,omitempty"`
+	ServerName    string    `json:"serverName,omitempty"`
+	ServerVersion string    `json:"serverVersion,omitempty"`
+	ToolCount     int       `json:"toolCount,omitempty"`
+	LastUsed      time.Time `json:"lastUsed,omitempty"`
+	LastChecked   time.Time `json:"lastChecked,omitempty"`
+	LastError     string    `json:"lastError,omitempty"`
+}
+
+// WithDefaults 归一化单个服务器；index 用于空标识时生成稳定值。
+func (s MCPServer) WithDefaults(index int) MCPServer {
+	s.ID = strings.TrimSpace(s.ID)
+	s.URL = strings.TrimSpace(s.URL)
+	s.Name = strings.TrimSpace(s.Name)
+	if s.ID == "" && s.URL != "" {
+		s.ID = "mcp_" + stableIDSuffix(s.URL)
+	}
+	if s.Name == "" {
+		if host := mcpHostName(s.URL); host != "" {
+			s.Name = host
+		} else {
+			s.Name = s.ID
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(s.Transport)) {
+	case "stream", "http":
+		s.Transport = "stream"
+	case "sse":
+		s.Transport = "sse"
+	default:
+		s.Transport = "auto"
+	}
+	s.TimeoutS = clampInt(s.TimeoutS, 5, 300, 30)
+	s.ToolAllow = uniqueNonEmpty(s.ToolAllow, 256)
+	s.ToolDeny = uniqueNonEmpty(s.ToolDeny, 256)
+	seenHeader := make(map[string]bool, len(s.Headers))
+	headers := make([]MCPHeader, 0, len(s.Headers))
+	for _, h := range s.Headers {
+		h.Name = strings.TrimSpace(h.Name)
+		if h.Name == "" || seenHeader[strings.ToLower(h.Name)] {
+			continue
+		}
+		seenHeader[strings.ToLower(h.Name)] = true
+		headers = append(headers, h)
+	}
+	s.Headers = headers
+	return s
+}
+
+// WithDefaults 归一化注册表，并把旧版「最近服务器」单向迁移进来。
+//
+// 迁移是单向的（计划 D-32）：降级回旧版本看不到 servers（旧版本不认这个字段），
+// 不做双写——两套并存的维护成本高于一次重配。相同 URL 的旧记录合并成一条。
+func (c MCPConfig) WithDefaults() MCPConfig {
+	c.TimeoutS = clampInt(c.TimeoutS, 5, 300, 30)
+	switch strings.ToLower(strings.TrimSpace(c.Transport)) {
+	case "stream", "http":
+		c.Transport = "stream"
+	case "sse":
+		c.Transport = "sse"
+	default:
+		c.Transport = "auto"
+	}
+	servers := make([]MCPServer, 0, len(c.Servers)+len(c.Entries))
+	seen := make(map[string]bool, len(c.Servers)+len(c.Entries))
+	for index, raw := range c.Servers {
+		server := raw.WithDefaults(index)
+		if server.URL == "" || seen[server.ID] {
+			continue
+		}
+		seen[server.ID] = true
+		servers = append(servers, server)
+	}
+	for _, entry := range c.Entries {
+		if strings.TrimSpace(entry.URL) == "" {
+			continue
+		}
+		server := MCPServer{
+			URL:         entry.URL,
+			Transport:   entry.Transport,
+			Headers:     entry.Headers,
+			TimeoutS:    entry.TimeoutS,
+			Enabled:     true, // 迁移过来的默认启用：用户当初连它就是为了用
+			Detected:    entry.Detected,
+			ServerName:  entry.Server,
+			LastUsed:    entry.LastUsed,
+			LastChecked: entry.LastUsed,
+		}.WithDefaults(len(servers))
+		if seen[server.ID] {
+			continue
+		}
+		seen[server.ID] = true
+		servers = append(servers, server)
+	}
+	c.Servers = servers
+	c.Entries = nil
+	return c
+}
+
+// mcpHostName 从 URL 里取 host[:port] 作为默认显示名。
+func mcpHostName(raw string) string {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return ""
+	}
+	return parsed.Host
 }
 
 // UpdateConfig 是软件更新的偏好。
@@ -193,6 +324,15 @@ type AIChatConfig struct {
 	Temperature     float64 `json:"temperature"`
 	TranslatePrompt string  `json:"translatePrompt"`
 	TranslateTarget string  `json:"translateTarget"`
+
+	// MCP 工具：启用服务器默认全量带入（需求原文「开启即全量」），ToolPick 非空时只带选中的。
+	UseMCP       bool     `json:"useMcp"`
+	ConfirmTools bool     `json:"confirmTools"`
+	MCPMaxRounds int      `json:"mcpMaxRounds"`
+	ToolPick     []string `json:"toolPick,omitempty"`
+
+	// Bots 是局域网群聊里可被邀请的机器人；字节只存配置，密钥沿用供应商的 KeyRef。
+	Bots []AIBot `json:"bots,omitempty"`
 }
 
 // AIProvider 是一个供应商。ID 为本地稳定标识，Slug 是导入导出兼容 i-code 的标识。
@@ -344,7 +484,111 @@ func (c AIChatConfig) WithDefaults() AIChatConfig {
 		c.LastProviderID = ""
 		c.LastModelID = ""
 	}
+	c.MCPMaxRounds = clampInt(c.MCPMaxRounds, 1, 16, 6)
+	c.ToolPick = uniqueNonEmpty(c.ToolPick, 64)
+	c.Bots = normalizeBots(c.Bots)
 	return c
+}
+
+// 机器人触发方式。
+//
+// 三项是可组合的（命中任意一项就回复），不是互斥枚举：真实诉求常是
+// 「@我 或 提到'报错'都回」，单选表达不了（计划 D-35）。
+const (
+	BotTriggerMention = "mention"
+	BotTriggerKeyword = "keyword"
+	BotTriggerAll     = "all"
+)
+
+// AIBot 是一个可在局域网群聊里说话的机器人。
+//
+// 不含任何密钥：模型调用沿用供应商的 KeyRef；群里的身份由主人节点代理（见 plan §3.3）。
+type AIBot struct {
+	ID            string    `json:"id"`
+	Name          string    `json:"name"`
+	Avatar        string    `json:"avatar,omitempty"`
+	Enabled       bool      `json:"enabled"`
+	ProviderID    string    `json:"providerId,omitempty"`
+	ModelID       string    `json:"modelId,omitempty"`
+	SystemPrompt  string    `json:"systemPrompt,omitempty"`
+	Temperature   float64   `json:"temperature,omitempty"`
+	Triggers      []string  `json:"triggers,omitempty"`
+	Keywords      []string  `json:"keywords,omitempty"`
+	ContextTurns  int       `json:"contextTurns"` // 0 = 用默认 12
+	ReplyMaxRunes int       `json:"replyMaxRunes"`
+	UseMCP        bool      `json:"useMcp"`
+	MCPServerIDs  []string  `json:"mcpServerIds,omitempty"`
+	CooldownS     int       `json:"cooldownS"` // 0 = 用默认 5
+	PerMinute     int       `json:"perMinute"` // 0 = 用默认 6
+	CreatedAt     time.Time `json:"createdAt,omitempty"`
+	UpdatedAt     time.Time `json:"updatedAt,omitempty"`
+}
+
+// normalizeBots 归一化机器人清单：补标识、去重、夹取数值、规整触发项。
+func normalizeBots(list []AIBot) []AIBot {
+	out := make([]AIBot, 0, len(list))
+	seen := make(map[string]bool, len(list))
+	for index, raw := range list {
+		bot := raw
+		bot.ID = strings.TrimSpace(bot.ID)
+		bot.Name = strings.TrimSpace(bot.Name)
+		if bot.ID == "" {
+			// 手改配置漏了 id：按内容派生一个稳定值，至少不会每次加载都换一个。
+			bot.ID = "bot_" + stableIDSuffix(bot.Name, bot.ProviderID, bot.ModelID, bot.SystemPrompt, fmt.Sprint(index))
+		}
+		if seen[bot.ID] {
+			continue
+		}
+		seen[bot.ID] = true
+		if bot.Name == "" {
+			bot.Name = "AI 助手"
+		}
+		if len([]rune(bot.Name)) > 24 {
+			bot.Name = string([]rune(bot.Name)[:24])
+		}
+		if bot.Temperature < 0 || bot.Temperature > 2 {
+			bot.Temperature = 0.7
+		}
+		bot.Triggers = normalizeTriggers(bot.Triggers)
+		bot.Keywords = uniqueNonEmpty(bot.Keywords, 20)
+		for i, kw := range bot.Keywords {
+			if runes := []rune(kw); len(runes) > 32 {
+				bot.Keywords[i] = string(runes[:32])
+			}
+		}
+		bot.ContextTurns = clampInt(bot.ContextTurns, 1, 50, 12)
+		bot.ReplyMaxRunes = clampInt(bot.ReplyMaxRunes, 60, 2000, 400)
+		bot.CooldownS = clampInt(bot.CooldownS, 0, 120, 5)
+		bot.PerMinute = clampInt(bot.PerMinute, 1, 30, 6)
+		bot.MCPServerIDs = uniqueNonEmpty(bot.MCPServerIDs, 32)
+		out = append(out, bot)
+	}
+	return out
+}
+
+// normalizeTriggers 只保留合法触发项，去重并按固定顺序输出（决定判定顺序，不能靠 map 迭代）。
+func normalizeTriggers(list []string) []string {
+	has := map[string]bool{}
+	for _, raw := range list {
+		switch strings.ToLower(strings.TrimSpace(raw)) {
+		case BotTriggerMention:
+			has[BotTriggerMention] = true
+		case BotTriggerKeyword:
+			has[BotTriggerKeyword] = true
+		case BotTriggerAll:
+			has[BotTriggerAll] = true
+		}
+	}
+	out := make([]string, 0, 3)
+	for _, name := range []string{BotTriggerAll, BotTriggerMention, BotTriggerKeyword} {
+		if has[name] {
+			out = append(out, name)
+		}
+	}
+	if len(out) == 0 {
+		out = append(out, BotTriggerMention)
+	}
+	return out
 }
 
 // 翻译引擎标识。与 internal/feature/translate 的 EngineID 一一对应，
@@ -854,6 +1098,7 @@ func applyDefaults(cfg *Config) {
 	}
 	cfg.Backup = cfg.Backup.WithDefaults()
 	cfg.AIChat = cfg.AIChat.WithDefaults()
+	cfg.MCP = cfg.MCP.WithDefaults()
 	// 整个 translate 段缺失（旧配置文件）时连布尔开关一起取默认；
 	// 只要用户改过任意一项，就只做合法化，不翻转他关掉的开关。
 	if cfg.Translate.Hotkey == "" && cfg.Translate.Engine == "" && len(cfg.Translate.Engines) == 0 {
@@ -871,4 +1116,45 @@ func applyDefaults(cfg *Config) {
 	if cfg.Version == 0 {
 		cfg.Version = ConfigVersion
 	}
+}
+
+// clampInt 把值夹到 [lo, hi]；零值（未设置）回落 fallback。
+func clampInt(v, lo, hi, fallback int) int {
+	if v == 0 {
+		v = fallback
+	}
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+// uniqueNonEmpty 去空白、去重并限制条数，保持原顺序。
+func uniqueNonEmpty(list []string, limit int) []string {
+	if len(list) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(list))
+	seen := make(map[string]bool, len(list))
+	for _, raw := range list {
+		value := strings.TrimSpace(raw)
+		if value == "" || seen[value] {
+			continue
+		}
+		seen[value] = true
+		out = append(out, value)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
+// stableIDSuffix 用内容派生 8 位短标识（sha1 只取定长，不是安全用途）。
+func stableIDSuffix(parts ...string) string {
+	sum := sha1.Sum([]byte(strings.Join(parts, "\x00")))
+	return hex.EncodeToString(sum[:4])
 }

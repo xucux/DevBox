@@ -425,3 +425,74 @@ func TestTranslateSurvivesReload(t *testing.T) {
 		t.Fatalf("热键默认值未保留: %+v", got)
 	}
 }
+
+func TestMCPEntriesMigrateToServers(t *testing.T) {
+	raw := `{"version":1,"mcp":{"entries":[
+		{"url":"http://127.0.0.1:8931/mcp","transport":"auto","timeoutS":30,"detected":"handshake","server":"demo"},
+		{"url":"https://example.com/sse","transport":"sse"},
+		{"url":"http://127.0.0.1:8931/mcp","transport":"auto"}
+	],"timeoutS":20}}`
+	p := testPaths(t)
+	if err := os.WriteFile(p.ConfigPath(), []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.MCP.Entries) != 0 {
+		t.Fatalf("迁移后 entries 应清空，实际 %d 条", len(cfg.MCP.Entries))
+	}
+	if len(cfg.MCP.Servers) != 2 {
+		t.Fatalf("相同 URL 应合并成一个服务器，实际 %d 条：%+v", len(cfg.MCP.Servers), cfg.MCP.Servers)
+	}
+	for _, s := range cfg.MCP.Servers {
+		if s.ID == "" || !s.Enabled || s.Name == "" {
+			t.Fatalf("迁移结果缺少标识/启用位/名称：%+v", s)
+		}
+	}
+	first := cfg.MCP.Servers[0]
+	if first.Detected != "handshake" || first.ServerName != "demo" {
+		t.Fatalf("迁移丢了上次检测结论：%+v", first)
+	}
+
+	// 再归一化一次不能重复叠加（每次加载都会跑 WithDefaults）。
+	again := cfg.MCP.WithDefaults()
+	if len(again.Servers) != len(cfg.MCP.Servers) {
+		t.Fatalf("重复归一化产生了新条目：%d → %d", len(cfg.MCP.Servers), len(again.Servers))
+	}
+	for i := range again.Servers {
+		if again.Servers[i].ID != cfg.MCP.Servers[i].ID {
+			t.Fatalf("重复归一化换了标识：%q → %q", cfg.MCP.Servers[i].ID, again.Servers[i].ID)
+		}
+	}
+}
+
+func TestAIBotDefaultsAndTriggers(t *testing.T) {
+	cfg := AIChatConfig{Bots: []AIBot{
+		{Name: "小盒"},
+		{ID: "bot_x", Name: "翻译官", Triggers: []string{"keyword", "bogus", "mention", "keyword"}, Keywords: []string{" 报错 ", "", "报错"}},
+		{ID: "bot_x", Name: "重复 ID"},
+	}}.WithDefaults()
+
+	if len(cfg.Bots) != 2 {
+		t.Fatalf("重复 ID 应被丢弃，实际 %d 个", len(cfg.Bots))
+	}
+	first := cfg.Bots[0]
+	if first.ID == "" || first.Name != "小盒" {
+		t.Fatalf("空标识应自动补全：%+v", first)
+	}
+	if len(first.Triggers) != 1 || first.Triggers[0] != BotTriggerMention {
+		t.Fatalf("未设置触发方式应回落 mention：%v", first.Triggers)
+	}
+	if first.ContextTurns != 12 || first.CooldownS != 5 || first.PerMinute != 6 {
+		t.Fatalf("数值默认值不对：%+v", first)
+	}
+	second := cfg.Bots[1]
+	if len(second.Triggers) != 2 || second.Triggers[0] != BotTriggerMention || second.Triggers[1] != BotTriggerKeyword {
+		t.Fatalf("触发方式应去非法、去重、按固定顺序：%v", second.Triggers)
+	}
+	if len(second.Keywords) != 1 || second.Keywords[0] != "报错" {
+		t.Fatalf("关键词应去空白去重：%v", second.Keywords)
+	}
+}

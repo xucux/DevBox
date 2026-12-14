@@ -219,6 +219,64 @@ func (f *Feature) HandleGroupOp(op groupOpMsg) Group {
 		}
 		group.Disbanded = true
 		group.Members = nil
+	case GroupOpInviteBot:
+		// 只能邀请自己创建的机器人（需求原文），且邀请人必须是群成员。
+		if !exists || !group.HasMember(op.Actor) {
+			return Group{}
+		}
+		for _, bot := range op.Group.Bots {
+			bot.Owner = strings.TrimSpace(bot.Owner)
+			if bot.ID == "" || bot.Owner != op.Actor || group.HasBot(bot.ID) {
+				continue
+			}
+			bot.Triggers = cleanTriggerList(bot.Triggers)
+			group.Bots = append(group.Bots, bot)
+		}
+	case GroupOpUpdateBot:
+		// 改名/换头像/改本群触发方式：只有机器人主人能改，且机器人必须已在群里。
+		if !exists {
+			return Group{}
+		}
+		for _, patch := range op.Group.Bots {
+			index := -1
+			for i, bot := range group.Bots {
+				if bot.ID == patch.ID {
+					index = i
+					break
+				}
+			}
+			if index < 0 || group.Bots[index].Owner != op.Actor {
+				continue
+			}
+			if name := strings.TrimSpace(patch.Name); name != "" {
+				group.Bots[index].Name = name
+			}
+			if avatar := strings.TrimSpace(patch.Avatar); avatar != "" {
+				group.Bots[index].Avatar = avatar
+			}
+			group.Bots[index].Triggers = cleanTriggerList(patch.Triggers)
+		}
+	case GroupOpKickBot:
+		// 群主可以移除任何机器人；主人可以撤回自己的机器人。
+		if !exists {
+			return Group{}
+		}
+		for _, target := range op.Group.Bots {
+			index := -1
+			for i, bot := range group.Bots {
+				if bot.ID == target.ID {
+					index = i
+					break
+				}
+			}
+			if index < 0 {
+				continue
+			}
+			if !group.IsOwner(op.Actor) && group.Bots[index].Owner != op.Actor {
+				continue
+			}
+			group.Bots = append(group.Bots[:index], group.Bots[index+1:]...)
+		}
 	default:
 		return Group{}
 	}

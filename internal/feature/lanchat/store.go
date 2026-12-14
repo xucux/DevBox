@@ -1078,6 +1078,23 @@ func normalizeGroup(group Group) Group {
 		members = append(members, member)
 	}
 	group.Members = members
+	// 机器人同样要去重去空：群资料会随每个 op 全量传播，脏数据会一直跟着群走。
+	seenBot := make(map[string]bool, len(group.Bots))
+	bots := make([]BotRef, 0, len(group.Bots))
+	for _, bot := range group.Bots {
+		bot.ID = strings.TrimSpace(bot.ID)
+		if bot.ID == "" || seenBot[bot.ID] || seen[bot.ID] {
+			continue
+		}
+		seenBot[bot.ID] = true
+		bot.Name = strings.TrimSpace(bot.Name)
+		if bot.Name == "" {
+			bot.Name = "AI 助手"
+		}
+		bot.Triggers = cleanTriggerList(bot.Triggers)
+		bots = append(bots, bot)
+	}
+	group.Bots = bots
 	now := time.Now()
 	if group.CreatedAt.IsZero() {
 		group.CreatedAt = now
@@ -1187,4 +1204,25 @@ func shortNode(nodeID string) string {
 		return nodeID
 	}
 	return nodeID[:8]
+}
+
+// cleanTriggerList 去空去重，只留三种合法触发方式（顺序固定，判定才能确定）。
+func cleanTriggerList(list []string) []string {
+	has := map[string]bool{}
+	for _, raw := range list {
+		switch strings.TrimSpace(raw) {
+		case "mention", "keyword", "all":
+			has[strings.TrimSpace(raw)] = true
+		}
+	}
+	if len(has) == 0 {
+		return nil
+	}
+	out := make([]string, 0, 3)
+	for _, name := range []string{"all", "mention", "keyword"} {
+		if has[name] {
+			out = append(out, name)
+		}
+	}
+	return out
 }

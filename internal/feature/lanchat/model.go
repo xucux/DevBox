@@ -115,9 +115,20 @@ type Message struct {
 	MentionAll bool     `json:"mentionAll,omitempty"`
 	// Revoked 表示发送方已撤销这条消息：界面只显示提示语，不再展示正文与附件。
 	Revoked bool `json:"revoked,omitempty"`
+	// Bot 标记这条消息是机器人发的：From 仍是主人 NodeID（机器人不占节点，见计划 §3.3），
+	// 展示层用 Bot 里的名字与头像覆盖「我是谁」。旧版本忽略该字段，靠 FromNick 降级显示。
+	Bot *BotMeta `json:"bot,omitempty"`
 	// Note 是笔记消息的正文快照（markdown 原文）：随消息一起走，接收方无需
 	// 持有发送方的笔记目录也能看全文、存进自己的笔记。
 	Note *NoteMeta `json:"note,omitempty"`
+}
+
+// BotMeta 是随机器人消息一起走的身份快照。
+type BotMeta struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Avatar string `json:"avatar,omitempty"`
+	Owner  string `json:"owner,omitempty"`
 }
 
 // NoteMeta 是随笔记消息发送的快照。
@@ -151,17 +162,19 @@ type Conversation struct {
 // Avatar 是预设头像 ID，随群资料同步，各节点本地渲染。
 // Disbanded 只用于记录“群已解散”的墓碑，成员列表会被清空，会话随之隐藏。
 type Group struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	Owner        string    `json:"owner"`
-	Announcement string    `json:"announcement,omitempty"`
-	Avatar       string    `json:"avatar,omitempty"`
-	Hidden       bool      `json:"hidden,omitempty"`
-	Members      []string  `json:"members"`
-	Disbanded    bool      `json:"disbanded,omitempty"`
-	CreatedAt    time.Time `json:"createdAt"`
-	UpdatedAt    time.Time `json:"updatedAt"`
-	Rev          int64     `json:"rev"`
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Owner        string   `json:"owner"`
+	Announcement string   `json:"announcement,omitempty"`
+	Avatar       string   `json:"avatar,omitempty"`
+	Hidden       bool     `json:"hidden,omitempty"`
+	Members      []string `json:"members"`
+	// Bots 是群里的机器人成员：不进 Members，避免造出「永远离线的虚拟节点」。
+	Bots      []BotRef  `json:"bots,omitempty"`
+	Disbanded bool      `json:"disbanded,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+	Rev       int64     `json:"rev"`
 }
 
 // 群操作类型。
@@ -176,7 +189,39 @@ const (
 	GroupOpDisband    = "disband"
 	GroupOpVisibility = "visibility"
 	GroupOpAvatar     = "avatar"
+	// 机器人成员相关：只能由创建者邀请自己的机器人，群主或创建者可移除（计划 §4.5）。
+	GroupOpInviteBot = "inviteBot"
+	GroupOpUpdateBot = "updateBot"
+	GroupOpKickBot   = "kickBot"
 )
+
+// BotRef 是群里的机器人快照：主人离线时其他成员也能显示名字与头像。
+type BotRef struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Avatar string `json:"avatar,omitempty"`
+	// Owner 是机器人创建者的 NodeID：只有他能代表这个机器人发消息、改本群规则。
+	Owner string `json:"owner"`
+	// Triggers 是本群对触发方式的覆盖；空 = 用机器人自己的默认（计划 D-35）。
+	// 存在群资料里而不是机器人配置里，是为了规则随群同步、换机不丢、其他成员也看得见。
+	Triggers []string `json:"triggers,omitempty"`
+}
+
+// HasBot 报告机器人是否在群里。
+func (g Group) HasBot(botID string) bool {
+	_, ok := g.Bot(botID)
+	return ok
+}
+
+// Bot 按 ID 取群里的机器人快照。
+func (g Group) Bot(botID string) (BotRef, bool) {
+	for _, bot := range g.Bots {
+		if bot.ID == botID {
+			return bot, true
+		}
+	}
+	return BotRef{}, false
+}
 
 // IsOwner 报告 nodeID 是否是群主。
 func (g Group) IsOwner(nodeID string) bool { return g.Owner != "" && g.Owner == nodeID }
