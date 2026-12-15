@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.2.0",
+      "date": "2026-12-15",
+      "title": "选择器重构、Hex 查看页与工具箱打磨",
+      "title_en": "Reworked pickers, a Hex viewer, and toolbox polish",
+      "notes": "## 本次更新\n\n### 文件与图片选择器\n\n- 改为三栏布局：左侧快速访问、中间主区、右侧预览，后退 / 前进历史栈与面包屑导航，并支持文件夹筛选与文件类型快筛。\n- 图片选择器默认四列网格，可切回列表；多选时显示顺序编号与底部已选芯片，最多可选数量照旧受配置约束。\n- 预览区展示文件类型、图片尺寸、大小与修改时间等详情，选文件前就能确认内容。\n\n### 保存位置选择\n\n- 新增内置保存选择器：选目录 + 填文件名，自动补全扩展名，同名文件二次确认覆盖。\n- 笔记导出改用内置选择器，不再弹系统原生保存对话框，交互与其他功能保持一致。\n\n### 工具箱\n\n- 新增 Hex 查看页：文件 / 文本两种模式，支持拖放与文件信息条；三栏虚拟化转储、字节级联动与详情栏、搜索与偏移跳转，展示偏好会记住。\n- 进制转换页重做：输入区重新排版，实时换算，结果卡与位权公式并列展示。\n- 端口检测新增历史 tab 与应用预设快捷添加，补齐常见服务识别。\n\n### 局域网聊天\n\n- 免打扰设置改为摘要卡片，点开弹窗批量配置，取消与保存逻辑分离，改多项不会一次生效。\n- 修复删除非当前会话时的越界崩溃；文件传输的取消 / 拒绝提示改为自动消失的轻提示，不再常驻。\n\n### 优化\n\n- 补齐上述功能的中英双语文案、图标与测试用例，并更新相关设计文档。",
+      "notes_en": "## What's new\n\n### File and image pickers\n\n- A three-column layout: quick access on the left, the main area in the middle, and a preview pane on the right, with back / forward history and breadcrumbs, plus folder and file-type filters.\n- The image picker defaults to a four-column grid with an optional list mode; multi-select shows order numbers and selected chips at the bottom, still bounded by the configured limit.\n- The preview pane shows file type, image dimensions, size, and modification time, so you can confirm content before picking.\n\n### Save location picker\n\n- A built-in save picker: choose a folder, type a name, extensions are filled in automatically, and overwriting an existing file asks for confirmation.\n- Note export uses the built-in picker instead of the native save dialog, matching the rest of the app.\n\n### Toolbox\n\n- A new Hex viewer: file and text modes with drag-and-drop and a file info bar, a three-pane virtualized dump, byte-level linking with a detail pane, search, offset jumps, and remembered display preferences.\n- The base converter was redesigned with a cleaner input area, live conversion, result cards, and place-value formulas.\n- Port checking gains a history tab, quick-add presets for common apps, and recognition of more well-known services.\n\n### LAN chat\n\n- Mute settings became a summary card that opens a batch editor dialog, with cancel and save separated so changes apply only when saved.\n- Fixed an out-of-range crash when deleting a conversation that is not the current one; file transfer cancel / decline now shows a self-dismissing toast instead of a sticky message.\n\n### Improved\n\n- Added Chinese/English copy, icons, and tests for the above, and updated the matching design docs."
+    },
+    {
       "version": "0.1.18",
       "date": "2026-12-15",
       "title": "聊天会话管理与消息免打扰",
