@@ -123,6 +123,10 @@ func Boot(o Options) error {
 		OpenMany:   i18n.T("filepicker.openMany"),
 		Remove:     i18n.T("filepicker.remove"),
 		Count:      i18n.T("filepicker.count"),
+		Save:       i18n.T("filepicker.save"),
+		FileName:   i18n.T("filepicker.fileName"),
+		Overwrite:  i18n.T("filepicker.overwrite"),
+		EmptyName:  i18n.T("filepicker.emptyName"),
 	})
 	// 图片选择器是独立组件：只覆盖标题/空态/拒绝提示，其余沿用文件选择器文案。
 	kit.SetImagePickerLabels(

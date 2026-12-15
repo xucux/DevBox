@@ -64,6 +64,18 @@ type ImagePickerOptions struct {
 	OnPickMany func(paths []string)
 }
 
+// SaveFilePickerOptions 描述一次保存位置选择（内置保存选择器）。
+//
+// 复用文件选择器的目录浏览，底部提供文件名输入框与「保存」按钮；
+// 目标文件已存在时需要再点一次保存才会覆盖。
+type SaveFilePickerOptions struct {
+	Title            string
+	SuggestedName    string
+	InitialDir       string
+	DefaultExtension string
+	OnSave           func(path string)
+}
+
 // FilePickerLabels 是自绘文件选择器的文案，由 app.Boot 注入。
 type FilePickerLabels struct {
 	Title     string
@@ -113,6 +125,12 @@ type FilePickerLabels struct {
 	OpenMany   string
 	Remove     string
 	Count      string
+
+	// 保存模式文案：文件名输入框、保存按钮、覆盖确认与空名校验。
+	Save      string
+	FileName  string
+	Overwrite string
+	EmptyName string
 }
 
 type pickerEntry struct {
@@ -131,13 +149,19 @@ type filePickerState struct {
 	imageOnly  bool
 	onPick     func(string)
 	onPickMany func([]string)
-	multiple   bool
-	maxCount   int
-	dir        string
-	lastDir    string
-	entries    []pickerEntry
-	selected   int
-	picked     map[string]bool
+	// 保存模式：选择目录并填写文件名，回调 OnSave。
+	saveMode      bool
+	saveName      string
+	saveExt       string
+	onSave        func(string)
+	overwritePath string
+	multiple      bool
+	maxCount      int
+	dir           string
+	lastDir       string
+	entries       []pickerEntry
+	selected      int
+	picked        map[string]bool
 	// pickOrder 记录多选的先后顺序：编号徽标、底部芯片与 OnPickMany 都按它排。
 	pickOrder  []string
 	preview    pickerPreview
@@ -192,6 +216,10 @@ func defaultPickerLabels() FilePickerLabels {
 		Name:             "名称",
 		Modified:         "修改时间",
 		Size:             "大小",
+		Save:             "保存",
+		FileName:         "文件名",
+		Overwrite:        "同名文件已存在，再点一次保存将覆盖",
+		EmptyName:        "请输入文件名",
 		Type:             "类型",
 		Details:          "详细信息",
 		Dimensions:       "尺寸",
@@ -221,12 +249,17 @@ var (
 			return labels
 		}(),
 	}
+	savePicker = &filePickerState{
+		selected: -1, picked: map[string]bool{}, saveMode: true,
+		labels: defaultPickerLabels(),
+	}
 )
 
 // SetFilePickerInvalidator 注入重绘函数，供后台目录读取完成后唤醒窗口。
 func SetFilePickerInvalidator(fn func()) {
 	filePicker.invalidate = fn
 	imagePicker.invalidate = fn
+	savePicker.invalidate = fn
 }
 
 // SetFilePickerLabels 替换文件选择器文案。
@@ -234,6 +267,9 @@ func SetFilePickerLabels(labels FilePickerLabels) {
 	filePicker.mu.Lock()
 	filePicker.labels = labels
 	filePicker.mu.Unlock()
+	savePicker.mu.Lock()
+	savePicker.labels = labels
+	savePicker.mu.Unlock()
 }
 
 // SetImagePickerLabels 只覆盖图片选择器的标题/空态/拒绝提示，其余沿用文件选择器文案。
@@ -264,6 +300,55 @@ func OpenFilePicker(opts FilePickerOptions) {
 // OpenImagePicker 打开独立的图片选择器：只列图片、只允许选图片。
 func OpenImagePicker(opts ImagePickerOptions) {
 	openPicker(imagePicker, opts.Title, ImagePatterns, opts.InitialDir, opts.Multiple, opts.MaxCount, opts.OnPick, opts.OnPickMany)
+}
+
+// OpenSavePicker 打开内置保存选择器；回调在窗口线程执行，参数是最终完整路径。
+func OpenSavePicker(opts SaveFilePickerOptions) {
+	ext := strings.TrimPrefix(strings.TrimSpace(opts.DefaultExtension), ".")
+	openSavePicker(opts.Title, opts.SuggestedName, opts.InitialDir, ext, opts.OnSave)
+}
+
+func openSavePicker(title, suggestedName, initialDir, ext string, onSave func(string)) {
+	p := savePicker
+	p.mu.Lock()
+	p.open = true
+	p.title = title
+	p.patterns = nil
+	p.onPick = nil
+	p.onPickMany = nil
+	p.onSave = onSave
+	p.multiple = false
+	p.maxCount = 0
+	p.selected = -1
+	p.picked = map[string]bool{}
+	p.pickOrder = nil
+	p.preview = pickerPreview{}
+	p.notice = ""
+	p.err = ""
+	p.filter = ""
+	p.typeFilter = "all"
+	p.saveExt = ext
+	p.saveName = suggestedName
+	p.overwritePath = ""
+	if p.saveName == "" && ext != "" {
+		p.saveName = "export." + ext
+	}
+	p.history = nil
+	p.historyIdx = -1
+	dir := initialDir
+	if dir == "" {
+		dir = p.lastDir
+	}
+	if dir == "" {
+		dir = defaultPickerDir()
+	}
+	p.dir = dir
+	p.history = []string{dir}
+	p.historyIdx = 0
+	p.loading = true
+	p.entries = nil
+	p.mu.Unlock()
+	go p.load(dir)
 }
 
 func openPicker(p *filePickerState, title string, patterns []string, initialDir string, multiple bool, maxCount int, onPick func(string), onPickMany func([]string)) {
@@ -309,6 +394,9 @@ func FilePickerModal(c ui.C) { filePickerModal(c, filePicker) }
 // ImagePickerModal 是独立的图片选择器弹窗，与文件选择器互斥使用。
 func ImagePickerModal(c ui.C) { filePickerModal(c, imagePicker) }
 
+// SaveFilePickerModal 是内置保存选择器弹窗，与文件/图片选择器互斥使用。
+func SaveFilePickerModal(c ui.C) { filePickerModal(c, savePicker) }
+
 type pickerView struct {
 	idx   int
 	entry pickerEntry
@@ -351,6 +439,7 @@ func filePickerModal(c ui.C, p *filePickerState) {
 	grid := p.grid
 	canBack := p.historyIdx > 0
 	canForward := p.historyIdx >= 0 && p.historyIdx+1 < len(p.history)
+	saveMode := p.saveMode
 	p.mu.Unlock()
 	if typeFilter == "" {
 		typeFilter = "all"
@@ -407,7 +496,7 @@ func filePickerModal(c ui.C, p *filePickerState) {
 								p.toggleRowThumbs(entries)
 							}
 						}
-					} else {
+					} else if !saveMode {
 						for _, option := range []struct{ value, label string }{
 							{"all", labels.All}, {"image", labels.Pictures}, {"doc", labels.Docs}, {"code", labels.Code},
 						} {
@@ -431,7 +520,7 @@ func filePickerModal(c ui.C, p *filePickerState) {
 						if errText != "" {
 							ui.Text(c, labels.Error+": "+errText).FontSize(11).Muted()
 						}
-						if notice != "" {
+						if notice != "" && !saveMode {
 							ui.Text(c, notice).FontSize(11).Muted()
 						}
 						if len(items) == 0 && !loading {
@@ -465,6 +554,10 @@ func filePickerModal(c ui.C, p *filePickerState) {
 		},
 		func() {
 			ui.Row(c).FillWidth().Items(ui.Center).Gap(8).Children(func() {
+				if saveMode {
+					p.saveFooter(c, labels)
+					return
+				}
 				selectedPath := ""
 				selectedCount := 0
 				p.mu.Lock()
@@ -509,6 +602,35 @@ func filePickerModal(c ui.C, p *filePickerState) {
 				}
 			})
 		})
+}
+
+// saveFooter 是保存选择器的底部：文件名输入框 + 覆盖提示 + 保存 / 取消。
+func (p *filePickerState) saveFooter(c ui.C, labels FilePickerLabels) {
+	notice := p.notice
+	field := ui.TextField(c, &p.saveName, labels.FileName, labels.FileName).
+		Icon(IconActionFile).Grow(1).Invalid(notice != "")
+	// 改了文件名就撤销「再点一次覆盖」的确认，避免误覆盖。
+	if field.Changed() && p.overwritePath != "" {
+		p.overwritePath = ""
+		p.notice = ""
+		notice = ""
+	}
+	if notice != "" {
+		ui.Text(c, notice).FontSize(11).Color(c.Theme().Warning).Shrink(0)
+	}
+	if ui.Button(c, labels.Save).Outline().Clicked() {
+		p.confirm()
+	}
+	if ui.Button(c, labels.Cancel).Ghost().Clicked() {
+		p.cancel()
+	}
+}
+
+// saveModeOn 报告当前选择器是否为保存模式。
+func (p *filePickerState) saveModeOn() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.saveMode
 }
 
 // sidebar 是左侧快速访问与磁盘列表。
@@ -685,6 +807,13 @@ func (p *filePickerState) listView(c ui.C, items []pickerView, selected int, pic
 					p.navigate(entry.Path)
 					return
 				}
+				if p.saveModeOn() {
+					p.pickSaveTarget(entry)
+					if rowBox.DoubleClicked() {
+						p.confirm()
+					}
+					return
+				}
 				if multiple {
 					p.toggleEntry(item.idx)
 				} else {
@@ -735,6 +864,7 @@ func (p *filePickerState) navigate(dir string) {
 	p.entries = nil
 	p.err = ""
 	p.notice = ""
+	p.overwritePath = ""
 	p.loading = true
 	p.preview = pickerPreview{}
 	p.pushHistoryLocked(dir)
@@ -770,6 +900,7 @@ func (p *filePickerState) goHistory(delta int) {
 	p.entries = nil
 	p.err = ""
 	p.notice = ""
+	p.overwritePath = ""
 	p.loading = true
 	p.preview = pickerPreview{}
 	patterns := append([]string(nil), p.patterns...)
@@ -975,6 +1106,43 @@ func (p *filePickerState) toggleEntry(index int) {
 
 func (p *filePickerState) confirm() {
 	p.mu.Lock()
+	if p.saveMode {
+		name := strings.TrimSpace(p.saveName)
+		// 文件名里不允许出现路径分隔符：只取最后一段，避免越出当前目录。
+		name = filepath.Base(name)
+		if name == "" || name == "." || name == string(filepath.Separator) {
+			p.notice = p.labels.EmptyName
+			p.mu.Unlock()
+			p.invalidatePicker()
+			return
+		}
+		if p.saveExt != "" && filepath.Ext(name) == "" {
+			name += "." + p.saveExt
+		}
+		target := name
+		if p.dir != "" {
+			target = filepath.Join(p.dir, name)
+		}
+		if _, err := os.Stat(target); err == nil && p.overwritePath != target {
+			p.overwritePath = target
+			p.notice = p.labels.Overwrite
+			p.mu.Unlock()
+			p.invalidatePicker()
+			return
+		}
+		callback := p.onSave
+		p.open = false
+		p.onSave = nil
+		p.overwritePath = ""
+		p.notice = ""
+		p.lastDir = p.dir
+		p.mu.Unlock()
+		if callback != nil {
+			callback(target)
+		}
+		p.invalidatePicker()
+		return
+	}
 	if p.imageOnly {
 		bad := ""
 		if p.multiple {
@@ -1082,10 +1250,23 @@ func (p *filePickerState) cancel() {
 	p.open = false
 	p.onPick = nil
 	p.onPickMany = nil
+	p.onSave = nil
+	p.overwritePath = ""
 	p.selected = -1
 	p.picked = map[string]bool{}
 	p.pickOrder = nil
 	p.preview = pickerPreview{}
+	p.mu.Unlock()
+	p.invalidatePicker()
+}
+
+// pickSaveTarget 在保存模式下点某个文件行：把文件名填进底部输入框。
+func (p *filePickerState) pickSaveTarget(entry pickerEntry) {
+	p.mu.Lock()
+	p.selected = -1
+	p.saveName = entry.Name
+	p.overwritePath = ""
+	p.notice = ""
 	p.mu.Unlock()
 	p.invalidatePicker()
 }

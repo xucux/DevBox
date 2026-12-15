@@ -1,7 +1,6 @@
 package notes
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -1424,26 +1423,21 @@ func (f *Feature) exportCurrent() {
 		return
 	}
 	name := filepath.Base(filepath.FromSlash(f.active))
-	path, err := app.SaveFile(app.SaveFileOptions{
+	draft := f.draft
+	kit.OpenSavePicker(kit.SaveFilePickerOptions{
 		Title:            i18n.T("notes.export"),
 		SuggestedName:    name,
 		DefaultExtension: "md",
-		Filters:          []app.FileFilter{{Name: "Markdown", Pattern: "*.md"}},
+		OnSave: func(path string) {
+			if err := os.WriteFile(path, []byte(draft), 0o644); err != nil {
+				f.toaster.Show(i18n.T("notes.exportFailed")+": "+kit.Humanize(err), "", ui.ToastError)
+				f.validate()
+				return
+			}
+			f.toaster.Show(i18n.T("notes.exportDone"), "", ui.ToastSuccess)
+			f.validate()
+		},
 	})
-	if err != nil {
-		if !errors.Is(err, app.ErrCanceled) {
-			f.toaster.Show(i18n.T("notes.exportFailed")+": "+kit.Humanize(err), "", ui.ToastError)
-		}
-		f.validate()
-		return
-	}
-	if err := os.WriteFile(path, []byte(f.draft), 0o644); err != nil {
-		f.toaster.Show(i18n.T("notes.exportFailed")+": "+kit.Humanize(err), "", ui.ToastError)
-		f.validate()
-		return
-	}
-	f.toaster.Show(i18n.T("notes.exportDone"), "", ui.ToastSuccess)
-	f.validate()
 }
 
 // exportAll 把全部笔记打成 zip（先落盘当前草稿，保证内容一致）。
@@ -1452,26 +1446,20 @@ func (f *Feature) exportAll() {
 	if f.draft != f.saved && !f.conflict {
 		f.flush()
 	}
-	path, err := app.SaveFile(app.SaveFileOptions{
+	kit.OpenSavePicker(kit.SaveFilePickerOptions{
 		Title:            i18n.T("notes.exportAll"),
 		SuggestedName:    "notes-" + time.Now().Format("20060102") + ".zip",
 		DefaultExtension: "zip",
-		Filters:          []app.FileFilter{{Name: "Zip", Pattern: "*.zip"}},
+		OnSave: func(path string) {
+			if err := f.deps.Store.ExportZip(path); err != nil {
+				f.toaster.Show(i18n.T("notes.exportFailed")+": "+kit.Humanize(err), "", ui.ToastError)
+				f.validate()
+				return
+			}
+			f.toaster.Show(i18n.T("notes.exportDone"), "", ui.ToastSuccess)
+			f.validate()
+		},
 	})
-	if err != nil {
-		if !errors.Is(err, app.ErrCanceled) {
-			f.toaster.Show(i18n.T("notes.exportFailed")+": "+kit.Humanize(err), "", ui.ToastError)
-		}
-		f.validate()
-		return
-	}
-	if err := f.deps.Store.ExportZip(path); err != nil {
-		f.toaster.Show(i18n.T("notes.exportFailed")+": "+kit.Humanize(err), "", ui.ToastError)
-		f.validate()
-		return
-	}
-	f.toaster.Show(i18n.T("notes.exportDone"), "", ui.ToastSuccess)
-	f.validate()
 }
 
 // statusText 返回保存状态文案。

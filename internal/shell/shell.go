@@ -288,6 +288,8 @@ func (s *Shell) View(c ui.C) {
 	kit.FilePickerModal(c)
 	// 图片选择器是独立组件，只列图片；两弹窗各自维护开关，同一时刻只会开一个。
 	kit.ImagePickerModal(c)
+	// 内置保存选择器：选目录 + 文件名，替代系统原生保存对话框。
+	kit.SaveFilePickerModal(c)
 	// 通知层最后声明：它画在页面与弹窗之上，由框架维护进出与超时。
 	ui.Toasts(c, &s.toaster)
 	if id, ok := s.toaster.Acted(); ok && id == s.updateToastID {
