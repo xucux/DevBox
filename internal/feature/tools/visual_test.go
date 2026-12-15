@@ -371,6 +371,85 @@ func TestJSONMenuItemsAct(t *testing.T) {
 	}
 }
 
+// TestRenderHex 截 Hex 查看页：文件信息条、三栏转储与字节详情。
+func TestRenderHex(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := New(Deps{I18n: i18n})
+	feature.active = toolHex
+	feature.hex.mode = hexModeFile
+	feature.hex.path = `C:\Users\xuux\Pictures\tZJQpuzPgNQebb25d898736cb6dafcd944c6eefce190.jpg`
+	feature.hex.fileData = hexSampleJPEG()
+	feature.hex.fileSize = 1245632
+	feature.hex.truncated = true
+	feature.hex.modTime = time.Date(2026, 12, 15, 10, 24, 0, 0, time.Local)
+	feature.hex.selectedByte = 0x33
+	feature.hex.query = "Ducky"
+	feature.hex.searchDirty = true
+	renderToolsSize(t, feature, "tools-hex.png", 900,
+		"Hex 查看", "JPG", "偏移", "十六进制", "ASCII", "字节详情", "0x68", "十进制 104", "读取全部")
+}
+
+// TestRenderHexLight 用设计稿同款薄荷浅色主题截一张，核对令牌与对比度。
+func TestRenderHexLight(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := New(Deps{I18n: i18n})
+	feature.active = toolHex
+	feature.hex.mode = hexModeFile
+	feature.hex.path = `C:\Users\xuux\Pictures\tZJQpuzPgNQebb25d898736cb6dafcd944c6eefce190.jpg`
+	feature.hex.fileData = hexSampleJPEG()
+	feature.hex.fileSize = 1245632
+	feature.hex.truncated = true
+	feature.hex.modTime = time.Date(2026, 12, 15, 10, 24, 0, 0, time.Local)
+	feature.hex.selectedByte = 0x33
+	feature.hex.query = "Ducky"
+	feature.hex.searchDirty = true
+	session := openToolPage(t, feature, kit.ThemeMint, false, 1040, 900)
+	if err := session.Wait(350 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Hex 查看", "字节详情", "0x68"} {
+		if !session.HasText(want) {
+			t.Errorf("浅色截图里缺少 %q", want)
+		}
+	}
+	writeToolsShot(t, session, "tools-hex-light.png")
+}
+
+// TestRenderHexEmpty 截空态：选择文件/拖拽引导。
+func TestRenderHexEmpty(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := New(Deps{I18n: i18n})
+	feature.active = toolHex
+	renderToolsSize(t, feature, "tools-hex-empty.png", 760,
+		"选择文件开始查看", "支持任意文件，读取前 64 KB")
+}
+
+// hexSampleJPEG 是一段带 JPEG 头与 XMP 片段的样本，用于截图与详情演示。
+func hexSampleJPEG() []byte {
+	var out []byte
+	for i := 0; i < 12; i++ {
+		out = append(out, hexSampleRows[i%len(hexSampleRows)]...)
+	}
+	return out
+}
+
+var hexSampleRows = [][]byte{
+	{0xff, 0xd8, 0xff, 0xe1, 0x00, 0x18, 0x45, 0x78, 0x69, 0x66, 0x00, 0x00, 0x49, 0x49, 0x2a, 0x00},
+	{0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xec, 0x00, 0x11},
+	{0x44, 0x75, 0x63, 0x6b, 0x79, 0x00, 0x01, 0x00, 0x04, 0x00, 0x00, 0x00, 0x32, 0x00, 0x00, 0xff},
+	{0xe1, 0x03, 0x1a, 0x68, 0x74, 0x74, 0x70, 0x3a, 0x2f, 0x2f, 0x6e, 0x73, 0x2e, 0x61, 0x64, 0x6f},
+	{0x62, 0x65, 0x2e, 0x63, 0x6f, 0x6d, 0x2f, 0x78, 0x61, 0x70, 0x2f, 0x31, 0x2e, 0x30, 0x2f, 0x00},
+}
+
 // TestRenderHexGen 截 Hex 生成页：位数输入、快捷位数、生成结果。
 func TestRenderHexGen(t *testing.T) {
 	i18n, err := kit.NewI18n(kit.LangZH)

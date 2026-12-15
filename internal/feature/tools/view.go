@@ -73,6 +73,7 @@ func New(d Deps) *Feature {
 		notice: alert.New(),
 		enc:    encodingState{charset: charsets[0], fromBase: 16, toBase: 10},
 		base:   baseState{from: 10},
+		hex:    hexStateZero(),
 		snow:   snowState{count: 1},
 		hexgen: hexGenState{digitsText: "16"},
 		rsa:    rsaState{size: 2048},
@@ -247,6 +248,14 @@ func (f *Feature) toolView(c ui.C) {
 					Background(theme.Card).Border(1, theme.Border).Items(ui.Center).Children(func() {
 					ui.Row(c).Size(6, 6).Radius(3).Background(theme.Primary)
 					ui.Text(c, i18n.T("tools.base.live")).FontSize(11).Muted()
+				})
+			}
+			// Hex 查看只读、单次上限 64 KB：页头标明，避免误以为可以编辑或会整文件加载。
+			if f.active == toolHex {
+				ui.Row(c).Shrink(0).Gap(6).PadX(10).PadY(4).Radius(12).
+					Background(theme.Card).Border(1, theme.Border).Items(ui.Center).Children(func() {
+					ui.Row(c).Size(6, 6).Radius(3).Background(theme.Primary)
+					ui.Text(c, i18n.T("tools.hex.readOnlyPill")).FontSize(11).Muted()
 				})
 			}
 		})

@@ -1,0 +1,348 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="904" viewBox="0 0 1440 904" role="img" aria-labelledby="hexTitle hexDesc">
+  <title id="hexTitle">Hex 查看页优化设计（薄荷浅色主题）</title>
+  <desc id="hexDesc">文件优先的 Hex 查看页：顶部文件/文本分段切换与路径栏、文件信息条、搜索与展示偏好、三栏虚拟化转储（偏移 / 8+8 字节分组 / ASCII）加右侧字节详情、底部状态栏与偏移跳转；右侧附设计要点、空态/错误态示意与令牌。</desc>
+  <defs>
+    <filter id="frameShadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="10" stdDeviation="18" flood-color="#000000" flood-opacity="0.38"/>
+    </filter>
+    <filter id="panelShadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="10" stdDeviation="18" flood-color="#000000" flood-opacity="0.32"/>
+    </filter>
+    <style>
+      .mono { font-family: 'Cascadia Mono', 'Consolas', 'JetBrains Mono', monospace; }
+      .sans { font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; }
+    </style>
+  </defs>
+
+  <!-- board background -->
+  <rect width="1440" height="904" fill="#101318"/>
+
+  <!-- ============================================================ -->
+  <!-- MAIN MOCKUP: optimized Hex viewer page (Mint light theme)     -->
+  <!-- ============================================================ -->
+  <rect x="32" y="32" width="884" height="840" rx="14" fill="#F0F0F3" stroke="#3A414B" stroke-width="1" filter="url(#frameShadow)"/>
+
+  <g transform="translate(32,32)" class="sans">
+    <!-- ======================= header ======================= -->
+    <text x="20" y="41" font-size="12.5" fill="#5B6470">← 返回</text>
+    <rect x="98" y="20" width="32" height="32" rx="8" fill="#D4E7E2"/>
+    <g transform="translate(106,28)" fill="none" stroke="#0B8457" stroke-width="1.4" stroke-linecap="round">
+      <rect x="0" y="0" width="6" height="6" rx="1.4"/>
+      <rect x="10" y="0" width="6" height="6" rx="1.4"/>
+      <rect x="0" y="10" width="6" height="6" rx="1.4" fill="#0B8457"/>
+      <rect x="10" y="10" width="6" height="6" rx="1.4"/>
+    </g>
+    <text x="142" y="42" font-size="16" font-weight="700" fill="#14171C">Hex 查看</text>
+    <text x="218" y="41" font-size="12" fill="#5B6470">偏移、十六进制与 ASCII 对照</text>
+
+    <rect x="744" y="24" width="120" height="24" rx="12" fill="#F8F8FA" stroke="#CFCFD5"/>
+    <circle cx="758" cy="36" r="3.2" fill="#0B8457"/>
+    <text x="767" y="40" font-size="11" fill="#5B6470">只读 · 64 KB 上限</text>
+
+    <line x1="20" y1="62" x2="864" y2="62" stroke="#CFCFD5"/>
+
+    <!-- ======================= toolbar card ======================= -->
+    <rect x="20" y="76" width="844" height="74" rx="12" fill="#F8F8FA" stroke="#CFCFD5"/>
+
+    <!-- segmented: 文件 / 文本 -->
+    <rect x="36" y="90" width="56" height="28" rx="8" fill="#0B8457"/>
+    <text x="64" y="108.5" font-size="12" font-weight="600" fill="#FFFFFF" text-anchor="middle">文件</text>
+    <rect x="96" y="90" width="56" height="28" rx="8" fill="#FFFFFF" stroke="#CFCFD5"/>
+    <text x="124" y="108.5" font-size="12" fill="#14171C" text-anchor="middle">文本</text>
+
+    <!-- path field -->
+    <rect x="168" y="90" width="468" height="28" rx="8" fill="#FFFFFF" stroke="#CFCFD5"/>
+    <g transform="translate(181,97)" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M1 3.5 H5.5 L7 5.2 V13 H1 Z"/>
+      <path d="M7 5.2 H5.5 V3.5" stroke-width="1.1"/>
+    </g>
+    <text x="198" y="108.5" font-size="11" fill="#14171C" class="mono">C:\Users\xuux\Pictures\tZJQpuzPg…6eefce190.jpg</text>
+    <circle cx="618" cy="104" r="9" fill="#E7E7EB"/>
+    <path d="M615 101 L621 107 M621 101 L615 107" stroke="#5B6470" stroke-width="1.4" stroke-linecap="round"/>
+
+    <rect x="644" y="90" width="66" height="28" rx="8" fill="#FFFFFF" stroke="#CFCFD5"/>
+    <text x="677" y="108.5" font-size="12" fill="#14171C" text-anchor="middle">选择…</text>
+
+    <rect x="742" y="90" width="106" height="28" rx="8" fill="#FFFFFF" stroke="#CFCFD5"/>
+    <text x="786" y="108.5" font-size="12" fill="#14171C" text-anchor="middle">复制结果</text>
+    <path d="M824 101 L828 105 L832 101" fill="none" stroke="#5B6470" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- row 2: hints -->
+    <text x="36" y="138" font-size="11" fill="#5B6470">拖拽文件到窗口任意位置即可读取；超过 64 KB 只显示前 64 KB</text>
+    <text x="848" y="138" font-size="11" fill="#5B6470" text-anchor="end">文本模式支持直接粘贴十六进制字节串</text>
+
+    <!-- ======================= file info strip ======================= -->
+    <rect x="20" y="162" width="844" height="56" rx="12" fill="#F8F8FA" stroke="#CFCFD5"/>
+    <rect x="36" y="176" width="44" height="28" rx="8" fill="#D4E7E2"/>
+    <text x="58" y="194.5" font-size="11.5" font-weight="700" fill="#0B8457" text-anchor="middle">JPG</text>
+    <text x="92" y="187" font-size="13" font-weight="700" fill="#14171C" class="mono">tZJQpuzPgNQebb25d898736cb6dafcd944c6eefce190.jpg</text>
+    <text x="92" y="205" font-size="11" fill="#5B6470">1,245,632 字节 · 修改于 2026-12-15 10:24 · JPEG 图像数据 (JFIF)</text>
+
+    <rect x="660" y="176" width="188" height="28" rx="14" fill="#FFFFFF" stroke="#CFCFD5"/>
+    <circle cx="676" cy="190" r="3" fill="#0B8457"/>
+    <text x="686" y="194" font-size="11" fill="#5B6470">显示前 64 KB / 共 1.19 MB</text>
+
+    <!-- ======================= search & display controls ======================= -->
+    <rect x="20" y="230" width="844" height="48" rx="12" fill="#F8F8FA" stroke="#CFCFD5"/>
+
+    <rect x="36" y="241" width="280" height="26" rx="8" fill="#FFFFFF" stroke="#0B8457" stroke-width="1.4"/>
+    <g transform="translate(50,248)" fill="none" stroke="#5B6470" stroke-width="1.4" stroke-linecap="round">
+      <circle cx="5" cy="5" r="4.4"/>
+      <path d="M8.4 8.4 L11.6 11.6"/>
+    </g>
+    <text x="68" y="258" font-size="12" fill="#14171C" class="mono">Ducky</text>
+    <circle cx="302" cy="254" r="7" fill="#E7E7EB"/>
+    <path d="M299.5 251.5 L304.5 256.5 M304.5 251.5 L299.5 256.5" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round"/>
+    <text x="326" y="258" font-size="11" fill="#5B6470">1 处匹配 · 0x00000020</text>
+
+    <!-- 大写 checkbox -->
+    <rect x="520" y="247" width="14" height="14" rx="3" fill="#0B8457"/>
+    <path d="M523.2 254 L525.4 256.3 L530.6 250.8" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="540" y="258" font-size="12" fill="#14171C">大写</text>
+
+    <!-- 每行字节数 -->
+    <rect x="600" y="241" width="118" height="26" rx="8" fill="#FFFFFF" stroke="#CFCFD5"/>
+    <text x="614" y="258" font-size="12" fill="#14171C">16 字节/行</text>
+    <path d="M700 251 L704 255 L708 251" fill="none" stroke="#5B6470" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- ASCII 栏 checkbox -->
+    <rect x="736" y="247" width="14" height="14" rx="3" fill="#FFFFFF" stroke="#CFCFD5"/>
+    <text x="756" y="258" font-size="12" fill="#14171C">ASCII 栏</text>
+
+    <!-- ======================= hex dump table card ======================= -->
+    <rect x="20" y="290" width="844" height="444" rx="12" fill="#F8F8FA" stroke="#CFCFD5"/>
+
+    <!-- column headers -->
+    <text x="36" y="313" font-size="11" font-weight="700" fill="#5B6470">偏移</text>
+    <text x="148" y="313" font-size="11" font-weight="700" fill="#5B6470">十六进制</text>
+    <text x="270" y="313" font-size="10" fill="#8A93A0">00–07</text>
+    <text x="456" y="313" font-size="10" fill="#8A93A0">08–0F</text>
+    <text x="516" y="313" font-size="11" font-weight="700" fill="#5B6470">ASCII</text>
+    <text x="696" y="313" font-size="11" font-weight="700" fill="#5B6470">字节详情</text>
+    <line x1="20" y1="326" x2="864" y2="326" stroke="#DADAE0"/>
+    <line x1="680" y1="326" x2="680" y2="686" stroke="#E2E2E8"/>
+
+    <!-- ============ rows ============ -->
+    <!-- row 0: 00000000 -->
+    <text x="36" y="345" font-size="12" fill="#5B6470" class="mono" textLength="57.6">00000000</text>
+    <text x="148" y="345" font-size="12.5" fill="#14171C" class="mono" textLength="165.6">ff d8 ff e1 00 18 45 78</text>
+    <text x="336" y="345" font-size="12.5" fill="#14171C" class="mono" textLength="165.6">69 66 00 00 49 49 2a 00</text>
+    <text x="516" y="345" font-size="12.5" fill="#5B6470" class="mono" textLength="129.6">|<tspan fill="#A0A8B4">......</tspan><tspan fill="#14171C">Exif</tspan><tspan fill="#A0A8B4">.</tspan><tspan fill="#14171C">II*</tspan><tspan fill="#A0A8B4">.</tspan>|</text>
+
+    <!-- row 1: 00000010 -->
+    <text x="36" y="375" font-size="12" fill="#5B6470" class="mono" textLength="57.6">00000010</text>
+    <text x="148" y="375" font-size="12.5" fill="#14171C" class="mono" textLength="165.6">08 00 00 00 00 00 00 00</text>
+    <text x="336" y="375" font-size="12.5" fill="#14171C" class="mono" textLength="165.6">00 00 00 00 ff ec 00 11</text>
+    <text x="516" y="375" font-size="12.5" fill="#5B6470" class="mono" textLength="129.6">|<tspan fill="#A0A8B4">................</tspan>|</text>
+
+    <!-- row 2: 00000020 (search match: Ducky) -->
+    <rect x="146" y="389" width="105" height="20" rx="4" fill="#D4E7E2"/>
+    <rect x="521" y="389" width="40" height="20" rx="4" fill="#D4E7E2"/>
+    <text x="36" y="405" font-size="12" fill="#5B6470" class="mono" textLength="57.6">00000020</text>
+    <text x="148" y="405" font-size="12.5" fill="#14171C" class="mono" textLength="165.6">44 75 63 6b 79 00 01 00</text>
+    <text x="336" y="405" font-size="12.5" fill="#14171C" class="mono" textLength="165.6">04 00 00 00 32 00 00 ff</text>
+    <text x="516" y="405" font-size="12.5" fill="#5B6470" class="mono" textLength="129.6">|<tspan fill="#14171C">Ducky</tspan><tspan fill="#A0A8B4">.......</tspan><tspan fill="#14171C">2</tspan><tspan fill="#A0A8B4">...</tspan>|</text>
+
+    <!-- row 3: 00000030 (hovered row + hovered byte 0x33 'h') -->
+    <rect x="28" y="416" width="640" height="30" rx="6" fill="#FFFFFF" stroke="#DCDCE2"/>
+    <rect x="28" y="416" width="3" height="30" rx="1.5" fill="#0B8457"/>
+    <rect x="211" y="419" width="17" height="20" rx="4" fill="#0B8457"/>
+    <rect x="543" y="419" width="10" height="20" rx="4" fill="#0B8457"/>
+    <text x="36" y="435" font-size="12" fill="#5B6470" class="mono" textLength="57.6">00000030</text>
+    <text x="148" y="435" font-size="12.5" fill="#14171C" class="mono" textLength="165.6">e1 03 1a <tspan fill="#FFFFFF" font-weight="700">68</tspan> 74 74 70 3a</text>
+    <text x="336" y="435" font-size="12.5" fill="#14171C" class="mono" textLength="165.6">2f 2f 6e 73 2e 61 64 6f</text>
+    <text x="516" y="435" font-size="12.5" fill="#5B6470" class="mono" textLength="129.6">|<tspan fill="#A0A8B4">...</tspan><tspan fill="#FFFFFF" font-weight="700">h</tspan><tspan fill="#14171C">ttp://ns.ado</tspan>|</text>
+
+    <!-- row 4: 00000040 -->
+    <text x="36" y="465" font-size="12" fill="#5B6470" class="mono" textLength="57.6">00000040</text>
+    <text x="148" y="465" font-size="12.5" fill="#14171C" class="mono" textLength="165.6">62 65 2e 63 6f 6d 2f 78</text>
+    <text x="336" y="465" font-size="12.5" fill="#14171C" class="mono" textLength="165.6">61 70 2f 31 2e 30 2f 00</text>
+    <text x="516" y="465" font-size="12.5" fill="#5B6470" class="mono" textLength="129.6">|<tspan fill="#14171C">be.com/xap/1.0/</tspan><tspan fill="#A0A8B4">.</tspan>|</text>
+
+    <!-- row 5: 00000050 -->
+    <text x="36" y="495" font-size="12" fill="#5B6470" class="mono" textLength="57.6">00000050</text>
+    <text x="148" y="495" font-size="12.5" fill="#14171C" class="mono" textLength="165.6">3c 3f 78 70 61 63 6b 65</text>
+    <text x="336" y="495" font-size="12.5" fill="#14171C" class="mono" textLength="165.6">74 20 62 65 67 69 6e 3d</text>
+    <text x="516" y="495" font-size="12.5" fill="#5B6470" class="mono" textLength="129.6">|<tspan fill="#14171C">&lt;?xpacket begin=</tspan>|</text>
+
+    <!-- row 6: 00000060 -->
+    <text x="36" y="525" font-size="12" fill="#5B6470" class="mono" textLength="57.6">00000060</text>
+    <text x="148" y="525" font-size="12.5" fill="#14171C" class="mono" textLength="165.6">22 ef bb bf 22 20 69 64</text>
+    <text x="336" y="525" font-size="12.5" fill="#14171C" class="mono" textLength="165.6">3d 22 57 35 4d 30 4d 70</text>
+    <text x="516" y="525" font-size="12.5" fill="#5B6470" class="mono" textLength="129.6">|<tspan fill="#14171C">"</tspan><tspan fill="#A0A8B4">...</tspan><tspan fill="#14171C">" id="W5M0Mp</tspan>|</text>
+
+    <!-- row 7: 00000070 -->
+    <text x="36" y="555" font-size="12" fill="#5B6470" class="mono" textLength="57.6">00000070</text>
+    <text x="148" y="555" font-size="12.5" fill="#14171C" class="mono" textLength="165.6">43 65 68 69 48 7a 72 65</text>
+    <text x="336" y="555" font-size="12.5" fill="#14171C" class="mono" textLength="165.6">53 7a 54 65 54 63 7a 6b</text>
+    <text x="516" y="555" font-size="12.5" fill="#5B6470" class="mono" textLength="129.6">|<tspan fill="#14171C">CehiHzreSzTeTczk</tspan>|</text>
+
+    <!-- row 8: 00000080 -->
+    <text x="36" y="585" font-size="12" fill="#5B6470" class="mono" textLength="57.6">00000080</text>
+    <text x="148" y="585" font-size="12.5" fill="#14171C" class="mono" textLength="165.6">39 64 22 3f 3e 0a 3c 78</text>
+    <text x="336" y="585" font-size="12.5" fill="#14171C" class="mono" textLength="165.6">3a 78 6d 70 6d 65 74 61</text>
+    <text x="516" y="585" font-size="12.5" fill="#5B6470" class="mono" textLength="129.6">|<tspan fill="#14171C">9d"&gt;</tspan><tspan fill="#A0A8B4">.</tspan><tspan fill="#14171C">&lt;x:xmpmeta</tspan>|</text>
+
+    <!-- row 9: 00000090 -->
+    <text x="36" y="615" font-size="12" fill="#5B6470" class="mono" textLength="57.6">00000090</text>
+    <text x="148" y="615" font-size="12.5" fill="#14171C" class="mono" textLength="165.6">20 78 6d 6c 6e 73 3a 78</text>
+    <text x="336" y="615" font-size="12.5" fill="#14171C" class="mono" textLength="165.6">3d 22 61 64 6f 62 65 3a</text>
+    <text x="516" y="615" font-size="12.5" fill="#5B6470" class="mono" textLength="129.6">|<tspan fill="#14171C"> xmlns:x="adobe:</tspan>|</text>
+
+    <!-- row 10: 000000a0 -->
+    <text x="36" y="645" font-size="12" fill="#5B6470" class="mono" textLength="57.6">000000a0</text>
+    <text x="148" y="645" font-size="12.5" fill="#14171C" class="mono" textLength="165.6">6e 73 3a 6d 65 74 61 2f</text>
+    <text x="336" y="645" font-size="12.5" fill="#14171C" class="mono" textLength="165.6">22 20 78 3a 78 6d 70 74</text>
+    <text x="516" y="645" font-size="12.5" fill="#5B6470" class="mono" textLength="129.6">|<tspan fill="#14171C">ns:meta/" x:xmpt</tspan>|</text>
+
+    <!-- row 11: 000000b0 -->
+    <text x="36" y="675" font-size="12" fill="#5B6470" class="mono" textLength="57.6">000000b0</text>
+    <text x="148" y="675" font-size="12.5" fill="#14171C" class="mono" textLength="165.6">6b 3d 22 41 64 6f 62 65</text>
+    <text x="336" y="675" font-size="12.5" fill="#14171C" class="mono" textLength="165.6">20 58 4d 50 20 43 6f 72</text>
+    <text x="516" y="675" font-size="12.5" fill="#5B6470" class="mono" textLength="129.6">|<tspan fill="#14171C">k="Adobe XMP Cor</tspan>|</text>
+
+    <!-- ============ byte inspector (right column) ============ -->
+    <rect x="696" y="336" width="152" height="60" rx="8" fill="#FFFFFF" stroke="#CFCFD5"/>
+    <text x="710" y="358" font-size="15" font-weight="700" fill="#14171C" class="mono">0x68</text>
+    <text x="710" y="374" font-size="10.5" fill="#5B6470">十进制 104</text>
+    <rect x="800" y="346" width="36" height="36" rx="6" fill="#D4E7E2"/>
+    <text x="818" y="370" font-size="16" font-weight="700" fill="#0B8457" text-anchor="middle" class="mono">h</text>
+
+    <text x="696" y="424" font-size="10.5" fill="#8A93A0">偏移</text>
+    <text x="696" y="441" font-size="12" fill="#14171C" class="mono">0x00000033</text>
+
+    <text x="696" y="470" font-size="10.5" fill="#8A93A0">所在行</text>
+    <text x="696" y="487" font-size="11" fill="#5B6470" class="mono">00000030 – 0000003F</text>
+
+    <text x="696" y="516" font-size="10.5" fill="#8A93A0">小提示</text>
+    <text x="696" y="533" font-size="10.5" fill="#5B6470">点击字节固定选中，</text>
+    <text x="696" y="547" font-size="10.5" fill="#5B6470">悬停仅作联动预览。</text>
+
+    <!-- ============ status bar ============ -->
+    <line x1="20" y1="686" x2="864" y2="686" stroke="#DADAE0"/>
+    <text x="36" y="714" font-size="11" fill="#5B6470">共 1,245,632 字节 · 已显示前 64 KB（已截断）</text>
+    <rect x="400" y="698" width="72" height="24" rx="6" fill="#FFFFFF" stroke="#CFCFD5"/>
+    <text x="436" y="714" font-size="11" fill="#14171C" text-anchor="middle">读取全部</text>
+
+    <text x="600" y="714" font-size="11" fill="#5B6470">跳转到</text>
+    <rect x="648" y="698" width="104" height="24" rx="6" fill="#FFFFFF" stroke="#CFCFD5"/>
+    <text x="660" y="714" font-size="11" fill="#14171C" class="mono">0x00000000</text>
+    <rect x="758" y="698" width="44" height="24" rx="6" fill="#0B8457"/>
+    <text x="780" y="714" font-size="11" font-weight="600" fill="#FFFFFF" text-anchor="middle">跳转</text>
+
+    <!-- ======================= bottom tip ======================= -->
+    <rect x="20" y="760" width="844" height="48" rx="10" fill="#E9F1EE"/>
+    <circle cx="42" cy="784" r="8" fill="none" stroke="#0B8457" stroke-width="1.5"/>
+    <line x1="42" y1="783" x2="42" y2="788.5" stroke="#0B8457" stroke-width="1.6" stroke-linecap="round"/>
+    <circle cx="42" cy="779.5" r="1.1" fill="#0B8457"/>
+    <text x="58" y="788.5" font-size="12" fill="#14171C" opacity="0.78">三栏对齐便于定位：点偏移可复制，点字节联动 ASCII；搜索命中处着色，状态栏可输入偏移回车直达。</text>
+  </g>
+
+  <!-- ============================================================ -->
+  <!-- RIGHT PANEL: design notes + key states + tokens              -->
+  <!-- ============================================================ -->
+  <rect x="948" y="32" width="460" height="840" rx="14" fill="#1A1E24" stroke="#2C323C" filter="url(#panelShadow)"/>
+
+  <g transform="translate(948,32)" class="sans">
+    <text x="22" y="34" font-size="15" font-weight="700" fill="#F2F5F8">优化设计要点</text>
+    <text x="22" y="54" font-size="11" fill="#8B95A3">Hex 查看 · 沿用薄荷浅色主题与现有组件约束</text>
+    <line x1="22" y1="68" x2="438" y2="68" stroke="#2C323C"/>
+
+    <!-- item 1 -->
+    <circle cx="31" cy="94" r="9" fill="#16382E" stroke="#2E6B58"/>
+    <text x="31" y="98" font-size="10.5" font-weight="700" fill="#5FE3B0" text-anchor="middle">1</text>
+    <text x="50" y="98" font-size="12.5" font-weight="700" fill="#E9EDF2">文件优先的单页流程</text>
+    <text x="50" y="115" font-size="11" fill="#96A1AF">顶部「文件 / 文本」分段切换；选文件或拖入窗口即可，</text>
+    <text x="50" y="129" font-size="11" fill="#96A1AF">路径栏显示当前文件并支持一键清除。</text>
+
+    <!-- item 2 -->
+    <circle cx="31" cy="152" r="9" fill="#16382E" stroke="#2E6B58"/>
+    <text x="31" y="156" font-size="10.5" font-weight="700" fill="#5FE3B0" text-anchor="middle">2</text>
+    <text x="50" y="156" font-size="12.5" font-weight="700" fill="#E9EDF2">文件信息条</text>
+    <text x="50" y="173" font-size="11" fill="#96A1AF">徽标按扩展名显示类型（JPG/PNG/EXE…），并给出大小、</text>
+    <text x="50" y="187" font-size="11" fill="#96A1AF">修改时间与「显示前 64 KB / 共 x」的截断提示。</text>
+
+    <!-- item 3 -->
+    <circle cx="31" cy="210" r="9" fill="#16382E" stroke="#2E6B58"/>
+    <text x="31" y="214" font-size="10.5" font-weight="700" fill="#5FE3B0" text-anchor="middle">3</text>
+    <text x="50" y="214" font-size="12.5" font-weight="700" fill="#E9EDF2">三栏结构化转储</text>
+    <text x="50" y="231" font-size="11" fill="#96A1AF">偏移 · 十六进制（8 + 8 分组）· ASCII 三栏对齐；用</text>
+    <text x="50" y="245" font-size="11" fill="#96A1AF">ui.Table 虚拟化，行数再多也不卡顿、不卡焦点。</text>
+
+    <!-- item 4 -->
+    <circle cx="31" cy="268" r="9" fill="#16382E" stroke="#2E6B58"/>
+    <text x="31" y="272" font-size="10.5" font-weight="700" fill="#5FE3B0" text-anchor="middle">4</text>
+    <text x="50" y="272" font-size="12.5" font-weight="700" fill="#E9EDF2">字节级联动与详情栏</text>
+    <text x="50" y="289" font-size="11" fill="#96A1AF">悬停或点击字节时，十六进制与 ASCII 两侧同步高亮；</text>
+    <text x="50" y="303" font-size="11" fill="#96A1AF">右侧详情栏显示 Hex、十进制、字符与所在行。</text>
+
+    <!-- item 5 -->
+    <circle cx="31" cy="326" r="9" fill="#16382E" stroke="#2E6B58"/>
+    <text x="31" y="330" font-size="10.5" font-weight="700" fill="#5FE3B0" text-anchor="middle">5</text>
+    <text x="50" y="330" font-size="12.5" font-weight="700" fill="#E9EDF2">搜索与偏移跳转</text>
+    <text x="50" y="347" font-size="11" fill="#96A1AF">搜索框同时匹配 Hex 与 ASCII，命中处着色并显示</text>
+    <text x="50" y="361" font-size="11" fill="#96A1AF">「第 n 处」；状态栏输入偏移回车即可直达该行。</text>
+
+    <!-- item 6 -->
+    <circle cx="31" cy="384" r="9" fill="#16382E" stroke="#2E6B58"/>
+    <text x="31" y="388" font-size="10.5" font-weight="700" fill="#5FE3B0" text-anchor="middle">6</text>
+    <text x="50" y="388" font-size="12.5" font-weight="700" fill="#E9EDF2">展示偏好与复制</text>
+    <text x="50" y="405" font-size="11" fill="#96A1AF">大写 / 小写、每行 8 / 16 字节、ASCII 栏开关；偏好</text>
+    <text x="50" y="419" font-size="11" fill="#96A1AF">落盘复用，复制结果按当前显示格式输出。</text>
+
+    <!-- item 7 -->
+    <circle cx="31" cy="442" r="9" fill="#16382E" stroke="#2E6B58"/>
+    <text x="31" y="446" font-size="10.5" font-weight="700" fill="#5FE3B0" text-anchor="middle">7</text>
+    <text x="50" y="446" font-size="12.5" font-weight="700" fill="#E9EDF2">状态闭环</text>
+    <text x="50" y="463" font-size="11" fill="#96A1AF">空态给拖拽引导与示例；读取失败在信息条就近标红</text>
+    <text x="50" y="477" font-size="11" fill="#96A1AF">并保留上次内容；截断只在状态栏提示与「读取全部」。</text>
+
+    <line x1="22" y1="494" x2="438" y2="494" stroke="#2C323C"/>
+
+    <text x="22" y="518" font-size="12" font-weight="700" fill="#E9EDF2">关键状态</text>
+    <text x="438" y="518" font-size="10.5" fill="#7E8896" text-anchor="end">局部示意</text>
+
+    <!-- state A: empty -->
+    <text x="22" y="540" font-size="11" fill="#8B95A3"><tspan font-weight="700" fill="#E9EDF2">空态</tspan>　未选文件时给分段入口与拖拽引导</text>
+    <rect x="22" y="548" width="416" height="64" rx="8" fill="#F0F0F3" stroke="#39404A"/>
+
+    <g font-size="8.5" font-weight="600" text-anchor="middle">
+      <rect x="34" y="556" width="32" height="16" rx="4" fill="#0B8457"/>
+      <text x="50" y="567" fill="#FFFFFF">文件</text>
+      <rect x="70" y="556" width="32" height="16" rx="4" fill="#FFFFFF" stroke="#CFCFD5"/>
+      <text x="86" y="567" fill="#14171C">文本</text>
+    </g>
+    <text x="426" y="567" font-size="8.5" fill="#6B7583" text-anchor="end">支持任意文件 · 读取前 64 KB</text>
+    <rect x="34" y="578" width="392" height="24" rx="6" fill="#F8F8FA" stroke="#9AA3AF" stroke-dasharray="4 3"/>
+    <text x="230" y="593.5" font-size="9.5" fill="#5B6470" text-anchor="middle">拖拽文件到这里，或点「选择文件」</text>
+
+    <!-- state B: error -->
+    <text x="22" y="630" font-size="11" fill="#8B95A3"><tspan font-weight="700" fill="#E9EDF2">错误态</tspan>　就近标红，保留上次有效内容</text>
+    <rect x="22" y="638" width="416" height="64" rx="8" fill="#F0F0F3" stroke="#39404A"/>
+
+    <rect x="34" y="646" width="392" height="22" rx="6" fill="#FFFFFF" stroke="#DC2626" stroke-width="1.2"/>
+    <text x="44" y="661" font-size="9.5" fill="#14171C" class="mono">C:\…\locked.jpg</text>
+    <circle cx="40" cy="686" r="3" fill="#DC2626"/>
+    <text x="48" y="689.5" font-size="9.5" fill="#DC2626">读取失败：拒绝访问（权限不足）</text>
+    <text x="426" y="689.5" font-size="9" fill="#6B7583" opacity="0.75" text-anchor="end">上次内容已保留</text>
+
+    <!-- notes -->
+    <text x="22" y="720" font-size="10.5" fill="#7E8896">注：悬停只做联动预览，点击才固定选中；右键菜单可</text>
+    <text x="22" y="735" font-size="10.5" fill="#7E8896">复制偏移 / 十六进制 / 字符；截断时状态栏出现「读取全部」。</text>
+
+    <!-- tokens -->
+    <line x1="22" y1="752" x2="438" y2="752" stroke="#2C323C"/>
+    <rect x="22" y="762" width="14" height="14" rx="4" fill="#0B8457" stroke="#39404A"/>
+    <text x="42" y="773.5" font-size="9.5" fill="#A7B0BD" class="mono">#0B8457</text>
+    <rect x="106" y="762" width="14" height="14" rx="4" fill="#D4E7E2" stroke="#39404A"/>
+    <text x="126" y="773.5" font-size="9.5" fill="#A7B0BD" class="mono">#D4E7E2</text>
+    <rect x="190" y="762" width="14" height="14" rx="4" fill="#F8F8FA" stroke="#39404A"/>
+    <text x="210" y="773.5" font-size="9.5" fill="#A7B0BD" class="mono">#F8F8FA</text>
+    <rect x="274" y="762" width="14" height="14" rx="4" fill="#CFCFD5" stroke="#39404A"/>
+    <text x="294" y="773.5" font-size="9.5" fill="#A7B0BD" class="mono">#CFCFD5</text>
+    <rect x="358" y="762" width="14" height="14" rx="4" fill="#5B6470" stroke="#39404A"/>
+    <text x="378" y="773.5" font-size="9.5" fill="#A7B0BD" class="mono">#5B6470</text>
+
+    <text x="22" y="802" font-size="10.5" fill="#7E8896">高亮统一用 accent 与 TintSurface，不新增配色令牌。</text>
+  </g>
+</svg>
