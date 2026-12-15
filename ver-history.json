@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.1.18",
+      "date": "2026-12-15",
+      "title": "聊天会话管理与消息免打扰",
+      "title_en": "Conversation management and message muting",
+      "notes": "## 本次更新\n\n### 局域网聊天 · 会话管理\n\n- 会话行新增右键菜单：可删除会话、清空该会话的聊天记录，两项都有确认弹窗，避免误操作。\n- 顶部标签栏、会话列表标题行与聊天页头统一为 50px，分隔线对齐，切换页面不再跳一下。\n\n### 局域网聊天 · 消息免打扰\n\n- 新增免打扰设置：支持全局、指定好友、指定群聊三档，命中的消息仍然计入未读，但不弹通知、不提示、不闪任务栏。\n- 会话列表直接标出处于免打扰的会话，一眼看出哪些聊天被静音。\n- 免打扰配置单独存储，运行时按快照读取，收发消息与界面渲染之间不再有线程竞争。\n\n### 优化\n\n- 补齐上述功能的中英文案与单元测试。",
+      "notes_en": "## What's new\n\n### LAN chat · conversation management\n\n- A right-click menu on conversation rows can delete a conversation or clear its history, both behind a confirmation dialog.\n- The top tab bar, the conversation list header, and the chat page header are all 50 px tall, so the dividers line up and pages no longer jump when switching.\n\n### LAN chat · message muting\n\n- New mute settings at three levels: globally, for a specific contact, or for a specific group. Muted messages still count as unread but no longer raise notifications, hints, or taskbar flashes.\n- Muted conversations are marked in the conversation list, so silenced chats are visible at a glance.\n- Mute preferences are stored separately and read from a snapshot at runtime, removing thread contention between message handling and rendering.\n\n### Improved\n\n- Added Chinese/English copy and unit tests for the above."
+    },
+    {
       "version": "0.1.17",
       "date": "2026-12-14",
       "title": "AI 助手接入 MCP 工具与群聊机器人",
