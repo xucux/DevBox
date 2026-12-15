@@ -1,0 +1,332 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="904" viewBox="0 0 1440 904">
+  <defs>
+    <filter id="frameShadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="10" stdDeviation="18" flood-color="#000000" flood-opacity="0.38"/>
+    </filter>
+    <filter id="hoverShadow" x="-5%" y="-20%" width="110%" height="150%">
+      <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#0B8457" flood-opacity="0.20"/>
+    </filter>
+    <filter id="panelShadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="10" stdDeviation="18" flood-color="#000000" flood-opacity="0.32"/>
+    </filter>
+  </defs>
+
+  <!-- board background -->
+  <rect width="1440" height="904" fill="#101318"/>
+
+  <!-- ============================================================ -->
+  <!-- MAIN MOCKUP: optimized base converter page (Mint light theme) -->
+  <!-- ============================================================ -->
+  <rect x="32" y="32" width="884" height="840" rx="14" fill="#F0F0F3" stroke="#3A414B" stroke-width="1" filter="url(#frameShadow)"/>
+
+  <g transform="translate(32,32)">
+    <!-- header -->
+    <text x="20" y="41" font-size="12.5" fill="#5B6470">← 返回</text>
+    <rect x="98" y="20" width="32" height="32" rx="8" fill="#D4E7E2"/>
+    <g transform="translate(114,36)" fill="none" stroke="#0B8457" stroke-width="1.5" stroke-linecap="round">
+      <circle r="7.5"/>
+      <ellipse rx="3.3" ry="7.5"/>
+      <path d="M-7.5 0 H7.5"/>
+      <path d="M-6.2 -3.8 H6.2 M-6.2 3.8 H6.2" stroke-width="1.2"/>
+    </g>
+    <text x="142" y="42" font-size="16" font-weight="700" fill="#14171C">进制转换</text>
+    <text x="218" y="41" font-size="12" fill="#5B6470">2/8/10/16/36 互转</text>
+
+    <rect x="770" y="24" width="94" height="24" rx="12" fill="#F8F8FA" stroke="#CFCFD5"/>
+    <circle cx="784" cy="36" r="3.2" fill="#0B8457"/>
+    <text x="793" y="40" font-size="11" fill="#5B6470">实时换算</text>
+
+    <line x1="20" y1="62" x2="864" y2="62" stroke="#CFCFD5"/>
+
+    <!-- input card -->
+    <rect x="20" y="76" width="844" height="154" rx="12" fill="#F8F8FA" stroke="#CFCFD5"/>
+
+    <!-- row 1: source base pills -->
+    <text x="36" y="111" font-size="11.5" fill="#5B6470">源进制</text>
+
+    <g font-size="12.5" font-weight="600" text-anchor="middle">
+      <rect x="92" y="92" width="36" height="28" rx="8" fill="#FFFFFF" stroke="#CFCFD5"/>
+      <text x="110" y="110.5" fill="#14171C">2</text>
+      <rect x="134" y="92" width="36" height="28" rx="8" fill="#FFFFFF" stroke="#CFCFD5"/>
+      <text x="152" y="110.5" fill="#14171C">8</text>
+      <rect x="176" y="92" width="36" height="28" rx="8" fill="#0B8457"/>
+      <text x="194" y="110.5" fill="#FFFFFF">10</text>
+      <rect x="218" y="92" width="36" height="28" rx="8" fill="#FFFFFF" stroke="#CFCFD5"/>
+      <text x="236" y="110.5" fill="#14171C">16</text>
+      <rect x="260" y="92" width="36" height="28" rx="8" fill="#FFFFFF" stroke="#CFCFD5"/>
+      <text x="278" y="110.5" fill="#14171C">36</text>
+    </g>
+    <rect x="302" y="92" width="106" height="28" rx="8" fill="#FFFFFF" stroke="#CFCFD5"/>
+    <text x="314" y="110.5" font-size="11.5" fill="#5B6470">其他 3–36</text>
+    <path d="M386 105 L390 109 L394 105" fill="none" stroke="#5B6470" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <text x="848" y="110" font-size="11" fill="#5B6470" text-anchor="end">2–36 进制全支持</text>
+
+    <!-- row 2: input + convert -->
+    <rect x="33" y="129" width="702" height="58" rx="13" fill="none" stroke="#0B8457" stroke-width="2.5" opacity="0.16"/>
+    <rect x="36" y="132" width="696" height="52" rx="10" fill="#FFFFFF" stroke="#0B8457" stroke-width="1.5"/>
+    <text x="56" y="166" font-size="22" font-weight="600" fill="#14171C" font-family="'Cascadia Mono','Consolas','JetBrains Mono',monospace" letter-spacing="0.5">48879</text>
+    <line x1="130" y1="148" x2="130" y2="170" stroke="#0B8457" stroke-width="2"/>
+    <circle cx="712" cy="158" r="10" fill="#E7E7EB"/>
+    <path d="M708.5 154.5 L715.5 161.5 M715.5 154.5 L708.5 161.5" stroke="#5B6470" stroke-width="1.6" stroke-linecap="round"/>
+
+    <rect x="742" y="132" width="106" height="52" rx="10" fill="#0B8457"/>
+    <text x="795" y="163" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">转换</text>
+
+    <!-- row 3: inline validation hint -->
+    <circle cx="42" cy="206" r="7" fill="#15803D"/>
+    <path d="M38.8 206.2 L40.9 208.3 L45.4 203.6" fill="none" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="54" y="210" font-size="12" fill="#5B6470">十进制 · 输入合法</text>
+    <text x="848" y="210" font-size="11" fill="#5B6470" text-anchor="end">Enter 也可换算 · 支持下划线分组</text>
+
+    <!-- results header -->
+    <text x="20" y="260" font-size="13.5" font-weight="700" fill="#14171C">转换结果</text>
+    <text x="88" y="260" font-size="11.5" fill="#5B6470">源值 48879 · 16 位二进制</text>
+
+    <rect x="764" y="242" width="100" height="30" rx="8" fill="#FFFFFF" stroke="#CFCFD5"/>
+    <g transform="translate(786,257)" fill="none" stroke="#5B6470" stroke-width="1.4">
+      <rect x="-5" y="-5" width="8" height="9" rx="1.5"/>
+      <rect x="-1" y="-2" width="8" height="9" rx="1.5" fill="#FFFFFF"/>
+    </g>
+    <text x="799" y="261.5" font-size="12" fill="#14171C">复制全部</text>
+
+    <!-- ============ result rows ============ -->
+
+    <!-- row 1: BIN (default) -->
+    <g>
+      <rect x="20" y="286" width="844" height="86" rx="12" fill="#F8F8FA" stroke="#CFCFD5"/>
+      <rect x="36" y="308" width="42" height="42" rx="10" fill="#D4E7E2"/>
+      <text x="57" y="335" font-size="18" font-weight="700" fill="#0B8457" text-anchor="middle">2</text>
+      <text x="94" y="310" font-size="11" fill="#5B6470">二进制 · BIN</text>
+      <text x="94" y="336" font-size="20" font-weight="600" fill="#14171C" font-family="'Cascadia Mono','Consolas','JetBrains Mono',monospace">1011 1110 1110 1111</text>
+      <text x="94" y="357" font-size="10.8" fill="#5B6470" opacity="0.9" font-family="'Segoe UI','Microsoft YaHei',sans-serif">= 1×2¹⁵ + 0×2¹⁴ + 1×2¹³ + 1×2¹² + … + 1×2² + 1×2¹ + 1×2⁰</text>
+
+      <g transform="translate(708,329)" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M-6 -2.5 H6 M3.5 -5.5 L6 -2.5 L3.5 0.5"/>
+        <path d="M6 3 H-6 M-3.5 0.5 L-6 3 L-3.5 5.5"/>
+      </g>
+      <text x="719" y="333" font-size="12" fill="#5B6470">设为源</text>
+
+      <rect x="776" y="315" width="72" height="28" rx="8" fill="#FFFFFF" stroke="#CFCFD5"/>
+      <g transform="translate(796,329)" fill="none" stroke="#5B6470" stroke-width="1.4">
+        <rect x="-5" y="-5" width="8" height="9" rx="1.5"/>
+        <rect x="-1" y="-2" width="8" height="9" rx="1.5" fill="#FFFFFF"/>
+      </g>
+      <text x="809" y="333" font-size="12" fill="#14171C">复制</text>
+    </g>
+
+    <!-- row 2: OCT (just-copied inline feedback) -->
+    <g>
+      <rect x="20" y="382" width="844" height="86" rx="12" fill="#F8F8FA" stroke="#CFCFD5"/>
+      <rect x="36" y="404" width="42" height="42" rx="10" fill="#D4E7E2"/>
+      <text x="57" y="431" font-size="18" font-weight="700" fill="#0B8457" text-anchor="middle">8</text>
+      <text x="94" y="406" font-size="11" fill="#5B6470">八进制 · OCT</text>
+      <text x="94" y="432" font-size="20" font-weight="600" fill="#14171C" font-family="'Cascadia Mono','Consolas','JetBrains Mono',monospace">137357</text>
+      <text x="94" y="453" font-size="10.8" fill="#5B6470" opacity="0.9" font-family="'Segoe UI','Microsoft YaHei',sans-serif">= 1×8⁵ + 3×8⁴ + 7×8³ + 3×8² + 5×8¹ + 7×8⁰</text>
+
+      <g transform="translate(708,425)" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M-6 -2.5 H6 M3.5 -5.5 L6 -2.5 L3.5 0.5"/>
+        <path d="M6 3 H-6 M-3.5 0.5 L-6 3 L-3.5 5.5"/>
+      </g>
+      <text x="719" y="429" font-size="12" fill="#5B6470">设为源</text>
+
+      <rect x="776" y="411" width="72" height="28" rx="8" fill="#D4E7E2"/>
+      <path d="M786.5 425.5 L789.5 428.5 L795.5 421.5" fill="none" stroke="#0B8457" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="800" y="429" font-size="12" font-weight="600" fill="#0B8457">已复制</text>
+    </g>
+
+    <!-- row 3: DEC (source row) -->
+    <g>
+      <rect x="20" y="478" width="844" height="86" rx="12" fill="#F8F8FA" stroke="#CFCFD5"/>
+      <rect x="36" y="500" width="42" height="42" rx="10" fill="#D4E7E2"/>
+      <text x="57" y="527" font-size="18" font-weight="700" fill="#0B8457" text-anchor="middle">10</text>
+
+      <rect x="94" y="490" width="20" height="16" rx="4" fill="#0B8457"/>
+      <text x="104" y="502" font-size="10" fill="#FFFFFF" text-anchor="middle">源</text>
+      <text x="120" y="502" font-size="11" fill="#5B6470">十进制 · DEC</text>
+      <text x="94" y="528" font-size="20" font-weight="600" fill="#14171C" font-family="'Cascadia Mono','Consolas','JetBrains Mono',monospace">48879</text>
+      <text x="94" y="549" font-size="10.8" fill="#5B6470" opacity="0.9" font-family="'Segoe UI','Microsoft YaHei',sans-serif">= 4×10⁴ + 8×10³ + 8×10² + 7×10¹ + 9×10⁰</text>
+
+      <g transform="translate(708,521)" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M-6 -2.5 H6 M3.5 -5.5 L6 -2.5 L3.5 0.5"/>
+        <path d="M6 3 H-6 M-3.5 0.5 L-6 3 L-3.5 5.5"/>
+      </g>
+      <text x="719" y="525" font-size="12" fill="#5B6470">设为源</text>
+
+      <rect x="776" y="507" width="72" height="28" rx="8" fill="#FFFFFF" stroke="#CFCFD5"/>
+      <g transform="translate(796,521)" fill="none" stroke="#5B6470" stroke-width="1.4">
+        <rect x="-5" y="-5" width="8" height="9" rx="1.5"/>
+        <rect x="-1" y="-2" width="8" height="9" rx="1.5" fill="#FFFFFF"/>
+      </g>
+      <text x="809" y="525" font-size="12" fill="#14171C">复制</text>
+    </g>
+
+    <!-- row 4: HEX (hover state) -->
+    <g>
+      <rect x="20" y="574" width="844" height="86" rx="12" fill="#FFFFFF" stroke="#0B8457" stroke-width="1.3" filter="url(#hoverShadow)"/>
+      <rect x="36" y="596" width="42" height="42" rx="10" fill="#D4E7E2"/>
+      <text x="57" y="623" font-size="18" font-weight="700" fill="#0B8457" text-anchor="middle">16</text>
+      <text x="94" y="598" font-size="11" fill="#5B6470">十六进制 · HEX</text>
+      <text x="94" y="624" font-size="20" font-weight="600" fill="#14171C" font-family="'Cascadia Mono','Consolas','JetBrains Mono',monospace">BEEF</text>
+      <text x="94" y="645" font-size="10.8" fill="#5B6470" opacity="0.9" font-family="'Segoe UI','Microsoft YaHei',sans-serif">= 11×16³ + 14×16² + 14×16¹ + 15×16⁰</text>
+
+      <g transform="translate(708,617)" fill="none" stroke="#0B8457" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M-6 -2.5 H6 M3.5 -5.5 L6 -2.5 L3.5 0.5"/>
+        <path d="M6 3 H-6 M-3.5 0.5 L-6 3 L-3.5 5.5"/>
+      </g>
+      <text x="719" y="621" font-size="12" fill="#0B8457">设为源</text>
+
+      <rect x="776" y="603" width="72" height="28" rx="8" fill="#0B8457"/>
+      <g transform="translate(796,617)" fill="none" stroke="#FFFFFF" stroke-width="1.4">
+        <rect x="-5" y="-5" width="8" height="9" rx="1.5"/>
+        <rect x="-1" y="-2" width="8" height="9" rx="1.5" fill="#0B8457"/>
+      </g>
+      <text x="809" y="621" font-size="12" fill="#FFFFFF">复制</text>
+    </g>
+
+    <!-- row 5: BASE36 (default) -->
+    <g>
+      <rect x="20" y="670" width="844" height="86" rx="12" fill="#F8F8FA" stroke="#CFCFD5"/>
+      <rect x="36" y="692" width="42" height="42" rx="10" fill="#D4E7E2"/>
+      <text x="57" y="719" font-size="18" font-weight="700" fill="#0B8457" text-anchor="middle">36</text>
+      <text x="94" y="694" font-size="11" fill="#5B6470">三十六进制 · BASE36</text>
+      <text x="94" y="720" font-size="20" font-weight="600" fill="#14171C" font-family="'Cascadia Mono','Consolas','JetBrains Mono',monospace">11PR</text>
+      <text x="94" y="741" font-size="10.8" fill="#5B6470" opacity="0.9" font-family="'Segoe UI','Microsoft YaHei',sans-serif">= 1×36³ + 1×36² + 25×36¹ + 27×36⁰</text>
+
+      <g transform="translate(708,713)" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M-6 -2.5 H6 M3.5 -5.5 L6 -2.5 L3.5 0.5"/>
+        <path d="M6 3 H-6 M-3.5 0.5 L-6 3 L-3.5 5.5"/>
+      </g>
+      <text x="719" y="717" font-size="12" fill="#5B6470">设为源</text>
+
+      <rect x="776" y="699" width="72" height="28" rx="8" fill="#FFFFFF" stroke="#CFCFD5"/>
+      <g transform="translate(796,713)" fill="none" stroke="#5B6470" stroke-width="1.4">
+        <rect x="-5" y="-5" width="8" height="9" rx="1.5"/>
+        <rect x="-1" y="-2" width="8" height="9" rx="1.5" fill="#FFFFFF"/>
+      </g>
+      <text x="809" y="717" font-size="12" fill="#14171C">复制</text>
+    </g>
+
+    <!-- bottom tip -->
+    <rect x="20" y="772" width="844" height="44" rx="10" fill="#E9F1EE"/>
+    <circle cx="42" cy="794" r="8" fill="none" stroke="#0B8457" stroke-width="1.5"/>
+    <line x1="42" y1="793" x2="42" y2="798.5" stroke="#0B8457" stroke-width="1.6" stroke-linecap="round"/>
+    <circle cx="42" cy="789.5" r="1.1" fill="#0B8457"/>
+    <text x="58" y="798.5" font-size="12" fill="#14171C" opacity="0.78">小字为位权展开式；点「复制」只取该进制值；「设为源」把该值回填为源进制继续换算。</text>
+  </g>
+
+  <!-- ============================================================ -->
+  <!-- RIGHT PANEL: design notes + key states + tokens              -->
+  <!-- ============================================================ -->
+  <rect x="948" y="32" width="460" height="840" rx="14" fill="#1A1E24" stroke="#2C323C" filter="url(#panelShadow)"/>
+
+  <g transform="translate(948,32)">
+    <text x="22" y="34" font-size="15" font-weight="700" fill="#F2F5F8">优化设计要点</text>
+    <text x="22" y="54" font-size="11" fill="#8B95A3">进制转换 · 沿用薄荷浅色主题与现有组件约束</text>
+    <line x1="22" y1="68" x2="438" y2="68" stroke="#2C323C"/>
+
+    <!-- item 1 -->
+    <circle cx="31" cy="94" r="9" fill="#16382E" stroke="#2E6B58"/>
+    <text x="31" y="98" font-size="10.5" font-weight="700" fill="#5FE3B0" text-anchor="middle">1</text>
+    <text x="50" y="98" font-size="12.5" font-weight="700" fill="#E9EDF2">源进制胶囊直选</text>
+    <text x="50" y="115" font-size="11" fill="#96A1AF">常用 2/8/10/16/36 一点即切；其余 3–36 进制</text>
+    <text x="50" y="129" font-size="11" fill="#96A1AF">收进「其他」下拉，不再翻找 35 项长列表。</text>
+
+    <!-- item 2 -->
+    <circle cx="31" cy="152" r="9" fill="#16382E" stroke="#2E6B58"/>
+    <text x="31" y="156" font-size="10.5" font-weight="700" fill="#5FE3B0" text-anchor="middle">2</text>
+    <text x="50" y="156" font-size="12.5" font-weight="700" fill="#E9EDF2">输入即换算</text>
+    <text x="50" y="173" font-size="11" fill="#96A1AF">大号等宽输入框边输边出结果；Enter 与「转换」</text>
+    <text x="50" y="187" font-size="11" fill="#96A1AF">仍可手动触发，错误在输入框下方就近提示。</text>
+
+    <!-- item 3 -->
+    <circle cx="31" cy="210" r="9" fill="#16382E" stroke="#2E6B58"/>
+    <text x="31" y="214" font-size="10.5" font-weight="700" fill="#5FE3B0" text-anchor="middle">3</text>
+    <text x="50" y="214" font-size="12.5" font-weight="700" fill="#E9EDF2">五行结果卡替代整块文本域</text>
+    <text x="50" y="231" font-size="11" fill="#96A1AF">每档一行：进制徽标、名称与等宽数值；二进制、</text>
+    <text x="50" y="245" font-size="11" fill="#96A1AF">十六进制按 4 位分组，长数字一眼可读。</text>
+
+    <!-- item 4 -->
+    <circle cx="31" cy="268" r="9" fill="#16382E" stroke="#2E6B58"/>
+    <text x="31" y="272" font-size="10.5" font-weight="700" fill="#5FE3B0" text-anchor="middle">4</text>
+    <text x="50" y="272" font-size="12.5" font-weight="700" fill="#E9EDF2">小字位权公式展示</text>
+    <text x="50" y="289" font-size="11" fill="#96A1AF">每行结果下方以小字附位权展开式，随输入同步；</text>
+    <text x="50" y="303" font-size="11" fill="#96A1AF">二进制过长时首尾留项加省略号，不撑破行宽。</text>
+
+    <!-- item 5 -->
+    <circle cx="31" cy="326" r="9" fill="#16382E" stroke="#2E6B58"/>
+    <text x="31" y="330" font-size="10.5" font-weight="700" fill="#5FE3B0" text-anchor="middle">5</text>
+    <text x="50" y="330" font-size="12.5" font-weight="700" fill="#E9EDF2">每行独立复制，可一键反查</text>
+    <text x="50" y="347" font-size="11" fill="#96A1AF">「复制」只取该进制值；「设为源」把结果回填为</text>
+    <text x="50" y="361" font-size="11" fill="#96A1AF">新源进制继续换算，顶部保留「复制全部」。</text>
+
+    <!-- item 6 -->
+    <circle cx="31" cy="384" r="9" fill="#16382E" stroke="#2E6B58"/>
+    <text x="31" y="388" font-size="10.5" font-weight="700" fill="#5FE3B0" text-anchor="middle">6</text>
+    <text x="50" y="388" font-size="12.5" font-weight="700" fill="#E9EDF2">状态闭环</text>
+    <text x="50" y="405" font-size="11" fill="#96A1AF">空态给示例与引导；输入有误时只标红输入框，</text>
+    <text x="50" y="419" font-size="11" fill="#96A1AF">并保留上次有效结果，不再顶部通栏报错。</text>
+
+    <!-- item 7 -->
+    <circle cx="31" cy="442" r="9" fill="#16382E" stroke="#2E6B58"/>
+    <text x="31" y="446" font-size="10.5" font-weight="700" fill="#5FE3B0" text-anchor="middle">7</text>
+    <text x="50" y="446" font-size="12.5" font-weight="700" fill="#E9EDF2">复用现有视觉令牌</text>
+    <text x="50" y="463" font-size="11" fill="#96A1AF">仅用 accent / card / border / secondary 等既有</text>
+    <text x="50" y="477" font-size="11" fill="#96A1AF">令牌，不加新色；结果行用 Row+Hit 自绘实现。</text>
+
+    <line x1="22" y1="498" x2="438" y2="498" stroke="#2C323C"/>
+
+    <text x="22" y="522" font-size="12" font-weight="700" fill="#E9EDF2">关键状态</text>
+    <text x="438" y="522" font-size="10.5" fill="#7E8896" text-anchor="end">局部示意</text>
+
+    <!-- state A: empty -->
+    <text x="22" y="544" font-size="11" fill="#8B95A3"><tspan font-weight="700" fill="#E9EDF2">空态</tspan>　未输入时保留示例占位与引导</text>
+    <rect x="22" y="552" width="416" height="66" rx="8" fill="#F0F0F3" stroke="#39404A"/>
+
+    <g font-size="8.5" font-weight="600" text-anchor="middle">
+      <rect x="34" y="561" width="22" height="15" rx="4" fill="#FFFFFF" stroke="#CFCFD5"/>
+      <text x="45" y="571.5" fill="#14171C">2</text>
+      <rect x="60" y="561" width="22" height="15" rx="4" fill="#FFFFFF" stroke="#CFCFD5"/>
+      <text x="71" y="571.5" fill="#14171C">8</text>
+      <rect x="86" y="561" width="26" height="15" rx="4" fill="#0B8457"/>
+      <text x="99" y="571.5" fill="#FFFFFF">10</text>
+      <rect x="116" y="561" width="24" height="15" rx="4" fill="#FFFFFF" stroke="#CFCFD5"/>
+      <text x="128" y="571.5" fill="#14171C">16</text>
+      <rect x="144" y="561" width="24" height="15" rx="4" fill="#FFFFFF" stroke="#CFCFD5"/>
+      <text x="156" y="571.5" fill="#14171C">36</text>
+    </g>
+    <text x="426" y="571" font-size="8.5" fill="#6B7583" text-anchor="end">2–36 进制全支持</text>
+    <rect x="34" y="585" width="340" height="24" rx="6" fill="#FFFFFF" stroke="#CFCFD5"/>
+    <text x="42" y="601" font-size="9.5" fill="#8B95A3">输入数值，如 255 或 FF</text>
+    <rect x="380" y="585" width="46" height="24" rx="6" fill="#0B8457"/>
+    <text x="403" y="601" font-size="9" fill="#FFFFFF" text-anchor="middle">转换</text>
+
+    <!-- state B: error -->
+    <text x="22" y="640" font-size="11" fill="#8B95A3"><tspan font-weight="700" fill="#E9EDF2">错误态</tspan>　就近标红，保留上次有效结果（半透明）</text>
+    <rect x="22" y="648" width="416" height="66" rx="8" fill="#F0F0F3" stroke="#39404A"/>
+
+    <rect x="34" y="661" width="338" height="24" rx="6" fill="#FFFFFF" stroke="#DC2626" stroke-width="1.2"/>
+    <text x="42" y="677" font-size="11" font-weight="600" font-family="'Cascadia Mono','Consolas','JetBrains Mono',monospace" fill="#14171C">1<tspan fill="#DC2626">G</tspan></text>
+    <rect x="378" y="661" width="48" height="24" rx="6" fill="#0B8457" opacity="0.55"/>
+    <text x="402" y="677" font-size="9" fill="#FFFFFF" text-anchor="middle">转换</text>
+    <circle cx="39" cy="700" r="3" fill="#DC2626"/>
+    <text x="47" y="703.5" font-size="9.5" fill="#DC2626">十进制不支持字符 G，请检查输入</text>
+    <text x="426" y="703.5" font-size="9" fill="#6B7583" opacity="0.75" text-anchor="end">上次结果已保留</text>
+
+    <!-- tokens -->
+    <line x1="22" y1="728" x2="438" y2="728" stroke="#2C323C"/>
+    <rect x="22" y="738" width="14" height="14" rx="4" fill="#0B8457" stroke="#39404A"/>
+    <text x="42" y="749.5" font-size="9.5" fill="#A7B0BD" font-family="'Cascadia Mono','Consolas','JetBrains Mono',monospace">#0B8457</text>
+    <rect x="106" y="738" width="14" height="14" rx="4" fill="#D4E7E2" stroke="#39404A"/>
+    <text x="126" y="749.5" font-size="9.5" fill="#A7B0BD" font-family="'Cascadia Mono','Consolas','JetBrains Mono',monospace">#D4E7E2</text>
+    <rect x="190" y="738" width="14" height="14" rx="4" fill="#F8F8FA" stroke="#39404A"/>
+    <text x="210" y="749.5" font-size="9.5" fill="#A7B0BD" font-family="'Cascadia Mono','Consolas','JetBrains Mono',monospace">#F8F8FA</text>
+    <rect x="274" y="738" width="14" height="14" rx="4" fill="#CFCFD5" stroke="#39404A"/>
+    <text x="294" y="749.5" font-size="9.5" fill="#A7B0BD" font-family="'Cascadia Mono','Consolas','JetBrains Mono',monospace">#CFCFD5</text>
+    <rect x="358" y="738" width="14" height="14" rx="4" fill="#5B6470" stroke="#39404A"/>
+    <text x="378" y="749.5" font-size="9.5" fill="#A7B0BD" font-family="'Cascadia Mono','Consolas','JetBrains Mono',monospace">#5B6470</text>
+
+    <text x="22" y="782" font-size="10.5" fill="#7E8896">注：行内「已复制 ✓」反馈约 1.2 秒，同时弹 Toast；</text>
+    <text x="22" y="797" font-size="10.5" fill="#7E8896">行卡 hover / focus 以 accent 描边，键盘可达。</text>
+  </g>
+</svg>

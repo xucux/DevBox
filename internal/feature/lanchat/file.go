@@ -785,13 +785,34 @@ func (f *Feature) markFileState(msgID, state, errText string) {
 	f.post(func() {
 		if state == FileStateFailed || state == FileStateRejected {
 			f.clearFileProgress(msgID)
-			if errText != "" {
-				f.errText = errText
+			// 传输取消/拒绝是后台事件，用会自动消失的 toast 提示；
+			// 之前把对端 reason（"canceled"）填进全局 errText，会让顶部错误条一直挂着。
+			if text, kind, ok := f.fileTransferToast(state, errText); ok {
+				f.toaster.Show(text, "", kind)
 			}
 		}
 		f.reloadChat()
 		f.invalidate()
 	})
+}
+
+// fileTransferToast 把传输失败/拒绝原因转成可读文案与 toast 类型。
+// 取消、拒绝是对端操作，换成本地化文案并给 Warning；其余技术原因原样作为 Error 展示。
+func (f *Feature) fileTransferToast(state, reason string) (string, ui.ToastKind, bool) {
+	reason = strings.TrimSpace(reason)
+	switch reason {
+	case "canceled":
+		return f.deps.I18n.T("lanchat.file.peerCanceled"), ui.ToastWarning, true
+	case "rejected":
+		return f.deps.I18n.T("lanchat.file.peerRejected"), ui.ToastWarning, true
+	case "":
+		if state == FileStateFailed {
+			return f.deps.I18n.T("lanchat.file.failed"), ui.ToastError, true
+		}
+		return "", ui.ToastError, false
+	default:
+		return reason, ui.ToastError, true
+	}
 }
 
 func (f *Feature) closeTransfers() {

@@ -1,0 +1,203 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="820" viewBox="0 0 1280 820" role="img" aria-labelledby="title desc">
+  <title id="title">消息免打扰交互重设计</title>
+  <desc id="desc">设置页只展示免打扰配置结果与「配置」入口；点击后在弹窗内批量勾选全局、指定人和指定群，点保存一次性写回并刷新摘要与运行时快照；取消或关闭只丢弃草稿。</desc>
+  <defs>
+    <filter id="cardShadow" x="-12%" y="-12%" width="124%" height="132%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#0F172A" flood-opacity="0.08"/>
+    </filter>
+    <filter id="dialogShadow" x="-14%" y="-12%" width="128%" height="132%">
+      <feDropShadow dx="0" dy="16" stdDeviation="22" flood-color="#0F172A" flood-opacity="0.14"/>
+    </filter>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arrowMuted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#94A3B8"/>
+    </marker>
+    <style>
+      text { font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Segoe UI", system-ui, sans-serif; }
+      .muted { fill: #64748B; }
+      .faint { fill: #94A3B8; }
+      .ink { fill: #0F172A; }
+      .teal { fill: #0F766E; }
+      .row-label { font-size: 12px; fill: #64748B; }
+      .row-value { font-size: 13px; fill: #0F172A; font-weight: 600; }
+    </style>
+  </defs>
+
+  <!-- 背景 -->
+  <rect width="1280" height="820" fill="#F4F6FB"/>
+  <circle cx="1180" cy="70" r="170" fill="#E0F2F1" opacity="0.55"/>
+  <circle cx="90" cy="760" r="150" fill="#E2E8F0" opacity="0.5"/>
+
+  <!-- 标题 -->
+  <text x="48" y="52" font-size="12" font-weight="700" fill="#0F766E" letter-spacing="1.5">DEVBOX · 局域网聊天</text>
+  <text x="48" y="92" font-size="30" font-weight="800" class="ink">消息免打扰 · 交互重设计</text>
+  <text x="48" y="122" font-size="14" class="muted">设置页只展示配置后的结果；具体开关收进弹窗，点「保存」后一次性写回并生效。</text>
+  <rect x="1088" y="48" width="144" height="30" rx="15" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <text x="1160" y="68" font-size="12" text-anchor="middle" class="muted">设置页 · 消息免打扰</text>
+
+  <!-- 流程连接线 -->
+  <path d="M412 356 C440 356 448 356 472 356" fill="none" stroke="#0F766E" stroke-width="2.2" marker-end="url(#arrow)"/>
+  <rect x="414" y="322" width="86" height="24" rx="12" fill="#CCFBF1"/>
+  <text x="457" y="338" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F766E">① 点击配置</text>
+
+  <path d="M880 356 C902 356 916 356 940 356" fill="none" stroke="#0F766E" stroke-width="2.2" marker-end="url(#arrow)"/>
+  <rect x="882" y="322" width="56" height="24" rx="12" fill="#CCFBF1"/>
+  <text x="910" y="338" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0F766E">② 保存</text>
+
+  <path d="M676 678 C676 720 420 728 236 692" fill="none" stroke="#94A3B8" stroke-width="1.8" stroke-dasharray="6 6" marker-end="url(#arrowMuted)"/>
+  <rect x="356" y="706" width="204" height="26" rx="13" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <text x="458" y="723" font-size="11.5" text-anchor="middle" class="muted">取消 / × / Esc：只丢弃草稿</text>
+
+  <!-- 左：设置页摘要 -->
+  <g filter="url(#cardShadow)">
+    <rect x="48" y="164" width="364" height="492" rx="18" fill="#FFFFFF" stroke="#E2E8F0"/>
+  </g>
+  <text x="76" y="198" font-size="11.5" font-weight="700" fill="#94A3B8" letter-spacing="1">设置页 · 重设计后</text>
+  <text x="76" y="228" font-size="20" font-weight="800" class="ink">只展示配置结果</text>
+
+  <text x="76" y="274" font-size="14" font-weight="700" class="ink">消息免打扰</text>
+  <rect x="340" y="254" width="46" height="26" rx="8" fill="#0F766E"/>
+  <text x="363" y="271" font-size="12" font-weight="700" fill="#FFFFFF" text-anchor="middle">配置</text>
+  <circle cx="384" cy="267" r="16" fill="none" stroke="#14B8A6" stroke-width="2" opacity="0.6"/>
+  <text x="76" y="294" font-size="10.5" class="faint">被免打扰的消息照常接收并计入未读，只是不提醒。</text>
+
+  <!-- 摘要卡片 -->
+  <rect x="74" y="314" width="312" height="176" rx="12" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="92" y="346" font-size="12" class="row-label">全局免打扰</text>
+  <rect x="314" y="329" width="56" height="24" rx="12" fill="#DCFCE7"/>
+  <text x="342" y="345" font-size="11.5" font-weight="700" fill="#166534" text-anchor="middle">已开启</text>
+  <line x1="92" y1="364" x2="368" y2="364" stroke="#E2E8F0"/>
+
+  <text x="92" y="390" font-size="12" class="row-label">指定人免打扰</text>
+  <text x="192" y="390" font-size="12.5" font-weight="600" class="ink">已配置 2 人：小林、老王</text>
+  <line x1="92" y1="406" x2="368" y2="406" stroke="#E2E8F0"/>
+
+  <text x="92" y="432" font-size="12" class="row-label">指定群免打扰</text>
+  <text x="192" y="432" font-size="12.5" font-weight="600" class="ink">已配置 1 个群：项目群</text>
+  <line x1="92" y1="448" x2="368" y2="448" stroke="#E2E8F0"/>
+
+  <text x="92" y="474" font-size="11" class="faint">未配置时显示「未配置」，不再铺开关列表</text>
+
+  <text x="76" y="524" font-size="12" font-weight="700" class="ink">旧版交互</text>
+  <text x="76" y="548" font-size="11.5" class="faint" text-decoration="line-through">全局开关 + 每个联系人开关 + 每个群开关逐行平铺</text>
+  <text x="76" y="574" font-size="11.5" class="muted">人越多页面越长，改一项还会立即落盘。</text>
+  <rect x="76" y="598" width="308" height="38" rx="10" fill="#F0FDFA" stroke="#CCFBF1"/>
+  <text x="92" y="622" font-size="11.5" fill="#115E59">✓ 单一入口：摘要一眼看懂，点「配置」再编辑</text>
+
+  <!-- 中：配置弹窗 -->
+  <g filter="url(#dialogShadow)">
+    <rect x="480" y="122" width="400" height="560" rx="18" fill="#FFFFFF" stroke="#E2E8F0"/>
+  </g>
+  <text x="504" y="162" font-size="17" font-weight="800" class="ink">消息免打扰设置</text>
+  <rect x="692" y="143" width="44" height="22" rx="11" fill="#F1F5F9"/>
+  <text x="714" y="158" font-size="10.5" font-weight="700" text-anchor="middle" class="muted">草稿</text>
+  <text x="852" y="162" font-size="18" class="faint" text-anchor="middle">×</text>
+  <line x1="480" y1="180" x2="880" y2="180" stroke="#E2E8F0"/>
+
+  <!-- 全局 -->
+  <text x="504" y="216" font-size="13" font-weight="700" class="ink">全局免打扰</text>
+  <g transform="translate(792,198)">
+    <rect width="44" height="24" rx="12" fill="#0F766E"/>
+    <circle cx="32" cy="12" r="9" fill="#FFFFFF"/>
+  </g>
+  <line x1="504" y1="238" x2="856" y2="238" stroke="#E2E8F0"/>
+
+  <!-- 指定人 -->
+  <text x="504" y="268" font-size="11.5" font-weight="700" class="muted">指定人免打扰</text>
+  <g>
+    <rect x="496" y="282" width="368" height="40" rx="9" fill="#F8FAFC"/>
+    <text x="512" y="307" font-size="13" class="ink">小林</text>
+    <g transform="translate(800,290)">
+      <rect width="44" height="24" rx="12" fill="#0F766E"/>
+      <circle cx="32" cy="12" r="9" fill="#FFFFFF"/>
+    </g>
+  </g>
+  <g>
+    <rect x="496" y="328" width="368" height="40" rx="9" fill="#F8FAFC"/>
+    <text x="512" y="353" font-size="13" class="ink">老王</text>
+    <g transform="translate(800,336)">
+      <rect width="44" height="24" rx="12" fill="#0F766E"/>
+      <circle cx="32" cy="12" r="9" fill="#FFFFFF"/>
+    </g>
+  </g>
+  <g>
+    <rect x="496" y="374" width="368" height="40" rx="9" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <text x="512" y="399" font-size="13" class="muted">小张</text>
+    <g transform="translate(800,382)">
+      <rect width="44" height="24" rx="12" fill="#CBD5E1"/>
+      <circle cx="12" cy="12" r="9" fill="#FFFFFF"/>
+    </g>
+  </g>
+  <line x1="504" y1="438" x2="856" y2="438" stroke="#E2E8F0"/>
+
+  <!-- 指定群 -->
+  <text x="504" y="468" font-size="11.5" font-weight="700" class="muted">指定群免打扰</text>
+  <g>
+    <rect x="496" y="482" width="368" height="40" rx="9" fill="#F8FAFC"/>
+    <text x="512" y="507" font-size="13" class="ink">项目群</text>
+    <g transform="translate(800,490)">
+      <rect width="44" height="24" rx="12" fill="#0F766E"/>
+      <circle cx="32" cy="12" r="9" fill="#FFFFFF"/>
+    </g>
+  </g>
+  <g>
+    <rect x="496" y="528" width="368" height="40" rx="9" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <text x="512" y="553" font-size="13" class="muted">闲聊群</text>
+    <g transform="translate(800,536)">
+      <rect width="44" height="24" rx="12" fill="#CBD5E1"/>
+      <circle cx="12" cy="12" r="9" fill="#FFFFFF"/>
+    </g>
+  </g>
+  <text x="504" y="592" font-size="10.5" class="faint">列表可滚动；打开弹窗时把已保存配置复制为草稿。</text>
+
+  <!-- 弹窗底部按钮 -->
+  <line x1="480" y1="616" x2="880" y2="616" stroke="#E2E8F0"/>
+  <rect x="680" y="636" width="76" height="34" rx="9" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="718" y="658" font-size="12.5" font-weight="600" text-anchor="middle" class="muted">取消</text>
+  <rect x="768" y="636" width="88" height="34" rx="9" fill="#0F766E"/>
+  <text x="812" y="658" font-size="12.5" font-weight="700" text-anchor="middle" fill="#FFFFFF">保存</text>
+
+  <!-- 右：保存后的同步 -->
+  <g filter="url(#cardShadow)">
+    <rect x="944" y="164" width="288" height="492" rx="18" fill="#FFFFFF" stroke="#E2E8F0"/>
+  </g>
+  <text x="972" y="198" font-size="11.5" font-weight="700" fill="#94A3B8" letter-spacing="1">保存后</text>
+  <text x="972" y="228" font-size="19" font-weight="800" class="ink">摘要与运行时同步</text>
+
+  <rect x="968" y="250" width="240" height="152" rx="12" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="984" y="278" font-size="11.5" class="row-label">全局免打扰</text>
+  <rect x="1142" y="262" width="52" height="22" rx="11" fill="#DCFCE7"/>
+  <text x="1168" y="277" font-size="10.5" font-weight="700" fill="#166534" text-anchor="middle">已开启</text>
+  <line x1="984" y1="294" x2="1192" y2="294" stroke="#E2E8F0"/>
+  <text x="984" y="318" font-size="11.5" class="row-label">指定人</text>
+  <text x="1042" y="318" font-size="12" font-weight="600" class="ink">2 人：小林、老王</text>
+  <line x1="984" y1="334" x2="1192" y2="334" stroke="#E2E8F0"/>
+  <text x="984" y="358" font-size="11.5" class="row-label">指定群</text>
+  <text x="1042" y="358" font-size="12" font-weight="600" class="ink">1 个：项目群</text>
+  <text x="984" y="386" font-size="10.5" class="faint">摘要即时刷新为新的配置结果</text>
+
+  <text x="972" y="440" font-size="12" font-weight="700" class="ink">保存触发的一步动作</text>
+  <g font-size="12" fill="#334155">
+    <circle cx="978" cy="466" r="9" fill="#DCFCE7"/>
+    <text x="978" y="470" font-size="10" font-weight="800" fill="#166534" text-anchor="middle">1</text>
+    <text x="996" y="470">写入 config.json（一次落盘）</text>
+    <circle cx="978" cy="494" r="9" fill="#DCFCE7"/>
+    <text x="978" y="498" font-size="10" font-weight="800" fill="#166534" text-anchor="middle">2</text>
+    <text x="996" y="498">刷新运行时免打扰快照</text>
+    <circle cx="978" cy="522" r="9" fill="#DCFCE7"/>
+    <text x="978" y="526" font-size="10" font-weight="800" fill="#166534" text-anchor="middle">3</text>
+    <text x="996" y="526">设置摘要与会话行标记同步</text>
+  </g>
+
+  <rect x="968" y="556" width="240" height="76" rx="11" fill="#FFF7ED" stroke="#FED7AA"/>
+  <text x="984" y="580" font-size="12" font-weight="700" fill="#9A3412">取消 / × / Esc</text>
+  <text x="984" y="602" font-size="11" fill="#B45309">丢弃草稿，不写盘；已保存配置</text>
+  <text x="984" y="620" font-size="11" fill="#B45309">与摘要保持原样。</text>
+
+  <!-- 底部图注 -->
+  <line x1="48" y1="760" x2="1232" y2="760" stroke="#E2E8F0"/>
+  <text x="48" y="786" font-size="12" class="muted">核心变化：设置页「结果只读摘要 + 配置入口」 → 弹窗「草稿编辑 + 显式保存」 → 保存后「一次落盘并同步运行时」</text>
+  <text x="1232" y="786" font-size="11" class="faint" text-anchor="end">2026-12-15</text>
+</svg>

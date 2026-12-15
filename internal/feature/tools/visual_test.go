@@ -54,6 +54,58 @@ func TestRenderCalculator(t *testing.T) {
 	renderTools(t, feature, "tools-calc.png", "计算器", "(0x10 + 2) * 3 ^ 2", "162")
 }
 
+// TestRenderBaseConvert 截进制转换页：输入 48879 的五行结果卡、分组数值与小字位权公式。
+func TestRenderBaseConvert(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := New(Deps{I18n: i18n})
+	feature.active = toolBase
+	feature.base.input = "48879"
+	feature.syncBase()
+	renderToolsSize(t, feature, "tools-baseconv-filled.png", 920,
+		"转换结果", "1011 1110 1110 1111", "= 4×10⁴ + 8×10³ + 8×10² + 7×10¹ + 9×10⁰", "设为源")
+}
+
+// TestRenderBaseConvertError 截输入有误时保留上次有效结果（半透明）的状态。
+func TestRenderBaseConvertError(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := New(Deps{I18n: i18n})
+	feature.active = toolBase
+	feature.base.input = "48879"
+	feature.syncBase()
+	feature.base.input = "48879G"
+	feature.syncBase()
+	renderToolsSize(t, feature, "tools-baseconv-error.png", 920,
+		"保留上次有效结果", "「G」不是合法的 10 进制数字")
+}
+
+// TestRenderBaseConvertLight 用设计稿同款薄荷浅色主题截一张，核对令牌与对比度。
+func TestRenderBaseConvertLight(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := New(Deps{I18n: i18n})
+	feature.active = toolBase
+	feature.base.input = "48879"
+	feature.syncBase()
+	session := openToolPage(t, feature, kit.ThemeMint, false, 1040, 920)
+	if err := session.Wait(350 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"转换结果", "1011 1110 1110 1111", "设为源"} {
+		if !session.HasText(want) {
+			t.Errorf("浅色截图里缺少 %q", want)
+		}
+	}
+	writeToolsShot(t, session, "tools-baseconv-light.png")
+}
+
 // TestRenderQR 截二维码页：确认位图能画出来。
 func TestRenderQR(t *testing.T) {
 	i18n, err := kit.NewI18n(kit.LangZH)

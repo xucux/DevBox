@@ -197,6 +197,11 @@ type Feature struct {
 
 	// 会话右键菜单的「清空最近聊天记录」确认弹窗。
 	clearConvOpen bool
+	// 消息免打扰配置弹窗：草稿在弹窗内修改，点「保存」才一次性写回配置并落盘。
+	muteOpen        bool
+	muteDraftAll    bool
+	muteDraftPeers  map[string]bool
+	muteDraftGroups map[string]bool
 	// 检索结果行的文本选择：按消息 ID 缓存。行里的文字能选中复制，
 	// 「跳到主列表」改由行尾按钮承担（整行 Hit 会把行内文字排除在选择区外）。
 	searchSelects map[string]*ui.TextSelectionState
@@ -560,6 +565,7 @@ func (f *Feature) View(c ui.C) {
 	f.noteViewDialog(c)
 	f.linkConfirmDialog(c)
 	f.clearConvDialog(c)
+	f.muteDialog(c)
 	f.groupMembersDialog(c)
 	f.groupSettingsDialog(c)
 	f.botRuleDialog(c)

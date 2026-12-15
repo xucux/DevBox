@@ -199,6 +199,13 @@ var (
 		line(4, 12, 20, 12),
 		poly(false, 14, 6, 20, 12, 14, 18),
 	)...)
+	// IconActionSwap 设为源：上下两条反向箭头（交换）。
+	IconActionSwap = icon(join(
+		line(4, 8, 20, 8),
+		poly(false, 16, 4, 20, 8, 16, 12),
+		line(20, 16, 4, 16),
+		poly(false, 8, 12, 4, 16, 8, 20),
+	)...)
 	// IconActionPin 置顶：图钉。
 	IconActionPin = icon(join(
 		line(12, 14, 12, 21),

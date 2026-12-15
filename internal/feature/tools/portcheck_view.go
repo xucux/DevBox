@@ -10,7 +10,7 @@ import (
 	"github.com/xucux/devbox/internal/kit"
 )
 
-// portCheckView 是远程端口检测页：参数一行 + 进度/摘要 + 结果表。
+// portCheckView 是远程端口检测页：检测 / 历史两个 tab。
 func (f *Feature) portCheckView(c ui.C) {
 	i18n := f.deps.I18n
 	if !f.pc.loaded {
@@ -24,6 +24,18 @@ func (f *Feature) portCheckView(c ui.C) {
 		if f.pc.timeoutS <= 0 {
 			f.pc.timeoutS = 3
 		}
+		f.loadPortHistory()
+	}
+
+	ui.Tabs(c, &f.pc.tab, []int{portTabCheck, portTabHistory}, func(tab int) string {
+		if tab == portTabHistory {
+			return i18n.T("tools.port.tab.history")
+		}
+		return i18n.T("tools.port.tab.check")
+	}).Line()
+	if f.pc.tab == portTabHistory {
+		f.portHistoryView(c)
+		return
 	}
 
 	f.errorBar(c, &f.pc.err)
@@ -45,6 +57,19 @@ func (f *Feature) portCheckView(c ui.C) {
 		if ui.Button(c, i18n.T("tools.port.check")).Loading(f.pc.checking).Clicked() {
 			f.runPortCheck()
 		}
+	})
+	// 快捷添加：选应用预设把端口并入输入框；仍可手动改/删。
+	if f.pc.preset == "" {
+		f.pc.preset = portPresets[0].ID
+	}
+	ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+		ui.Text(c, i18n.T("tools.port.quickAdd")).FontSize(11).Muted()
+		ui.Select(c, &f.pc.preset, portPresetIDs(), portPresetLabel).Width(224)
+		if ui.Button(c, i18n.T("tools.port.quickAdd.button")).Icon(kit.IconActionPlus).
+			Outline().Small().Clicked() {
+			f.addPresetPorts()
+		}
+		ui.Text(c, i18n.T("tools.port.quickAdd.hint")).FontSize(10).Muted()
 	})
 	ui.Text(c, i18n.T("tools.port.hint")).FontSize(10).Muted()
 
@@ -90,4 +115,54 @@ func (f *Feature) portCheckView(c ui.C) {
 			// 端口表最多 1024 行，虚拟化后滚动开销很小。
 		})
 	})
+}
+
+// portHistoryView 是检测历史列表：点一行把参数回填到检测页。
+func (f *Feature) portHistoryView(c ui.C) {
+	i18n := f.deps.I18n
+
+	ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+		ui.Text(c, i18n.Tf("tools.port.historyCount", "n", strconv.Itoa(len(f.pc.history)))).
+			FontSize(12).Bold()
+		ui.Text(c, i18n.T("tools.port.historyHint")).FontSize(10).Muted()
+		ui.Spacer(c)
+		if ui.Button(c, i18n.T("tools.port.historyClear")).Icon(kit.IconActionDelete).DestructiveOutline().
+			Small().Disabled(f.pc.checking || len(f.pc.history) == 0).Clicked() {
+			f.clearPortHistory()
+		}
+	})
+	if f.pc.histErr != "" {
+		ui.Text(c, f.pc.histErr).FontSize(11).Color(c.Theme().Danger)
+	}
+
+	if len(f.pc.history) == 0 {
+		empty.View(c, empty.Spec{Icon: kit.IconEmptyInbox, Boxed: true, Title: i18n.T("tools.port.historyEmpty")}, nil).
+			Grow(1).FillWidth()
+		return
+	}
+
+	columns := []ui.TableColumn{
+		{Title: i18n.T("tools.port.col.time"), Width: 140},
+		{Title: i18n.T("tools.port.col.host"), Width: 140},
+		{Title: i18n.T("tools.port.col.ports"), Width: 170},
+		{Title: i18n.T("tools.port.col.result"), Width: 120},
+		// 最后一列不设宽度：吃掉剩余空间，避免前面的列把后两列顶出可视区。
+		{Title: i18n.T("tools.port.col.latency")},
+	}
+	table := ui.Table(c, &f.pc.histTable, ui.TableSpec{
+		Source: &portHistorySource{
+			rows: f.pc.history,
+			resultf: func(e portHistoryEntry) string {
+				return i18n.Tf("tools.port.historyResult",
+					"open", strconv.Itoa(e.Open),
+					"total", strconv.Itoa(e.Total),
+				)
+			},
+		},
+		Columns: columns,
+		Striped: true,
+	})
+	if row, ok := table.RowClicked(); ok && !f.pc.checking && row >= 0 && row < len(f.pc.history) {
+		f.applyPortHistory(f.pc.history[row])
+	}
 }

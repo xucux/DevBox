@@ -1,0 +1,336 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" role="img" aria-labelledby="fpTitle fpDesc">
+  <title id="fpTitle">文件选择器优化设计（浅色主题）</title>
+  <desc id="fpDesc">左侧为快速访问与磁盘导航，顶部为前进后退、面包屑与搜索框，第二行为类型快筛；中间为带勾选框与行内缩略图的文件列表，右侧为预览与元信息；底部为已选文件芯片与带数量的主按钮。</desc>
+  <defs>
+    <filter id="modalShadow" x="-8%" y="-8%" width="116%" height="122%">
+      <feDropShadow dx="0" dy="14" stdDeviation="20" flood-color="#1B2440" flood-opacity="0.18"/>
+    </filter>
+    <linearGradient id="thumbSky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#9DBBFF"/>
+      <stop offset="1" stop-color="#D9C7FF"/>
+    </linearGradient>
+    <linearGradient id="previewSky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#B7CEFF"/>
+      <stop offset="0.55" stop-color="#DCC9FF"/>
+      <stop offset="1" stop-color="#FFE3D0"/>
+    </linearGradient>
+    <clipPath id="previewClip">
+      <rect x="792" y="96" width="267" height="168" rx="10"/>
+    </clipPath>
+    <clipPath id="thumbClip">
+      <rect x="224" y="252" width="26" height="26" rx="6"/>
+    </clipPath>
+    <style>
+      text { font-family: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Segoe UI", system-ui, sans-serif; }
+      .ink { fill: #14171C; }
+      .muted { fill: #5B6470; }
+      .faint { fill: #8A93A0; }
+      .accent { fill: #4A67F4; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="760" fill="#E9EDF7"/>
+  <text x="50" y="27" font-size="12" font-weight="700" fill="#4A67F4" letter-spacing="1">01 · 文件选择器 · 浅色主题 · 多选（聊天发送文件）</text>
+  <text x="1150" y="27" font-size="11" class="faint" text-anchor="end">实际弹窗 860×540 · 本图按 1.25× 放大示意</text>
+
+  <g transform="translate(50,44)">
+    <!-- modal frame -->
+    <rect x="0" y="0" width="1075" height="675" rx="16" fill="#FBFCFE" stroke="#C9D1E4" filter="url(#modalShadow)"/>
+
+    <!-- title bar -->
+    <text x="24" y="33" font-size="17" font-weight="700" class="ink">选择文件</text>
+    <text x="106" y="33" font-size="12" class="muted">· 发送到「项目群」 · 最多 10 个</text>
+    <g transform="translate(1039,24)">
+      <rect width="24" height="24" rx="6" fill="#F3F5FC"/>
+      <path d="M8 8 L16 16 M16 8 L8 16" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round"/>
+    </g>
+    <line x1="0" y1="50" x2="1075" y2="50" stroke="#C9D1E4"/>
+
+    <!-- ============ left sidebar ============ -->
+    <rect x="1" y="51" width="175" height="548" fill="#F3F5FC"/>
+    <line x1="176" y1="50" x2="176" y2="600" stroke="#C9D1E4"/>
+
+    <text x="18" y="76" font-size="10.5" font-weight="700" class="faint" letter-spacing="1">快速访问</text>
+
+    <!-- home -->
+    <g transform="translate(24,96)" fill="none" stroke="#5B6470" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M2 9.5 L10 3 L18 9.5"/>
+      <path d="M4.5 8.5 V16 H15.5 V8.5"/>
+      <path d="M8.5 16 V11.5 H11.5 V16"/>
+    </g>
+    <text x="44" y="107" font-size="12" class="ink">主目录</text>
+
+    <!-- desktop -->
+    <g transform="translate(24,132)" fill="none" stroke="#5B6470" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="2.5" y="3.5" width="15" height="10" rx="1.8"/>
+      <path d="M7.5 16.5 H12.5 M10 13.5 V16.5"/>
+    </g>
+    <text x="44" y="143" font-size="12" class="ink">桌面</text>
+
+    <!-- downloads -->
+    <g transform="translate(24,168)" fill="none" stroke="#5B6470" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M10 3 V12 M6 8.5 L10 12.5 L14 8.5"/>
+      <path d="M3.5 14.5 V16.5 H16.5 V14.5"/>
+    </g>
+    <text x="44" y="179" font-size="12" class="ink">下载</text>
+
+    <!-- documents -->
+    <g transform="translate(24,204)" fill="none" stroke="#5B6470" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M5 2.5 H11 L15 6.5 V17.5 H5 Z"/>
+      <path d="M11 2.5 V6.5 H15"/>
+    </g>
+    <text x="44" y="215" font-size="12" class="ink">文档</text>
+
+    <!-- pictures -->
+    <g transform="translate(24,240)" fill="none" stroke="#5B6470" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="2.5" y="4" width="15" height="12" rx="2"/>
+      <circle cx="7" cy="8.5" r="1.4"/>
+      <path d="M4 14 L8.5 10.5 L11.5 13 L14 11 L16.5 13.5"/>
+    </g>
+    <text x="44" y="251" font-size="12" class="ink">图片</text>
+
+    <text x="18" y="292" font-size="10.5" font-weight="700" class="faint" letter-spacing="1">此电脑</text>
+
+    <!-- drives -->
+    <g transform="translate(24,312)" fill="none" stroke="#5B6470" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="2.5" y="5.5" width="15" height="9" rx="2"/>
+      <path d="M5.5 10 H11.5"/>
+      <circle cx="14.2" cy="10" r="1"/>
+    </g>
+    <text x="44" y="323" font-size="12" class="ink">C: 系统盘</text>
+
+    <rect x="10" y="338" width="156" height="32" rx="7" fill="#E4EAFE"/>
+    <g transform="translate(24,348)" fill="none" stroke="#4A67F4" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="2.5" y="5.5" width="15" height="9" rx="2"/>
+      <path d="M5.5 10 H11.5"/>
+      <circle cx="14.2" cy="10" r="1"/>
+    </g>
+    <text x="44" y="359" font-size="12" font-weight="600" class="accent">D: 数据盘</text>
+
+    <g transform="translate(24,384)" fill="none" stroke="#5B6470" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="2.5" y="5.5" width="15" height="9" rx="2"/>
+      <path d="M5.5 10 H11.5"/>
+      <circle cx="14.2" cy="10" r="1"/>
+    </g>
+    <text x="44" y="395" font-size="12" class="ink">E: 备份盘</text>
+
+    <!-- keyboard hint card -->
+    <rect x="12" y="520" width="152" height="60" rx="8" fill="#FBFCFE" stroke="#C9D1E4"/>
+    <text x="24" y="541" font-size="10.5" font-weight="700" class="faint" letter-spacing="0.6">键盘操作</text>
+    <text x="24" y="560" font-size="10.5" class="muted">↑↓ 选择 · Enter 打开</text>
+    <text x="24" y="574" font-size="10.5" class="muted">Backspace 返回上一级</text>
+
+    <!-- ============ toolbar ============ -->
+    <rect x="190" y="60" width="28" height="28" rx="7" fill="#F3F5FC" stroke="#C9D1E4"/>
+    <path d="M207 67.5 L201.5 74 L207 80.5" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="222" y="60" width="28" height="28" rx="7" fill="#FBFCFE" stroke="#E4EAFE"/>
+    <path d="M231 67.5 L236.5 74 L231 80.5" fill="none" stroke="#C9D1E4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="254" y="60" width="28" height="28" rx="7" fill="#F3F5FC" stroke="#C9D1E4"/>
+    <path d="M268 80 V68 M263.5 72.5 L268 68 L272.5 72.5" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- breadcrumb -->
+    <text x="294" y="78" font-size="12" class="muted">此电脑</text>
+    <path d="M336 70 L340 74 L336 78" fill="none" stroke="#8A93A0" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="348" y="78" font-size="12" class="muted">D:</text>
+    <path d="M366 70 L370 74 L366 78" fill="none" stroke="#8A93A0" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="378" y="78" font-size="12" class="muted">项目</text>
+    <path d="M406 70 L410 74 L406 78" fill="none" stroke="#8A93A0" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="418" y="78" font-size="12" font-weight="700" class="ink">素材</text>
+
+    <!-- search -->
+    <rect x="580" y="59" width="184" height="30" rx="8" fill="#FFFFFF" stroke="#C9D1E4"/>
+    <g transform="translate(592,67)" fill="none" stroke="#8A93A0" stroke-width="1.4" stroke-linecap="round">
+      <circle cx="6" cy="6" r="4.2"/>
+      <path d="M9.2 9.2 L12 12"/>
+    </g>
+    <text x="612" y="78" font-size="11" class="faint">筛选当前文件夹</text>
+
+    <!-- type quick filter chips -->
+    <rect x="192" y="102" width="58" height="24" rx="12" fill="#4A67F4"/>
+    <text x="221" y="118" font-size="11" font-weight="700" fill="#FFFFFF" text-anchor="middle">全部</text>
+    <rect x="256" y="102" width="58" height="24" rx="12" fill="#FFFFFF" stroke="#C9D1E4"/>
+    <text x="285" y="118" font-size="11" class="muted" text-anchor="middle">图片</text>
+    <rect x="320" y="102" width="58" height="24" rx="12" fill="#FFFFFF" stroke="#C9D1E4"/>
+    <text x="349" y="118" font-size="11" class="muted" text-anchor="middle">文档</text>
+    <rect x="384" y="102" width="58" height="24" rx="12" fill="#FFFFFF" stroke="#C9D1E4"/>
+    <text x="413" y="118" font-size="11" class="muted" text-anchor="middle">代码</text>
+    <text x="764" y="118" font-size="11" class="muted" text-anchor="end">9 项 · 已选 2 项</text>
+
+    <!-- list header -->
+    <line x1="184" y1="136" x2="768" y2="136" stroke="#C9D1E4"/>
+    <text x="260" y="152" font-size="10.5" class="faint">名称</text>
+    <text x="520" y="152" font-size="10.5" class="faint">修改时间</text>
+    <text x="676" y="152" font-size="10.5" class="faint" text-anchor="end">大小</text>
+
+    <!-- row 1: folder -->
+    <rect x="196" y="173" width="16" height="16" rx="4" fill="#FFFFFF" stroke="#C9D1E4"/>
+    <rect x="224" y="168" width="26" height="26" rx="6" fill="#EEF2FF"/>
+    <g transform="translate(228,172)">
+      <path d="M1.5 4.5 A1.5 1.5 0 0 1 3 3 H7 L9 5 H15 A1.5 1.5 0 0 1 16.5 6.5 V13.5 A1.5 1.5 0 0 1 15 15 H3 A1.5 1.5 0 0 1 1.5 13.5 Z" fill="#DCE4FE" stroke="#4A67F4" stroke-width="1.2" stroke-linejoin="round"/>
+    </g>
+    <text x="260" y="186" font-size="12.5" class="ink">素材整理</text>
+    <text x="520" y="186" font-size="11" class="muted">2026-12-14 18:22</text>
+    <text x="676" y="186" font-size="11" class="muted" text-anchor="end">—</text>
+
+    <!-- row 2: folder -->
+    <rect x="196" y="215" width="16" height="16" rx="4" fill="#FFFFFF" stroke="#C9D1E4"/>
+    <rect x="224" y="210" width="26" height="26" rx="6" fill="#EEF2FF"/>
+    <g transform="translate(228,214)">
+      <path d="M1.5 4.5 A1.5 1.5 0 0 1 3 3 H7 L9 5 H15 A1.5 1.5 0 0 1 16.5 6.5 V13.5 A1.5 1.5 0 0 1 15 15 H3 A1.5 1.5 0 0 1 1.5 13.5 Z" fill="#DCE4FE" stroke="#4A67F4" stroke-width="1.2" stroke-linejoin="round"/>
+    </g>
+    <text x="260" y="228" font-size="12.5" class="ink">参考图</text>
+    <text x="520" y="228" font-size="11" class="muted">2026-12-12 09:41</text>
+    <text x="676" y="228" font-size="11" class="muted" text-anchor="end">—</text>
+
+    <!-- row 3: selected image -->
+    <rect x="184" y="245" width="584" height="40" rx="7" fill="#E4EAFE"/>
+    <rect x="196" y="257" width="16" height="16" rx="4" fill="#4A67F4"/>
+    <path d="M200 265.2 L203.2 268.4 L208.6 262.6" fill="none" stroke="#FFFFFF" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="224" y="252" width="26" height="26" rx="6" fill="url(#thumbSky)"/>
+    <g clip-path="url(#thumbClip)">
+      <circle cx="243" cy="260" r="4" fill="#FFE08A"/>
+      <path d="M224 278 L233 267 L240 274 L246 268 L250 272 V278 Z" fill="#6B86F5"/>
+    </g>
+    <text x="260" y="270" font-size="12.5" font-weight="600" class="ink">lanchat-rich.png</text>
+    <text x="520" y="270" font-size="11" class="muted">2026-12-14 18:22</text>
+    <text x="676" y="270" font-size="11" class="muted" text-anchor="end">248.6 KB</text>
+
+    <!-- row 4: selected markdown -->
+    <rect x="184" y="287" width="584" height="40" rx="7" fill="#E4EAFE"/>
+    <rect x="196" y="299" width="16" height="16" rx="4" fill="#4A67F4"/>
+    <path d="M200 307.2 L203.2 310.4 L208.6 304.6" fill="none" stroke="#FFFFFF" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="224" y="294" width="26" height="26" rx="6" fill="#EEF2FF"/>
+    <g transform="translate(229,298)">
+      <path d="M3.5 1.5 H9.5 L12.5 4.5 V14.5 H3.5 Z" fill="#FFFFFF" stroke="#4A67F4" stroke-width="1.2" stroke-linejoin="round"/>
+      <path d="M9.5 1.5 V4.5 H12.5" fill="none" stroke="#4A67F4" stroke-width="1.2" stroke-linejoin="round"/>
+      <path d="M5.5 8 H10.5 M5.5 10.5 H10.5" stroke="#4A67F4" stroke-width="1" stroke-linecap="round"/>
+    </g>
+    <text x="260" y="312" font-size="12.5" font-weight="600" class="ink">设计说明.md</text>
+    <text x="520" y="312" font-size="11" class="muted">2026-12-13 21:08</text>
+    <text x="676" y="312" font-size="11" class="muted" text-anchor="end">4.2 KB</text>
+
+    <!-- row 5: hovered code file with preview button -->
+    <rect x="184" y="329" width="584" height="40" rx="7" fill="#F1F4FD"/>
+    <rect x="196" y="341" width="16" height="16" rx="4" fill="#FFFFFF" stroke="#C9D1E4"/>
+    <rect x="224" y="336" width="26" height="26" rx="6" fill="#E7F6EE"/>
+    <g transform="translate(229,340)" fill="none" stroke="#15803D" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M5.5 5 L2 9 L5.5 13"/>
+      <path d="M11.5 5 L15 9 L11.5 13"/>
+    </g>
+    <text x="260" y="354" font-size="12.5" class="ink">main.go</text>
+    <text x="520" y="354" font-size="11" class="muted">2026-12-14 10:15</text>
+    <text x="676" y="354" font-size="11" class="muted" text-anchor="end">1.8 KB</text>
+    <rect x="700" y="337" width="24" height="24" rx="6" fill="#E4EAFE"/>
+    <path d="M705 349 C708 343.5 716 343.5 719 349 C716 354.5 708 354.5 705 349 Z" fill="none" stroke="#4A67F4" stroke-width="1.3"/>
+    <circle cx="712" cy="349" r="1.8" fill="#4A67F4"/>
+
+    <!-- row 6: txt -->
+    <rect x="196" y="383" width="16" height="16" rx="4" fill="#FFFFFF" stroke="#C9D1E4"/>
+    <rect x="224" y="378" width="26" height="26" rx="6" fill="#F3F5FC"/>
+    <g transform="translate(229,382)" fill="none" stroke="#5B6470" stroke-width="1.2" stroke-linejoin="round">
+      <path d="M3.5 1.5 H9.5 L12.5 4.5 V14.5 H3.5 Z"/>
+      <path d="M9.5 1.5 V4.5 H12.5"/>
+      <path d="M5.5 8 H10.5 M5.5 10.5 H10.5" stroke-linecap="round"/>
+    </g>
+    <text x="260" y="396" font-size="12.5" class="ink">notes.txt</text>
+    <text x="520" y="396" font-size="11" class="muted">2026-12-11 16:30</text>
+    <text x="676" y="396" font-size="11" class="muted" text-anchor="end">612 B</text>
+
+    <!-- row 7: zip -->
+    <rect x="196" y="425" width="16" height="16" rx="4" fill="#FFFFFF" stroke="#C9D1E4"/>
+    <rect x="224" y="420" width="26" height="26" rx="6" fill="#FFF3E0"/>
+    <g transform="translate(230,425)" fill="none" stroke="#B45309" stroke-width="1.3" stroke-linejoin="round">
+      <rect x="2" y="2" width="12" height="12" rx="2"/>
+      <path d="M8 2 V14 M6 4 H10 M6 7 H10"/>
+    </g>
+    <text x="260" y="438" font-size="12.5" class="ink">backup.zip</text>
+    <text x="520" y="438" font-size="11" class="muted">2026-12-10 08:12</text>
+    <text x="676" y="438" font-size="11" class="muted" text-anchor="end">42.1 MB</text>
+
+    <!-- row 8: mp4 -->
+    <rect x="196" y="467" width="16" height="16" rx="4" fill="#FFFFFF" stroke="#C9D1E4"/>
+    <rect x="224" y="462" width="26" height="26" rx="6" fill="#FCE8F0"/>
+    <path d="M236 469 L242 475 L236 481 Z" fill="#BE185D"/>
+    <text x="260" y="480" font-size="12.5" class="ink">demo.mp4</text>
+    <text x="520" y="480" font-size="11" class="muted">2026-12-09 14:05</text>
+    <text x="676" y="480" font-size="11" class="muted" text-anchor="end">18.7 MB</text>
+
+    <!-- row 9: README -->
+    <rect x="196" y="509" width="16" height="16" rx="4" fill="#FFFFFF" stroke="#C9D1E4"/>
+    <rect x="224" y="504" width="26" height="26" rx="6" fill="#EEF2FF"/>
+    <g transform="translate(229,508)">
+      <path d="M3.5 1.5 H9.5 L12.5 4.5 V14.5 H3.5 Z" fill="#FFFFFF" stroke="#4A67F4" stroke-width="1.2" stroke-linejoin="round"/>
+      <path d="M9.5 1.5 V4.5 H12.5" fill="none" stroke="#4A67F4" stroke-width="1.2" stroke-linejoin="round"/>
+      <path d="M5.5 8 H10.5 M5.5 10.5 H10.5" stroke="#4A67F4" stroke-width="1" stroke-linecap="round"/>
+    </g>
+    <text x="260" y="522" font-size="12.5" class="ink">README.md</text>
+    <text x="520" y="522" font-size="11" class="muted">2026-12-08 11:20</text>
+    <text x="676" y="522" font-size="11" class="muted" text-anchor="end">2.3 KB</text>
+
+    <!-- scrollbar -->
+    <rect x="770" y="160" width="4" height="378" rx="2" fill="#EDF0F7"/>
+    <rect x="770" y="160" width="4" height="232" rx="2" fill="#D5DCEF"/>
+
+    <!-- ============ preview pane ============ -->
+    <rect x="777" y="51" width="297" height="548" fill="#FFFFFF"/>
+    <line x1="776" y1="50" x2="776" y2="600" stroke="#C9D1E4"/>
+
+    <text x="792" y="80" font-size="12.5" font-weight="700" class="ink">lanchat-rich.png</text>
+    <g transform="translate(1039,68)">
+      <rect width="24" height="24" rx="6" fill="#F3F5FC"/>
+      <path d="M8 8 L16 16 M16 8 L8 16" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round"/>
+    </g>
+
+    <rect x="792" y="96" width="267" height="168" rx="10" fill="url(#previewSky)"/>
+    <g clip-path="url(#previewClip)">
+      <circle cx="986" cy="148" r="24" fill="#FFE08A"/>
+      <path d="M792 264 L880 176 L936 224 L1000 172 L1059 232 V264 Z" fill="#7C93FF"/>
+      <path d="M792 264 L858 212 L920 264 Z" fill="#5B78F0"/>
+      <path d="M792 96 H1059 V140 C1010 118 950 150 900 128 C860 112 820 122 792 108 Z" fill="#FFFFFF" opacity="0.18"/>
+    </g>
+    <rect x="800" y="104" width="36" height="18" rx="6" fill="#14171C" opacity="0.55"/>
+    <text x="818" y="117" font-size="9.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">PNG</text>
+
+    <text x="792" y="294" font-size="10.5" font-weight="700" class="faint" letter-spacing="0.8">详细信息</text>
+    <text x="792" y="318" font-size="11" class="muted">类型</text>
+    <text x="864" y="318" font-size="12" class="ink">PNG 图片</text>
+    <text x="792" y="344" font-size="11" class="muted">尺寸</text>
+    <text x="864" y="344" font-size="12" class="ink">1280 × 720</text>
+    <text x="792" y="370" font-size="11" class="muted">大小</text>
+    <text x="864" y="370" font-size="12" class="ink">248.6 KB</text>
+    <text x="792" y="396" font-size="11" class="muted">修改时间</text>
+    <text x="864" y="396" font-size="12" class="ink">2026-12-14 18:22</text>
+    <line x1="792" y1="412" x2="1059" y2="412" stroke="#E4EAFE"/>
+
+    <rect x="792" y="428" width="267" height="66" rx="8" fill="#F3F5FC"/>
+    <text x="806" y="450" font-size="11.5" font-weight="700" class="ink">多选提示</text>
+    <text x="806" y="468" font-size="10.5" class="muted">双击可直接打开；勾选多个后点右下角</text>
+    <text x="806" y="483" font-size="10.5" class="muted">「打开」一次性确认。</text>
+
+    <!-- ============ footer ============ -->
+    <line x1="0" y1="600" x2="1075" y2="600" stroke="#C9D1E4"/>
+
+    <rect x="24" y="612" width="164" height="28" rx="14" fill="#EEF2FF" stroke="#C9D1E4"/>
+    <rect x="32" y="618" width="16" height="16" rx="4" fill="url(#thumbSky)"/>
+    <text x="54" y="630" font-size="11.5" class="ink">lanchat-rich.png</text>
+    <text x="176" y="631" font-size="13" class="faint" text-anchor="middle">×</text>
+
+    <rect x="196" y="612" width="150" height="28" rx="14" fill="#EEF2FF" stroke="#C9D1E4"/>
+    <g transform="translate(206,619)" fill="none" stroke="#4A67F4" stroke-width="1.2" stroke-linejoin="round">
+      <path d="M2.5 1 H7 L9.5 3.5 V11.5 H2.5 Z"/>
+      <path d="M7 1 V3.5 H9.5"/>
+    </g>
+    <text x="226" y="630" font-size="11.5" class="ink">设计说明.md</text>
+    <text x="332" y="631" font-size="13" class="faint" text-anchor="middle">×</text>
+
+    <text x="360" y="630" font-size="11" class="muted">已选 2 / 10</text>
+
+    <text x="24" y="662" font-size="10.5" class="muted">双击直接打开 · Ctrl/Shift 多选 · Enter 确认 · Esc 取消</text>
+
+    <text x="880" y="642" font-size="12.5" font-weight="600" class="muted" text-anchor="middle">取消</text>
+    <rect x="944" y="620" width="107" height="34" rx="8" fill="#4A67F4"/>
+    <text x="997.5" y="642" font-size="12.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">打开 2 个</text>
+  </g>
+
+  <text x="50" y="742" font-size="11.5" class="muted">关键变化：顶部文字按钮栏 → 左侧快速访问 + 面包屑 + 类型快筛；右侧常驻预览与元信息；底部改为已选文件芯片 + 带数量的主按钮。</text>
+</svg>

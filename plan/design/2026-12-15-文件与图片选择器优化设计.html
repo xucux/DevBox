@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DevBox · 文件选择器与图片选择器优化设计稿</title>
+<style>
+  :root {
+    --bg: #0B0E15;
+    --panel: #121722;
+    --panel-2: #171C28;
+    --border: #262D3D;
+    --fg: #ECEEF2;
+    --muted: #8A93A0;
+    --faint: #5E6878;
+    --accent: #6B86FF;
+    --accent-weak: #1E2740;
+    --ok: #4ADE80;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 44px 32px 80px; }
+  header.hero { margin-bottom: 36px; }
+  .kicker {
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: 11px;
+    letter-spacing: .18em;
+    color: var(--accent);
+    text-transform: uppercase;
+  }
+  h1 {
+    margin: 10px 0 10px;
+    font-size: 30px;
+    line-height: 1.2;
+    font-weight: 700;
+    letter-spacing: .01em;
+  }
+  .lead { margin: 0; max-width: 860px; color: var(--muted); font-size: 14px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+  .chip {
+    padding: 4px 11px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--panel);
+    color: var(--muted);
+    font-size: 11.5px;
+  }
+  .chip.accent { border-color: transparent; background: var(--accent-weak); color: #A9BAFF; font-weight: 600; }
+
+  section { margin-bottom: 46px; }
+  .sec-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 14px; }
+  .sec-num {
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: 11px;
+    color: var(--accent);
+  }
+  .sec-head h2 { margin: 0; font-size: 19px; font-weight: 700; }
+  .sec-head p { margin: 0; font-size: 12px; color: var(--faint); }
+
+  .frame {
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    overflow: hidden;
+    background: var(--panel);
+  }
+  .frame img { display: block; width: 100%; height: auto; }
+
+  .notes {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 14px;
+    margin-top: 16px;
+  }
+  .card {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--panel);
+    padding: 16px 18px;
+  }
+  .card h3 { margin: 0 0 8px; font-size: 13.5px; font-weight: 700; color: var(--fg); }
+  .card ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 12.5px; }
+  .card li + li { margin-top: 4px; }
+  .card strong { color: var(--fg); font-weight: 600; }
+
+  .diff {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+    margin-top: 16px;
+  }
+  @media (max-width: 820px) { .diff { grid-template-columns: 1fr; } }
+  .diff .card.old { border-color: #3A2A2A; background: #171214; }
+  .diff .card.new { border-color: #243452; background: #111827; }
+  .diff .tag {
+    display: inline-block;
+    margin-bottom: 8px;
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: .04em;
+  }
+  .diff .old .tag { background: #3A2020; color: #FCA5A5; }
+  .diff .new .tag { background: #1E3A5F; color: #93C5FD; }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 14px;
+    font-size: 12.5px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  th, td { padding: 10px 14px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: var(--panel-2); color: var(--muted); font-weight: 600; font-size: 11.5px; letter-spacing: .04em; }
+  tr:last-child td { border-bottom: 0; }
+  td { color: var(--muted); }
+  td strong { color: var(--fg); font-weight: 600; }
+
+  footer {
+    margin-top: 48px;
+    padding-top: 18px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    font-size: 11.5px;
+    color: var(--faint);
+  }
+  code {
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: 11.5px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 1px 5px;
+    color: #C7D2FE;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="hero">
+    <div class="kicker">DevBox · plan/design · 2026-12-15</div>
+    <h1>内置文件选择器 &amp; 图片选择器 · 优化设计稿</h1>
+    <p class="lead">
+      保持现有 <code>kit.OpenFilePicker</code> / <code>kit.OpenImagePicker</code> 的自绘弹窗与全部既有能力（多选上限、预览、文本/图片解码、缩略图缓存），
+      重点重排信息架构：把「上一级 / 主目录 / 桌面 / 下载 / 此电脑」文字按钮栏换成<strong>左侧快速访问 + 面包屑 + 搜索 + 类型快筛</strong>；
+      图片选择器从单列缩略图轨道升级为<strong>可切换的网格/列表视图</strong>；底部改为<strong>已选芯片 + 带数量的主按钮</strong>。
+    </p>
+    <div class="chips">
+      <span class="chip accent">设计稿 · 待确认</span>
+      <span class="chip">弹窗基准 860×540</span>
+      <span class="chip">DeepSeek 主题 · 浅/深双色</span>
+      <span class="chip">Viva 原生自绘，无 WebView</span>
+      <span class="chip">不改协议与文件模型</span>
+    </div>
+  </header>
+
+  <section>
+    <div class="sec-head">
+      <span class="sec-num">01</span>
+      <h2>文件选择器 · 浅色主题 · 多选</h2>
+      <p>聊天发送文件 / 笔记导入 Markdown / 工具箱选文件</p>
+    </div>
+    <div class="frame">
+      <img src="2026-12-15-文件选择器优化设计.svg" alt="文件选择器优化设计稿（浅色主题）">
+    </div>
+    <div class="notes">
+      <div class="card">
+        <h3>导航与定位</h3>
+        <ul>
+          <li><strong>左侧快速访问</strong>：主目录、桌面、下载、文档、图片 + 磁盘列表，一次点击直达，不再挤在顶部一行。</li>
+          <li><strong>面包屑路径</strong>：可点击任意层级回跳，替换原来的单行纯文本路径。</li>
+          <li><strong>后退 / 前进 / 上一级</strong>三个图标按钮独立成组，前进栈支持返回刚离开的目录。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>查找与筛选</h3>
+        <ul>
+          <li><strong>当前文件夹筛选框</strong>：输入即过滤当前目录条目，不递归扫盘，保持秒开。</li>
+          <li><strong>类型快筛</strong>：全部 / 图片 / 文档 / 代码 四个胶囊；图片选择器隐藏这组。</li>
+          <li>右侧实时显示「N 项 · 已选 M 项」，与底部芯片计数一致。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>列表行</h3>
+        <ul>
+          <li>行内顺序固定：<strong>勾选框（仅多选）→ 26px 行内缩略图/类型图标 → 文件名 → 修改时间 → 大小</strong>。</li>
+          <li>悬停行才出现「预览」图标按钮；右键菜单仍保留「预览」。</li>
+          <li>文件夹行不显示勾选框与大小，双击进入目录。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>预览与确认</h3>
+        <ul>
+          <li>右侧常驻预览区：上方大图/文本预览，下方<strong>详细信息</strong>（类型、尺寸、大小、修改时间）。</li>
+          <li>底部<strong>已选芯片</strong>可单个 × 移除；主按钮带数量「打开 2 个」，达到上限时禁用并提示。</li>
+          <li>键盘：↑↓ 选择、Enter 确认、Backspace 上一级、Esc 取消。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <span class="sec-num">02</span>
+      <h2>图片选择器 · 深色主题 · 网格模式</h2>
+      <p>头像 / 图片 Base64 / 图片编辑 / 聊天发图（阅后即焚）</p>
+    </div>
+    <div class="frame">
+      <img src="2026-12-15-图片选择器优化设计.svg" alt="图片选择器优化设计稿（深色主题）">
+    </div>
+    <div class="notes">
+      <div class="card">
+        <h3>网格优先</h3>
+        <ul>
+          <li>默认 <strong>4 列缩略图网格</strong>，一眼看完当前目录；右上角分段控件可切回「列表」（即现有行内缩略图视图）。</li>
+          <li>缩略图统一圆角 10px，按比例填充裁切，不拉伸；解码仍复用现有 <code>thumbSet</code> 与每 4 张节流唤醒。</li>
+          <li>悬停显示左上角「预览」按钮；单击在右侧看大图，双击直接选中。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>选择顺序编号</h3>
+        <ul>
+          <li>多选时选中项右上角出现<strong>蓝色圆形序号</strong>（1、2、3…），底部芯片同序号，回调顺序与编号一致。</li>
+          <li>达到 <code>MaxCount</code> 后其余项变淡、点击只提示上限，不改变已选集合。</li>
+          <li>单选模式不显示序号徽标，仅保留主色描边。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>仍只列图片</h3>
+        <ul>
+          <li>过滤规则继续使用 <code>kit.ImagePatterns</code>（png / jpg / jpeg / gif），不新增格式。</li>
+          <li>左侧信息卡明确告知支持类型，减少「为什么我的 webp 看不到」的困惑。</li>
+          <li>解码失败的文件按现有逻辑跳过，不占网格格位。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>预览与信息</h3>
+        <ul>
+          <li>右侧预览显示大图 + 文件名 + 类型 / 尺寸 / 大小 / 修改时间，替换原来只在大图与空态间切换的窄条。</li>
+          <li>底部按选择顺序列出图片芯片，可逐个移除；主按钮显示「打开 3 张」。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <span class="sec-num">03</span>
+      <h2>现状 → 优化 对照</h2>
+      <p>只改信息架构与视觉层级，不破坏既有行为与回调契约</p>
+    </div>
+    <div class="diff">
+      <div class="card old">
+        <span class="tag">现状</span>
+        <ul>
+          <li>顶部一行文字按钮：上一级 / 主目录 / 桌面 / 下载 / 此电脑 + 两个缩略图开关，中文按钮占宽大。</li>
+          <li>路径是一行只读文本，不能点击回跳。</li>
+          <li>右侧预览只在点「预览」后出现，且只有大图或文本，无元信息。</li>
+          <li>多选靠整行背景高亮 + 小勾选框，已选集合没有全局概览。</li>
+          <li>图片选择器左侧 88px 轨道最多一列 64px 缩略图，目录里二十张图要滚很久。</li>
+        </ul>
+      </div>
+      <div class="card new">
+        <span class="tag">优化后</span>
+        <ul>
+          <li>左侧快速访问 + 磁盘，顶部只留导航图标、面包屑、搜索、视图切换。</li>
+          <li>面包屑可逐级点击，后退/前进保留历史栈。</li>
+          <li>右侧常驻预览 + 详细信息卡；悬停行出现预览按钮。</li>
+          <li>底部已选芯片可单个移除，主按钮显示数量，状态一目了然。</li>
+          <li>图片选择器默认四列网格，按选择顺序编号；可随时切回列表。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <span class="sec-num">04</span>
+      <h2>落地映射（待确认后实施）</h2>
+      <p>全部落在 <code>internal/kit/filepicker*.go</code>，不改动各 feature 调用方</p>
+    </div>
+    <table>
+      <thead>
+        <tr><th style="width:190px">区域</th><th>实现要点</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>弹窗外框</strong></td>
+          <td>保持 <code>ui.Modal</code> 860×540；内部改为三栏 <code>Row</code>：左侧 140px 导航栏（<code>FillHeight</code> + <code>Scroll</code>）、中间 <code>Grow(1)</code> 主区、右侧 240px 预览区（打开预览时出现，宽度随弹窗可用空间收窄）。</td>
+        </tr>
+        <tr>
+          <td><strong>导航状态</strong></td>
+          <td><code>filePickerState</code> 增加 <code>history []string</code> 与 <code>historyIdx int</code>（后退/前进）；<code>navigate()</code> 写入历史栈；快速访问项复用现有 <code>defaultPickerDir</code> / <code>homeSub</code> / <code>rootEntries</code>。</td>
+        </tr>
+        <tr>
+          <td><strong>面包屑</strong></td>
+          <td>按 <code>filepath.VolumeName</code> + 分隔符拆分 <code>dir</code>，每段一个 <code>Row + Hit + Clicked</code>（遵循铁律 10，不进 Tab 链），最后一段为主色粗体。</td>
+        </tr>
+        <tr>
+          <td><strong>筛选与快筛</strong></td>
+          <td>新增 <code>filterText</code> 与 <code>typeFilter</code>（all/image/doc/code）状态，过滤在内存中的 <code>entries</code> 上做，不重新读盘；筛选框绑定 <code>ui.TextField</code>。</td>
+        </tr>
+        <tr>
+          <td><strong>列表 / 网格</strong></td>
+          <td>保留 <code>ui.List</code> 虚拟化；图片选择器新增 <code>viewMode</code>（grid/list，进程内记忆），网格用 <code>ui.List</code> 按行承载 4 个 <code>Column(key)</code> 卡片，行内自绘缩略图与序号徽标（<code>Draw</code> 或嵌套 <code>Column</code>）。</td>
+        </tr>
+        <tr>
+          <td><strong>预览区</strong></td>
+          <td>复用 <code>pickerPreview</code> 与 <code>loadPreview</code>；补充 <code>pickerEntry</code> 元信息（修改时间 <code>ModTime</code>，图片宽高在解码后写入 <code>pickerPreview</code>）。</td>
+        </tr>
+        <tr>
+          <td><strong>底部芯片</strong></td>
+          <td>从 <code>picked</code> + <code>entries</code> 生成已选列表，芯片点击 × 调 <code>toggleEntry</code>；主按钮文案走 i18n 模板（如 <code>打开 {n} 个</code> / <code>打开 {n} 张</code>）。</td>
+        </tr>
+        <tr>
+          <td><strong>新增文案键</strong></td>
+          <td><code>FilePickerLabels</code> 追加：<code>Filter</code>、<code>All</code>、<code>Images</code>、<code>Documents</code>、<code>Code</code>、<code>Grid</code>、<code>List</code>、<code>Modified</code>、<code>Size</code>、<code>Dimensions</code>、<code>Type</code>、<code>OpenMany</code> 等；中英文 JSON 同步。</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <span class="sec-num">05</span>
+      <h2>待确认项（含推荐方案）</h2>
+    </div>
+    <div class="notes">
+      <div class="card">
+        <h3>1. 图片选择器默认视图</h3>
+        <ul>
+          <li><strong>推荐：默认网格</strong>，工具栏可切列表；列表模式沿用现有行内缩略图与缩略图轨道。</li>
+          <li>若希望保守过渡，可先默认列表、网格作为可选视图。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>2. 类型快筛范围</h3>
+        <ul>
+          <li><strong>推荐：只做四档</strong>（全部 / 图片 / 文档 / 代码），按扩展名归类，不额外增加「视频 / 压缩包」。</li>
+          <li>文件选择器传入 <code>Patterns</code> 时，快筛仅在该集合内再细分。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>3. 预览区常驻还是按需</h3>
+        <ul>
+          <li><strong>推荐：打开预览时出现</strong>，选中行不自动弹预览；右侧区域从中间列表让出 240px，关闭即收回。</li>
+          <li>悬停行的预览按钮与右键「预览」均沿用现有入口。</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>4. 双击行为</h3>
+        <ul>
+          <li><strong>推荐：双击文件 = 直接确认</strong>（多选时切换勾选并确认？否——多选双击只切换勾选，单选双击确认）；双击文件夹进入目录。</li>
+          <li>若担心误触，可改为双击仅选中不确认。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <span>DevBox · plan/design · 文件与图片选择器优化设计稿</span>
+    <span>2026-12-15 · 配套 SVG：2026-12-15-文件选择器优化设计.svg / 2026-12-15-图片选择器优化设计.svg</span>
+  </footer>
+</div>
+</body>
+</html>

@@ -71,20 +71,26 @@ func (f *Feature) conversationList(c ui.C) {
 		list := &f.convList
 		list.Label = f.conversationLabel
 		now := time.Now()
+		// 帧内快照：右键菜单「删除会话」的回调会在本帧列表仍在声明时触发，
+		// 直接把 f.conversations 换短会让 List 继续按旧行数取到越界下标而 panic。
+		convs := f.conversations
 		ui.Column(c).Grow(1).Basis(0).FillWidth().Pad(6).Children(func() {
-			ui.List(c, list, len(f.conversations), func(row ui.ListRow) {
-				f.conversationRow(row, now)
+			ui.List(c, list, len(convs), func(row ui.ListRow) {
+				if row.Index < 0 || row.Index >= len(convs) {
+					return
+				}
+				f.conversationRow(row, convs[row.Index], now)
 			}).Fill().Scrollbars()
 		})
-		if idx := list.Selected(); list.Changed() && idx >= 0 && idx < len(f.conversations) {
-			if id := f.conversations[idx].ID; id != f.activeConv {
+		if idx := list.Selected(); list.Changed() && idx >= 0 && idx < len(convs) {
+			if id := convs[idx].ID; id != f.activeConv {
 				f.selectConversation(id)
 			}
 		}
-		if idx := list.Selected(); idx < 0 || idx >= len(f.conversations) || f.conversations[idx].ID != f.activeConv {
+		if idx := list.Selected(); idx < 0 || idx >= len(convs) || convs[idx].ID != f.activeConv {
 			list.Select(-1)
-			for i := range f.conversations {
-				if f.conversations[i].ID == f.activeConv {
+			for i := range convs {
+				if convs[i].ID == f.activeConv {
 					list.Select(i)
 					list.ScrollIntoView(i)
 					break
@@ -120,10 +126,9 @@ func conversationTime(at, now time.Time, i18n *kit.I18n) string {
 	return at.Format("01/02")
 }
 
-func (f *Feature) conversationRow(row ui.ListRow, now time.Time) {
+func (f *Feature) conversationRow(row ui.ListRow, conv Conversation, now time.Time) {
 	c := row.C
 	theme, i18n := c.Theme(), f.deps.I18n
-	conv := f.conversations[row.Index]
 	title := f.convDisplayTitle(conv)
 	preview := strings.TrimSpace(conv.LastText)
 	if preview == "" {

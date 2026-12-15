@@ -1,9 +1,12 @@
 package tools
 
 import (
+	"fmt"
+	"math/big"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/xucux/devbox/internal/kit"
 )
@@ -70,18 +73,128 @@ func TestYAMLJSONRoundTrip(t *testing.T) {
 	}
 }
 
-func TestConvertToBases(t *testing.T) {
-	out, err := convertToBases("255", 10)
-	if err != nil {
-		t.Fatalf("转换失败: %v", err)
+func TestConvertAllBasesAndFormulas(t *testing.T) {
+	n, perr := parseBaseInput("48879", 10)
+	if perr.kind != baseInputOK || n.Int64() != 48879 {
+		t.Fatalf("解析 48879 失败: %+v n=%v", perr, n)
 	}
-	for _, want := range []string{"11111111", "377", "255", "FF"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("输出缺少 %q:\n%s", want, out)
+	got := convertAll(n)
+	want := []struct {
+		base    int
+		value   string
+		display string
+		formula string
+	}{
+		{2, "1011111011101111", "1011 1110 1110 1111", "= 1×2¹⁵ + 0×2¹⁴ + 1×2¹³ + 1×2¹² + … + 1×2² + 1×2¹ + 1×2⁰"},
+		{8, "137357", "137357", "= 1×8⁵ + 3×8⁴ + 7×8³ + 3×8² + 5×8¹ + 7×8⁰"},
+		{10, "48879", "48879", "= 4×10⁴ + 8×10³ + 8×10² + 7×10¹ + 9×10⁰"},
+		{16, "BEEF", "BEEF", "= 11×16³ + 14×16² + 14×16¹ + 15×16⁰"},
+		{36, "11PR", "11PR", "= 1×36³ + 1×36² + 25×36¹ + 27×36⁰"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("结果条数 = %d，想要 %d", len(got), len(want))
+	}
+	for i, w := range want {
+		g := got[i]
+		if g.Base != w.base || g.Value != w.value || g.Display != w.display || g.Formula != w.formula {
+			t.Errorf("第 %d 项 = %+v\n想要 {%d %s %s %s}", i, g, w.base, w.value, w.display, w.formula)
 		}
 	}
-	if _, err := convertToBases("xyz", 10); err == nil {
-		t.Fatal("非法十进制应当报错")
+	if copyAll := baseCopyAllText(got); copyAll != "2  1011111011101111\n8  137357\n10  48879\n16  BEEF\n36  11PR" {
+		t.Fatalf("复制全部文本 = %q", copyAll)
+	}
+}
+
+func TestBaseParseInputValidation(t *testing.T) {
+	cases := []struct {
+		input string
+		from  int
+		kind  baseInputErrKind
+		digit rune
+	}{
+		{"ff", 16, baseInputOK, 0},
+		{"1_000", 10, baseInputOK, 0},
+		{"+FF", 16, baseInputOK, 0},
+		{"_", 10, baseInputEmpty, 0},
+		{"1G", 10, baseInputDigit, 'G'},
+		{"2", 2, baseInputDigit, '2'},
+		{"FF", 2, baseInputDigit, 'F'},
+		{"101", 37, baseInputBadBase, 0},
+	}
+	for _, tc := range cases {
+		n, perr := parseBaseInput(tc.input, tc.from)
+		if perr.kind != tc.kind || (tc.kind == baseInputDigit && perr.digit != tc.digit) {
+			t.Errorf("parseBaseInput(%q, %d) = kind %d digit %q，想要 kind %d digit %q",
+				tc.input, tc.from, perr.kind, perr.digit, tc.kind, tc.digit)
+		}
+		if tc.kind == baseInputOK && (n == nil || perr.kind != baseInputOK) {
+			t.Errorf("parseBaseInput(%q, %d) 应当成功", tc.input, tc.from)
+		}
+	}
+	n, _ := parseBaseInput("ff", 16)
+	if n == nil || n.Int64() != 255 {
+		t.Fatalf("ff(16) = %v，想要 255", n)
+	}
+	n, _ = parseBaseInput("1_000", 10)
+	if n == nil || n.Int64() != 1000 {
+		t.Fatalf("1_000(10) = %v，想要 1000", n)
+	}
+}
+
+func TestBaseGroupingNegativeAndSmallNumbers(t *testing.T) {
+	if got := groupBaseValue("12345", 16); got != "1 2345" {
+		t.Errorf("hex 分组 = %q", got)
+	}
+	if got := groupBaseValue("1234", 16); got != "1234" {
+		t.Errorf("4 位 hex 不应分组: %q", got)
+	}
+	if got := groupBaseValue("12345", 10); got != "12345" {
+		t.Errorf("十进制不应分组: %q", got)
+	}
+	if got := groupBaseValue("-1011111011101111", 2); got != "-1011 1110 1110 1111" {
+		t.Errorf("负二进制分组 = %q", got)
+	}
+
+	n, _ := parseBaseInput("-255", 10)
+	results := convertAll(n)
+	byBase := map[int]baseResult{}
+	for _, r := range results {
+		byBase[r.Base] = r
+	}
+	if r := byBase[10]; r.Value != "-255" || r.Display != "-255" ||
+		r.Formula != "= -(2×10² + 5×10¹ + 5×10⁰)" {
+		t.Errorf("负十进制 = %+v", r)
+	}
+	if r := byBase[16]; r.Value != "-FF" || r.Formula != "= -(15×16¹ + 15×16⁰)" {
+		t.Errorf("负十六进制 = %+v", r)
+	}
+
+	// 0：各档都输出 0，不出现空串或除零。
+	zero, _ := parseBaseInput("0", 10)
+	for _, r := range convertAll(zero) {
+		if r.Value != "0" || r.Display != "0" || r.Formula != fmt.Sprintf("= 0×%d⁰", r.Base) {
+			t.Errorf("0 的 %d 进制结果 = %+v", r.Base, r)
+		}
+	}
+
+	// 8 位二进制（255）全展开；9 位起截断为首 4 尾 3。
+	if got := convertAll(big.NewInt(255))[0].Formula; strings.Contains(got, "…") {
+		t.Errorf("8 位二进制不应截断: %q", got)
+	}
+	if got := convertAll(big.NewInt(511))[0].Formula; !strings.Contains(got, "… + ") {
+		t.Errorf("9 位二进制应截断: %q", got)
+	}
+}
+
+func TestBaseRowCopiedExpires(t *testing.T) {
+	f := mustFeature(t)
+	f.base.copiedBase = 16
+	f.base.copiedUntil = time.Now().Add(-time.Second)
+	if f.baseRowCopied(16) {
+		t.Fatal("超过反馈时长的「已复制」应已失效")
+	}
+	if f.base.copiedBase != 0 {
+		t.Fatalf("失效后应清 copiedBase，实际 %d", f.base.copiedBase)
 	}
 }
 

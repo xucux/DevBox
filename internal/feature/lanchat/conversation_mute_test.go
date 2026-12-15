@@ -1,12 +1,14 @@
 package lanchat
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/headless"
+	"github.com/vivaui/viva/ui"
 
 	"github.com/xucux/devbox/internal/core"
 	corestore "github.com/xucux/devbox/internal/core/store"
@@ -314,35 +316,162 @@ func TestMuteSettingsSectionRendersAndPersists(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, label := range []string{"消息免打扰", "全局免打扰", "指定人免打扰", "指定群免打扰", "小林", "测试群"} {
+	// 设置页只展示摘要与「配置」入口，具体开关收进弹窗。
+	for _, label := range []string{"消息免打扰", "配置", "全局免打扰", "指定人免打扰", "指定群免打扰", "未配置"} {
 		if !session.HasText(label) {
 			t.Fatalf("设置页缺少文案: %s", label)
 		}
 	}
+	if session.HasText("测试群") {
+		t.Fatal("未配置时设置页不应铺出群列表开关")
+	}
+	if err := session.ClickLabel("配置"); err != nil {
+		t.Fatalf("点击配置: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := session.Frame(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !f.muteOpen {
+		t.Fatal("点击配置后未打开免打扰弹窗")
+	}
+	for _, label := range []string{"消息免打扰设置", "小林", "测试群", "保存", "取消"} {
+		if !session.HasText(label) {
+			t.Fatalf("免打扰弹窗缺少文案: %s", label)
+		}
+	}
 
-	f.setMutePeer("peer-node", true)
-	f.setMuteGroup("g1", true)
-	if !f.muteHasPeer("peer-node") || !f.muteHasGroup("g1") {
-		t.Fatalf("免打扰名单未更新: peers=%v groups=%v", f.cfg.MutePeers, f.cfg.MuteGroups)
+	// 弹窗草稿：改草稿不立刻落盘，保存后一次写回并刷新摘要与运行时快照。
+	f.muteDraftAll = true
+	f.muteDraftPeers["peer-node"] = true
+	f.muteDraftGroups["g1"] = true
+	if f.muteHasPeer("peer-node") || f.muteHasGroup("g1") || f.cfg.MuteAll {
+		t.Fatal("保存前草稿不应写进已保存配置")
+	}
+	f.saveMuteDialog()
+	if f.muteOpen {
+		t.Fatal("保存成功后弹窗应关闭")
+	}
+	if !f.muteHasPeer("peer-node") || !f.muteHasGroup("g1") || !f.cfg.MuteAll {
+		t.Fatalf("免打扰名单未更新: peers=%v groups=%v all=%v", f.cfg.MutePeers, f.cfg.MuteGroups, f.cfg.MuteAll)
 	}
 	snap := f.muteSnapshot()
-	if !snap.peers["peer-node"] || !snap.groups["g1"] {
+	if !snap.all || !snap.peers["peer-node"] || !snap.groups["g1"] {
 		t.Fatalf("运行时免打扰快照未刷新: %+v", snap)
 	}
 	loaded, err := LoadConfig(f.deps.Paths.Root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(loaded.MutePeers) != 1 || loaded.MutePeers[0] != "peer-node" {
-		t.Fatalf("落盘的免打扰人名单 = %#v", loaded.MutePeers)
+	if !loaded.MuteAll || len(loaded.MutePeers) != 1 || loaded.MutePeers[0] != "peer-node" {
+		t.Fatalf("落盘的免打扰人名单 = %#v all=%v", loaded.MutePeers, loaded.MuteAll)
 	}
 	if len(loaded.MuteGroups) != 1 || loaded.MuteGroups[0] != "g1" {
 		t.Fatalf("落盘的免打扰群名单 = %#v", loaded.MuteGroups)
+	}
+	for i := 0; i < 3; i++ {
+		if err := session.Frame(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, label := range []string{"已开启", "已配置 1 人：小林", "已配置 1 个群：测试群"} {
+		if !session.HasText(label) {
+			t.Fatalf("保存后摘要缺少结果: %s", label)
+		}
+	}
+
+	// 取消只关闭弹窗，不改已保存配置。
+	f.openMuteDialog()
+	f.muteDraftAll = false
+	f.muteOpen = false
+	if !f.cfg.MuteAll {
+		t.Fatal("取消弹窗不应改动已保存配置")
 	}
 
 	f.setMutePeer("peer-node", false)
 	f.setMuteGroup("g1", false)
 	if len(f.cfg.MutePeers) != 0 || len(f.cfg.MuteGroups) != 0 || f.muteHasPeer("peer-node") || f.muteHasGroup("g1") {
 		t.Fatalf("取消免打扰失败: peers=%v groups=%v", f.cfg.MutePeers, f.cfg.MuteGroups)
+	}
+}
+
+// 回归：右键删除一个非当前会话时，列表仍按帧初行数继续声明，不能因切片变短越界 panic。
+func TestConversationContextMenuDeleteNonActiveNoPanic(t *testing.T) {
+	f, session := openChatPage(t, "你好")
+	if !session.HasText("小林") {
+		t.Skip("无头渲染不可用")
+	}
+	now := time.Now()
+	for i := 0; i < 8; i++ {
+		peer := fmt.Sprintf("peer-%02d", i)
+		conv := DirectConvID("self-node", peer)
+		if _, err := f.chat.SaveMessage(Message{
+			ID: fmt.Sprintf("mx%d", i), ConvID: conv, From: peer, FromNick: fmt.Sprintf("用户%02d", i),
+			To: "self-node", Kind: MsgKindText, Text: "hi",
+			TS: now.Add(time.Duration(i+1) * time.Minute), State: MsgStateReceive,
+		}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.reloadChat()
+	f.activeConv = f.conversations[3].ID
+	f.reloadChat()
+	for i := 0; i < 3; i++ {
+		if err := session.Frame(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rightClickConversationTitle(t, session, "用户04")
+	if err := session.ClickLabel("删除会话"); err != nil {
+		t.Fatalf("点击删除会话: %v", err)
+	}
+	for i := 0; i < 3; i++ {
+		if err := session.Frame(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, conv := range f.conversations {
+		if conv.Title == "用户04" {
+			t.Fatal("非当前会话没有被删除")
+		}
+	}
+	if len(f.conversations) != 8 {
+		t.Fatalf("删除后会话数 = %d，想要 8", len(f.conversations))
+	}
+}
+
+// 回归：文件传输取消/拒绝走自动消失的 toast，不再写全局 errText 挂成顶部错误条。
+func TestFileTransferCancelUsesToastNotErrorBar(t *testing.T) {
+	f, session := openChatPage(t, "你好")
+	if !session.HasText("小林") {
+		t.Skip("无头渲染不可用")
+	}
+	msg := Message{
+		ID: "file-cancel-1", ConvID: f.activeConv, From: "peer-node", FromNick: "小林", To: "self-node",
+		Kind: MsgKindFile, TS: time.Now(), State: MsgStateReceive,
+		File: &FileMeta{Name: "a.txt", Size: 3, State: FileStateOffered},
+	}
+	if _, err := f.chat.SaveMessage(msg, false); err != nil {
+		t.Fatal(err)
+	}
+	f.reloadChat()
+	f.markFileState(msg.ID, FileStateFailed, "canceled")
+	for i := 0; i < 2; i++ {
+		if err := session.Frame(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.errText != "" {
+		t.Fatalf("取消文件传输不应写全局错误条: %q", f.errText)
+	}
+	if !session.HasText("对方取消了文件传输") {
+		t.Fatal("缺少自动消失的取消 toast 文案")
+	}
+	if text, kind, ok := f.fileTransferToast(FileStateRejected, "rejected"); !ok || kind != ui.ToastWarning || text != "对方拒绝了文件传输" {
+		t.Fatalf("rejected 映射 = %q %v %v", text, kind, ok)
+	}
+	if text, _, ok := f.fileTransferToast(FileStateFailed, "disk full"); !ok || text != "disk full" {
+		t.Fatalf("未知失败原因应原样保留: %q %v", text, ok)
 	}
 }

@@ -231,6 +231,7 @@ func (f *Feature) toolView(c ui.C) {
 		return
 	}
 	i18n := f.deps.I18n
+	theme := c.Theme()
 
 	ui.Column(c).Fill().Pad(kit.PagePad).Gap(12).Children(func() {
 		ui.Row(c).FillWidth().Gap(10).Items(ui.Center).Children(func() {
@@ -240,6 +241,14 @@ func (f *Feature) toolView(c ui.C) {
 			toolIcon(c, t.icon)
 			ui.Text(c, i18n.T(t.titleKey)).FontSize(16).Bold()
 			ui.Paragraph(c, i18n.T(t.descKey), 2).Grow(1).FontSize(12).Muted().EllipsisTooltip(true)
+			// 进制转换输入即换算：页头给一个状态胶囊，和实时结果呼应。
+			if f.active == toolBase {
+				ui.Row(c).Shrink(0).Gap(6).PadX(10).PadY(4).Radius(12).
+					Background(theme.Card).Border(1, theme.Border).Items(ui.Center).Children(func() {
+					ui.Row(c).Size(6, 6).Radius(3).Background(theme.Primary)
+					ui.Text(c, i18n.T("tools.base.live")).FontSize(11).Muted()
+				})
+			}
 		})
 		ui.Divider(c)
 
