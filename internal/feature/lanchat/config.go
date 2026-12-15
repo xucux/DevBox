@@ -66,6 +66,11 @@ type Config struct {
 	Notify            bool     `json:"notify"`
 	// SoundAlert 控制收到消息时是否播放提示音；默认关闭。
 	SoundAlert bool `json:"soundAlert"`
+	// MuteAll 是全局消息免打扰：所有会话都不弹通知、不响提示音，未读照常累计。
+	MuteAll bool `json:"muteAll,omitempty"`
+	// MutePeers / MuteGroups 是免打扰的指定人（NodeID）与指定群（群 ID），只影响本机提醒。
+	MutePeers  []string `json:"mutePeers,omitempty"`
+	MuteGroups []string `json:"muteGroups,omitempty"`
 	// Aliases 是本地备注名：NodeID → 自定义昵称，只影响本机显示。
 	Aliases map[string]string `json:"aliases,omitempty"`
 	// ManualPeers 是手动添加的节点地址（IP 或 IP:端口），用于跨网段/广播被拦时兜底。
@@ -146,7 +151,30 @@ func (c Config) WithDefaults() Config {
 	c.Aliases = normalizeAliases(c.Aliases)
 	c.RecentEmoji = normalizeRecent(c.RecentEmoji, recentEmojiLimit)
 	c.RecentSticker = normalizeRecent(c.RecentSticker, recentStickerLimit)
+	c.MutePeers = normalizeMuteIDs(c.MutePeers)
+	c.MuteGroups = normalizeMuteIDs(c.MuteGroups)
 	return c
+}
+
+// normalizeMuteIDs 去空白、去重并限制免打扰条目数；空表归一为 nil。
+func normalizeMuteIDs(in []string) []string {
+	out := make([]string, 0, len(in))
+	seen := make(map[string]bool, len(in))
+	for _, raw := range in {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+		if len(out) == 200 {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // normalizeAliases 去掉空白键值，空表归一为 nil。

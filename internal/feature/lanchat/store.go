@@ -346,6 +346,85 @@ func (s *ChatStore) DeleteMessages(convID string, from, to time.Time) (int, erro
 	})
 	return deleted, err
 }
+// DeleteConversation 从本机删除一个会话及其全部消息（物理删除）。
+//
+// 只动本机的会话、消息与 msgids 索引：群资料、联系人与同步日志保持不变，
+// 群聊被删后仍在联系人列表里，新消息到来时会重新建出会话。
+func (s *ChatStore) DeleteConversation(convID string) error {
+	if !s.Available() {
+		return errNoChatStore
+	}
+	if convID == "" {
+		return nil
+	}
+	return s.db.Update(func(tx *corestore.Tx) error { return deleteConversationTx(tx, convID) })
+}
+
+// ClearConversations 清空本机全部会话与消息：群资料、联系人与同步日志保留。
+func (s *ChatStore) ClearConversations() error {
+	if !s.Available() {
+		return errNoChatStore
+	}
+	return s.db.Update(func(tx *corestore.Tx) error {
+		for _, name := range []string{bucketConvs, bucketMessages, bucketMsgIDs} {
+			bucket := tx.Bucket(name)
+			if bucket == nil {
+				continue
+			}
+			var keys []string
+			if err := bucket.Each(func(key string, _ []byte) error {
+				keys = append(keys, key)
+				return nil
+			}); err != nil {
+				return err
+			}
+			for _, key := range keys {
+				if err := bucket.Delete(key); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
+// deleteConversationTx 在同一事务里删掉会话项、该会话的消息与 msgids 索引。
+func deleteConversationTx(tx *corestore.Tx, convID string) error {
+	messages := tx.Bucket(bucketMessages)
+	ids := tx.Bucket(bucketMsgIDs)
+	convs := tx.Bucket(bucketConvs)
+	type doomedMsg struct{ key, id string }
+	var doomed []doomedMsg
+	if messages != nil {
+		prefix := convID + "|"
+		if err := messages.Each(func(key string, val []byte) error {
+			if !strings.HasPrefix(key, prefix) {
+				return nil
+			}
+			var msg Message
+			_ = json.Unmarshal(val, &msg)
+			doomed = append(doomed, doomedMsg{key: key, id: msg.ID})
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	for _, item := range doomed {
+		if err := messages.Delete(item.key); err != nil {
+			return err
+		}
+		if ids != nil && item.id != "" {
+			if err := ids.Delete(item.id); err != nil {
+				return err
+			}
+		}
+	}
+	if convs != nil {
+		return convs.Delete(convID)
+	}
+	return nil
+}
+
 func (s *ChatStore) Conversations() ([]Conversation, error) {
 	if !s.Available() {
 		return nil, errNoChatStore

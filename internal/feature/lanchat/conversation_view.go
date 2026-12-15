@@ -27,7 +27,7 @@ func (f *Feature) chatNavigation(c ui.C) {
 		status = i18n.Tf("lanchat.header.status", "role", f.roleLabel(snapshot.Role), "n", strconv.Itoa(online))
 		dot = theme.Success
 	}
-	ui.Row(c).FillWidth().Shrink(0).Height(50).PadX(12).Gap(7).Items(ui.Center).Background(theme.Card).Children(func() {
+	ui.Row(c).FillWidth().Shrink(0).Height(chatHeaderHeight).PadX(12).Gap(7).Items(ui.Center).Background(theme.Card).Children(func() {
 		keys := [...]string{"lanchat.tab.chat", "lanchat.tab.contacts", "lanchat.tab.game", "lanchat.tab.settings"}
 		icons := [...]gfx.Icon{kit.IconNavAIChat, kit.IconActionUsers, kit.IconActionDice, kit.IconNavSettings}
 		ui.Tabs(c, &f.tab, []int{tabChat, tabContacts, tabGame, tabSettings}, func(tab int) string {
@@ -46,7 +46,9 @@ func (f *Feature) openContacts() {
 	f.invalidate()
 }
 
-const chatHeaderHeight = 62
+// chatHeaderHeight 是顶部标签栏、会话列表标题行与聊天页头的统一高度：
+// 三者在同一水平带内，左侧「最近会话」与右侧聊天页头的分隔线才能对齐。
+const chatHeaderHeight = 50
 
 func (f *Feature) conversationList(c ui.C) {
 	i18n, theme := f.deps.I18n, c.Theme()
@@ -146,6 +148,9 @@ func (f *Feature) conversationRow(row ui.ListRow, now time.Time) {
 		ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
 			ui.Row(c).FillWidth().Items(ui.Center).Gap(5).Children(func() {
 				ui.Text(c, title).Grow(1).Basis(0).FontSize(13).Bold().Ellipsis().EllipsisTooltip(true)
+				if f.convMuted(conv) {
+					ui.Text(c, i18n.T("lanchat.mute.badge")).FontSize(10).Color(secondary).Shrink(0)
+				}
 				if when := conversationTime(conv.LastAt, now, i18n); when != "" {
 					ui.Text(c, when).FontSize(10).Color(secondary).Shrink(0)
 				}
@@ -165,6 +170,91 @@ func (f *Feature) conversationRow(row ui.ListRow, now time.Time) {
 			})
 		})
 	})
+	if f.chat != nil {
+		ui.ContextMenu(c, row.Element, func(menu *ui.MenuItems) {
+			if menu.Item(i18n.T("lanchat.conv.delete")).Destructive().Clicked() {
+				f.deleteConversation(conv.ID)
+			}
+			menu.Separator()
+			if menu.Item(i18n.T("lanchat.conv.clearAll")).Destructive().Clicked() {
+				f.clearConvOpen = true
+				f.invalidate()
+			}
+		})
+	}
+}
+
+// deleteConversation 删除本机的一个会话及其消息；正在查看它时同步清掉页面状态。
+func (f *Feature) deleteConversation(convID string) {
+	if f.chat == nil || convID == "" {
+		return
+	}
+	if err := f.chat.DeleteConversation(convID); err != nil {
+		f.errText = err.Error()
+		f.invalidate()
+		return
+	}
+	if f.activeConv == convID {
+		f.activeConv = ""
+		f.messages = nil
+		f.replyTo = nil
+		f.resetMention()
+		f.msgSelects = nil
+		f.blessPending, f.blessBursts = nil, nil
+		f.clearPending()
+	}
+	if f.filesOpen && f.filesConv == convID {
+		f.filesOpen = false
+	}
+	if f.searchOpen && f.searchConv == convID {
+		f.searchOpen = false
+	}
+	f.reloadChat()
+	f.invalidate()
+}
+
+// clearRecentConversations 清空本机全部会话与消息（群资料与联系人保留）。
+func (f *Feature) clearRecentConversations() {
+	if f.chat == nil {
+		return
+	}
+	if err := f.chat.ClearConversations(); err != nil {
+		f.errText = err.Error()
+		f.invalidate()
+		return
+	}
+	f.activeConv = ""
+	f.messages = nil
+	f.replyTo = nil
+	f.resetMention()
+	f.msgSelects = nil
+	f.blessPending, f.blessBursts = nil, nil
+	f.clearPending()
+	f.filesOpen = false
+	f.searchOpen = false
+	f.reloadChat()
+	f.invalidate()
+}
+
+// clearConvDialog 是「清空最近聊天记录」的确认弹窗：全清不可恢复，先问一句。
+func (f *Feature) clearConvDialog(c ui.C) {
+	if !f.clearConvOpen {
+		return
+	}
+	i18n := f.deps.I18n
+	ui.Modal(c, &f.clearConvOpen, i18n.T("lanchat.conv.clearAll"), ui.ModalSpec{Width: 420},
+		func() {
+			ui.Text(c, i18n.T("lanchat.conv.clearDesc")).FontSize(12).Muted()
+		},
+		func() {
+			if ui.Button(c, i18n.T("common.cancel")).Ghost().Clicked() {
+				f.clearConvOpen = false
+			}
+			if ui.Button(c, i18n.T("lanchat.conv.clearConfirm")).DestructiveOutline().Clicked() {
+				f.clearConvOpen = false
+				f.clearRecentConversations()
+			}
+		})
 }
 
 // 群头像跟随群设置。只读取进入可见范围的群，刷新会话后再重新查询。

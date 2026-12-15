@@ -194,6 +194,9 @@ type Feature struct {
 	searchList     ui.ListState
 	searchClearArm bool // 清除按钮两段确认：第一段只武装，第二段才真删
 	searchNotice   string
+
+	// 会话右键菜单的「清空最近聊天记录」确认弹窗。
+	clearConvOpen bool
 	// 检索结果行的文本选择：按消息 ID 缓存。行里的文字能选中复制，
 	// 「跳到主列表」改由行尾按钮承担（整行 Hit 会把行内文字排除在选择区外）。
 	searchSelects map[string]*ui.TextSelectionState
@@ -323,6 +326,7 @@ type Feature struct {
 
 	unread           atomic.Int64
 	soundAlert       atomic.Bool
+	mute             atomic.Value // muteConfig：供网络线程做免打扰判断
 	unreadMu         sync.RWMutex
 	unreadChange     func(int)
 	notifyMu         sync.RWMutex
@@ -396,6 +400,10 @@ func (f *Feature) notifyIncoming(msg Message) {
 	}
 	// 群系统提示不打扰：没有发送人，弹通知只会显示一个怪异的名字。
 	if msg.Kind == MsgKindSystem {
+		return
+	}
+	// 消息免打扰：不响提示音、不闪任务栏、不弹系统通知；消息本身照常落库并计未读。
+	if f.messageMuted(msg) {
 		return
 	}
 	if f.soundAlert.Load() {
@@ -551,6 +559,7 @@ func (f *Feature) View(c ui.C) {
 	f.notePickerDialog(c)
 	f.noteViewDialog(c)
 	f.linkConfirmDialog(c)
+	f.clearConvDialog(c)
 	f.groupMembersDialog(c)
 	f.groupSettingsDialog(c)
 	f.botRuleDialog(c)
@@ -598,6 +607,7 @@ func (f *Feature) bootstrap() {
 	f.savedVisibility = cfg.Visibility
 	f.savedDownloadDir = cfg.DownloadDir
 	f.soundAlert.Store(cfg.SoundAlert)
+	f.publishMute()
 	f.autoAcceptText = strconv.Itoa(cfg.AutoAcceptMB)
 	f.imageAutoText = strconv.Itoa(cfg.AutoAcceptImageMB)
 	f.h5PortText = strconv.Itoa(cfg.H5.Port)
@@ -762,6 +772,7 @@ func (f *Feature) applyAndSave(parseAuto bool) {
 		f.nick.Store(f.cfg.Nickname)
 		f.visibility.Store(f.cfg.Visibility)
 		f.soundAlert.Store(f.cfg.SoundAlert)
+		f.publishMute()
 		f.h5PortText = strconv.Itoa(f.cfg.H5.Port)
 		f.applyTransferSettings()
 		f.syncEngine()
@@ -3190,6 +3201,8 @@ func (f *Feature) settingsView(c ui.C) {
 	ui.Scroll(c).FillWidth().FillHeight().Scrollbars().Children(func() {
 		ui.Column(c).FillWidth().Pad(kit.PagePad).Gap(12).Children(func() {
 			f.statusSection(c)
+			ui.Divider(c)
+			f.muteSection(c)
 			ui.Divider(c)
 			f.profileSection(c)
 			ui.Divider(c)

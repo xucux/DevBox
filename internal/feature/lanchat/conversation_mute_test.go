@@ -1,0 +1,348 @@
+package lanchat
+
+import (
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/headless"
+
+	"github.com/xucux/devbox/internal/core"
+	corestore "github.com/xucux/devbox/internal/core/store"
+)
+
+func TestChatHeaderHeightMatchesNavTab(t *testing.T) {
+	if chatHeaderHeight != 50 {
+		t.Fatalf("chatHeaderHeight = %v, want 50 (与顶部标签栏同高)", chatHeaderHeight)
+	}
+}
+
+func TestChatStoreDeleteAndClearConversations(t *testing.T) {
+	store := openTestStore(t, "self")
+	now := time.Now()
+	convA := DirectConvID("self", "peer-a")
+	convB := DirectConvID("self", "peer-b")
+	for _, msg := range []Message{
+		{ID: "a1", ConvID: convA, From: "peer-a", To: "self", Kind: MsgKindText, Text: "a1", TS: now, State: MsgStateReceive},
+		{ID: "a2", ConvID: convA, From: "peer-a", To: "self", Kind: MsgKindText, Text: "a2", TS: now.Add(time.Second), State: MsgStateReceive},
+		{ID: "b1", ConvID: convB, From: "peer-b", To: "self", Kind: MsgKindText, Text: "b1", TS: now.Add(2 * time.Second), State: MsgStateReceive},
+	} {
+		if _, err := store.SaveMessage(msg, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	group := Group{ID: "g1", Name: "保留群", Owner: "self", Members: []string{"self", "peer-a"}}
+	if err := store.SaveGroup(group); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.DeleteConversation(convA); err != nil {
+		t.Fatal(err)
+	}
+	if msgs, err := store.Messages(convA, 10); err != nil || len(msgs) != 0 {
+		t.Fatalf("删除会话后仍能读到消息: %+v, %v", msgs, err)
+	}
+	if _, ok, err := store.MessageByID("a1"); err != nil || ok {
+		t.Fatalf("删除会话后 msgids 索引未清: ok=%v err=%v", ok, err)
+	}
+	convs, err := store.Conversations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	for _, conv := range convs {
+		kept = append(kept, conv.ID)
+	}
+	if len(convs) != 2 || convs[0].ID != convB || convs[1].ID != GroupConvID("g1") {
+		t.Fatalf("删除后会话列表 = %v, %v", kept, err)
+	}
+	if msgs, _ := store.Messages(convB, 10); len(msgs) != 1 {
+		t.Fatalf("误删了其它会话的消息: %+v", msgs)
+	}
+	if _, ok, err := store.Group("g1"); err != nil || !ok {
+		t.Fatalf("删除会话误删了群资料: ok=%v err=%v", ok, err)
+	}
+
+	// 新消息到来会重新建出会话（群聊仍在联系人列表里，私聊重新开聊也靠这条）。
+	if _, err := store.SaveMessage(Message{
+		ID: "a3", ConvID: convA, From: "peer-a", To: "self", Kind: MsgKindText, Text: "回来了",
+		TS: now.Add(3 * time.Second), State: MsgStateReceive,
+	}, true); err != nil {
+		t.Fatal(err)
+	}
+	if convs, _ := store.Conversations(); len(convs) != 3 {
+		t.Fatalf("新消息没有重新建出会话: %+v", convs)
+	}
+
+	if err := store.ClearConversations(); err != nil {
+		t.Fatal(err)
+	}
+	if convs, err := store.Conversations(); err != nil || len(convs) != 0 {
+		t.Fatalf("清空后仍有会话: %+v, %v", convs, err)
+	}
+	if msgs, _ := store.Messages(convB, 10); len(msgs) != 0 {
+		t.Fatalf("清空后仍有消息: %+v", msgs)
+	}
+	if _, ok, err := store.MessageByID("b1"); err != nil || ok {
+		t.Fatalf("清空后 msgids 索引未清: ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := store.Group("g1"); err != nil || !ok {
+		t.Fatalf("清空会话误删了群资料: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestMuteConfigRoundTrip(t *testing.T) {
+	root := t.TempDir()
+	cfg := DefaultConfig()
+	cfg.MuteAll = true
+	cfg.MutePeers = []string{" p1 ", "p1", "", "p2"}
+	cfg.MuteGroups = []string{"g1", "g1", " "}
+	if err := SaveConfig(root, cfg); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadConfig(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !loaded.MuteAll {
+		t.Fatal("全局免打扰未保存")
+	}
+	if len(loaded.MutePeers) != 2 || loaded.MutePeers[0] != "p1" || loaded.MutePeers[1] != "p2" {
+		t.Fatalf("免打扰人名单 = %#v", loaded.MutePeers)
+	}
+	if len(loaded.MuteGroups) != 1 || loaded.MuteGroups[0] != "g1" {
+		t.Fatalf("免打扰群名单 = %#v", loaded.MuteGroups)
+	}
+}
+
+// rightClickConversationTitle 右键左侧会话行标题（取最靠左的那份文字，避开消息区同名的发送人）。
+func rightClickConversationTitle(t *testing.T, session *headless.Session, title string) {
+	t.Helper()
+	var target gfx.Text
+	found := false
+	for _, text := range session.Snapshot().Texts {
+		if text.Value != title {
+			continue
+		}
+		if !found || text.Bounds.X < target.Bounds.X {
+			target, found = text, true
+		}
+	}
+	if !found {
+		t.Skipf("快照里找不到会话标题 %q", title)
+	}
+	if err := session.RightClick(target.Bounds.X+target.Bounds.Width/2, target.Bounds.Y+target.Bounds.Height/2); err != nil {
+		t.Fatalf("右键会话行: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := session.Frame(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestConversationContextMenuDeletesConversation(t *testing.T) {
+	f, session := openChatPage(t, "待删除会话")
+	if !session.HasText("小林") {
+		t.Skip("无头渲染不可用")
+	}
+	convID := f.activeConv
+	rightClickConversationTitle(t, session, "小林")
+	if !session.HasText("删除会话") || !session.HasText("清空最近聊天记录") {
+		t.Fatal("会话右键菜单缺少 删除会话 / 清空最近聊天记录")
+	}
+	if err := session.ClickLabel("删除会话"); err != nil {
+		t.Fatalf("点击删除会话: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := session.Frame(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(f.conversations) != 0 || f.activeConv != "" {
+		t.Fatalf("删除后仍有会话: %+v active=%q", f.conversations, f.activeConv)
+	}
+	if msgs, err := f.chat.Messages(convID, 10); err != nil || len(msgs) != 0 {
+		t.Fatalf("删除后库里仍有消息: %+v, %v", msgs, err)
+	}
+	if !session.HasText(f.deps.I18n.T("lanchat.chat.emptyConversations")) {
+		t.Fatal("删除后列表未显示空态")
+	}
+}
+
+func TestConversationContextMenuClearAllNeedsConfirm(t *testing.T) {
+	f, session := openChatPage(t, "会话一")
+	if !session.HasText("小林") {
+		t.Skip("无头渲染不可用")
+	}
+	conv2 := DirectConvID("self-node", "peer-two")
+	if _, err := f.chat.SaveMessage(Message{
+		ID: "m2", ConvID: conv2, From: "peer-two", FromNick: "阿二", To: "self-node",
+		Kind: MsgKindText, Text: "会话二", TS: time.Now().Add(time.Minute), State: MsgStateReceive,
+	}, true); err != nil {
+		t.Fatal(err)
+	}
+	group := Group{ID: "g1", Name: "保留群", Owner: "self-node", Members: []string{"self-node", "peer-node"}}
+	if err := f.chat.SaveGroup(group); err != nil {
+		t.Fatal(err)
+	}
+	f.reloadChat()
+	for i := 0; i < 3; i++ {
+		if err := session.Frame(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rightClickConversationTitle(t, session, "小林")
+	if err := session.ClickLabel("清空最近聊天记录"); err != nil {
+		t.Fatalf("点击清空最近聊天记录: %v", err)
+	}
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if !f.clearConvOpen {
+		t.Fatal("清空操作应弹出确认框")
+	}
+	if err := session.ClickLabel("确认清空"); err != nil {
+		t.Fatalf("点击确认清空: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := session.Frame(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.clearConvOpen || len(f.conversations) != 0 || f.activeConv != "" {
+		t.Fatalf("清空后状态残留: open=%v convs=%+v active=%q", f.clearConvOpen, f.conversations, f.activeConv)
+	}
+	if msgs, _ := f.chat.Messages(conv2, 10); len(msgs) != 0 {
+		t.Fatalf("清空后仍有消息: %+v", msgs)
+	}
+	if _, ok, err := f.chat.Group("g1"); err != nil || !ok {
+		t.Fatalf("清空误删群资料: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestMuteSuppressesNotificationsButKeepsUnread(t *testing.T) {
+	i18n := mustI18n(t)
+	root := t.TempDir()
+	db, err := corestore.Open(filepath.Join(root, "lanchat.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	f := New(Deps{I18n: i18n, Paths: core.Paths{Root: root}, DB: db})
+	f.loaded = true
+	f.ident = Identity{NodeID: "self"}
+	f.cfg = DefaultConfig()
+	f.cfg.Nickname = "本机"
+	f.chat = NewChatStore(db, "self")
+	var notified []string
+	f.SetNotifier(func(_, _, convID string) { notified = append(notified, convID) })
+	f.windowFocused = func() bool { return false }
+	attention := 0
+	f.requestAttention = func() { attention++ }
+
+	directPeer := DirectConvID("self", "peer")
+	directOther := DirectConvID("self", "other")
+	groupConv := GroupConvID("group1")
+	directMsg := Message{ID: "d1", ConvID: directPeer, From: "peer", FromNick: "小林", To: "self", Kind: MsgKindText, Text: "hi"}
+	otherMsg := Message{ID: "d2", ConvID: directOther, From: "other", FromNick: "老王", To: "self", Kind: MsgKindText, Text: "hi"}
+	groupMsg := Message{ID: "g1", ConvID: groupConv, From: "other", FromNick: "老王", Kind: MsgKindText, Text: "群里"}
+	peerInGroup := Message{ID: "g2", ConvID: groupConv, From: "peer", FromNick: "小林", Kind: MsgKindText, Text: "我也在群里"}
+
+	check := func(name string, msg Message, wantNotify bool) {
+		t.Helper()
+		notified = nil
+		attention = 0
+		f.notifyIncoming(msg)
+		if got := len(notified) > 0; got != wantNotify {
+			t.Fatalf("%s: 通知=%v, 期望 %v", name, got, wantNotify)
+		}
+		if got := attention > 0; got != wantNotify {
+			t.Fatalf("%s: 任务栏闪烁=%v, 期望 %v", name, got, wantNotify)
+		}
+	}
+
+	f.publishMute()
+	check("默认放行私聊", directMsg, true)
+	check("默认放行群聊", groupMsg, true)
+
+	f.cfg.MutePeers = []string{"peer"}
+	f.publishMute()
+	check("指定人私聊", directMsg, false)
+	check("指定人在群里发言", peerInGroup, false)
+	check("其他人私聊", otherMsg, true)
+
+	f.cfg.MutePeers = nil
+	f.cfg.MuteGroups = []string{"group1"}
+	f.publishMute()
+	check("指定群", groupMsg, false)
+	check("指定群不误伤私聊", otherMsg, true)
+
+	f.cfg.MuteAll = true
+	f.publishMute()
+	check("全局免打扰私聊", directMsg, false)
+	check("全局免打扰群聊", groupMsg, false)
+
+	// 免打扰只静音提醒：消息照常落库，未读照常累计。
+	if _, err := f.chat.SaveMessage(directMsg, true); err != nil {
+		t.Fatal(err)
+	}
+	f.notifyIncoming(directMsg)
+	if len(notified) != 0 {
+		t.Fatal("全局免打扰下仍然弹了通知")
+	}
+	convs, err := f.chat.Conversations()
+	if err != nil || len(convs) != 1 || convs[0].Unread != 1 {
+		t.Fatalf("免打扰消息的未读 = %+v, %v", convs, err)
+	}
+}
+
+func TestMuteSettingsSectionRendersAndPersists(t *testing.T) {
+	f, session := openChatPage(t, "你好")
+	if !session.HasText("小林") {
+		t.Skip("无头渲染不可用")
+	}
+	group := Group{ID: "g1", Name: "测试群", Owner: "self-node", Members: []string{"self-node", "peer-node"}}
+	if err := f.chat.SaveGroup(group); err != nil {
+		t.Fatal(err)
+	}
+	f.reloadChat()
+	f.tab = tabSettings
+	for i := 0; i < 3; i++ {
+		if err := session.Frame(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, label := range []string{"消息免打扰", "全局免打扰", "指定人免打扰", "指定群免打扰", "小林", "测试群"} {
+		if !session.HasText(label) {
+			t.Fatalf("设置页缺少文案: %s", label)
+		}
+	}
+
+	f.setMutePeer("peer-node", true)
+	f.setMuteGroup("g1", true)
+	if !f.muteHasPeer("peer-node") || !f.muteHasGroup("g1") {
+		t.Fatalf("免打扰名单未更新: peers=%v groups=%v", f.cfg.MutePeers, f.cfg.MuteGroups)
+	}
+	snap := f.muteSnapshot()
+	if !snap.peers["peer-node"] || !snap.groups["g1"] {
+		t.Fatalf("运行时免打扰快照未刷新: %+v", snap)
+	}
+	loaded, err := LoadConfig(f.deps.Paths.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.MutePeers) != 1 || loaded.MutePeers[0] != "peer-node" {
+		t.Fatalf("落盘的免打扰人名单 = %#v", loaded.MutePeers)
+	}
+	if len(loaded.MuteGroups) != 1 || loaded.MuteGroups[0] != "g1" {
+		t.Fatalf("落盘的免打扰群名单 = %#v", loaded.MuteGroups)
+	}
+
+	f.setMutePeer("peer-node", false)
+	f.setMuteGroup("g1", false)
+	if len(f.cfg.MutePeers) != 0 || len(f.cfg.MuteGroups) != 0 || f.muteHasPeer("peer-node") || f.muteHasGroup("g1") {
+		t.Fatalf("取消免打扰失败: peers=%v groups=%v", f.cfg.MutePeers, f.cfg.MuteGroups)
+	}
+}
