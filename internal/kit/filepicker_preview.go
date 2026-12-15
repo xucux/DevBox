@@ -10,7 +10,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/vivaui/viva/gfx"
@@ -23,8 +25,8 @@ const (
 	pickerPreviewBytes  = 256 << 10
 	pickerPreviewLines  = 4000
 	pickerPreviewPixels = 1_200_000
-	pickerPreviewWidth  = 380
-	pickerPreviewHeight = 330
+	pickerPreviewWidth  = 240
+	pickerPreviewHeight = 240
 )
 
 var (
@@ -37,6 +39,11 @@ type pickerPreview struct {
 	Open     bool
 	Seq      int
 	Name     string
+	Path     string
+	Size     int64
+	ModTime  time.Time
+	Width    int
+	Height   int
 	Loading  bool
 	Bitmap   *gfx.Bitmap
 	View     *textview.View
@@ -50,11 +57,14 @@ func (p *filePickerState) openPreview(entry pickerEntry) {
 	p.mu.Lock()
 	p.previewSeq++
 	seq := p.previewSeq
-	p.preview = pickerPreview{Open: true, Seq: seq, Name: entry.Name, Loading: true}
+	p.preview = pickerPreview{
+		Open: true, Seq: seq, Name: entry.Name, Path: entry.Path,
+		Size: entry.Size, ModTime: entry.ModTime, Loading: true,
+	}
 	labels := p.labels
 	p.mu.Unlock()
 	p.invalidatePicker()
-	go p.loadPreview(seq, entry.Path, labels)
+	go p.loadPreview(seq, entry, labels)
 }
 
 func (p *filePickerState) closePreview() {
@@ -64,10 +74,17 @@ func (p *filePickerState) closePreview() {
 	p.invalidatePicker()
 }
 
-func (p *filePickerState) loadPreview(seq int, path string, labels FilePickerLabels) {
-	preview := pickerPreview{Open: true, Seq: seq, Name: filepath.Base(path)}
+func (p *filePickerState) loadPreview(seq int, entry pickerEntry, labels FilePickerLabels) {
+	path := entry.Path
+	preview := pickerPreview{
+		Open: true, Seq: seq, Name: entry.Name, Path: path,
+		Size: entry.Size, ModTime: entry.ModTime,
+	}
 	if pickerImageExt(path) {
 		preview.Bitmap = decodePickerBitmap(path)
+		if preview.Bitmap != nil {
+			preview.Width, preview.Height = preview.Bitmap.Width, preview.Bitmap.Height
+		}
 	}
 	if preview.Bitmap == nil {
 		lines, truncated, err := readPickerText(path)
@@ -136,7 +153,47 @@ func (p *filePickerState) previewPane(c ui.C, preview pickerPreview, labels File
 				Revision:   preview.Revision,
 			}).FillWidth().Grow(1)
 		}
+		// 详细信息：类型、尺寸、大小、修改时间。
+		if preview.Path != "" && !preview.Loading {
+			ui.Divider(c)
+			ui.Text(c, labels.Details).FontSize(10.5).Bold().Muted()
+			p.detailRow(c, labels.Type, pickerKindLabel(preview.Path, labels))
+			if preview.Width > 0 && preview.Height > 0 {
+				p.detailRow(c, labels.Dimensions, strconv.Itoa(preview.Width)+" × "+strconv.Itoa(preview.Height))
+			}
+			if preview.Size > 0 {
+				p.detailRow(c, labels.Size, humanPickerSize(preview.Size))
+			}
+			if !preview.ModTime.IsZero() {
+				p.detailRow(c, labels.Modified, pickerTime(preview.ModTime))
+			}
+		}
 	})
+}
+
+// detailRow 是详细信息里的一行「标签 —— 值」。
+func (p *filePickerState) detailRow(c ui.C, label, value string) {
+	ui.Row(c).FillWidth().Items(ui.Center).Gap(6).Children(func() {
+		ui.Text(c, label).FontSize(11).Muted().Shrink(0)
+		ui.Text(c, value).FontSize(11).Ellipsis().Grow(1)
+	})
+}
+
+// pickerKindLabel 按扩展名给出人类可读的类型名。
+func pickerKindLabel(path string, labels FilePickerLabels) string {
+	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(path), "."))
+	switch ext {
+	case "png":
+		return "PNG " + labels.Pictures
+	case "jpg", "jpeg":
+		return "JPEG " + labels.Pictures
+	case "gif":
+		return "GIF " + labels.Pictures
+	}
+	if ext == "" {
+		return labels.Type
+	}
+	return strings.ToUpper(ext)
 }
 
 func pickerImageExt(path string) bool {

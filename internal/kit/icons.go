@@ -539,6 +539,8 @@ var (
 	)...)
 	// IconChevronRight 展开/收起：右尖角。
 	IconChevronRight = icon(poly(false, 9, 6, 15, 12, 9, 18)...)
+	// IconChevronLeft 返回：左尖角。
+	IconChevronLeft = icon(poly(false, 15, 6, 9, 12, 15, 18)...)
 	// IconChevronDown 展开/收起：下尖角。
 	IconChevronDown = icon(poly(false, 6, 9, 12, 15, 18, 9)...)
 	// IconActionFolderOpen 打开的文件夹。

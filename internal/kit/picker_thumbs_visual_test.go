@@ -71,6 +71,13 @@ func TestImagePickerThumbRail(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	// 缩略图轨道开关只在列表视图出现：先切到列表，再打开轨道。
+	if err := session.ClickLabel("列表"); err != nil {
+		t.Fatalf("点不到列表视图切换: %v", err)
+	}
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
 	if err := session.ClickLabel("缩略图"); err != nil {
 		t.Fatalf("点不到缩略图开关: %v", err)
 	}

@@ -103,6 +103,26 @@ func Boot(o Options) error {
 		PreviewTruncated:   i18n.T("filepicker.previewTruncated"),
 		Thumbnails:         i18n.T("filepicker.thumbnails"),
 		ThumbnailsInline:   i18n.T("filepicker.thumbnailsInline"),
+
+		Back:       i18n.T("filepicker.back"),
+		Forward:    i18n.T("filepicker.forward"),
+		Documents:  i18n.T("filepicker.documents"),
+		Pictures:   i18n.T("filepicker.pictures"),
+		Filter:     i18n.T("filepicker.filter"),
+		All:        i18n.T("filepicker.all"),
+		Docs:       i18n.T("filepicker.docs"),
+		Code:       i18n.T("filepicker.code"),
+		Grid:       i18n.T("filepicker.grid"),
+		List:       i18n.T("filepicker.list"),
+		Name:       i18n.T("filepicker.name"),
+		Modified:   i18n.T("filepicker.modified"),
+		Size:       i18n.T("filepicker.size"),
+		Type:       i18n.T("filepicker.type"),
+		Details:    i18n.T("filepicker.details"),
+		Dimensions: i18n.T("filepicker.dimensions"),
+		OpenMany:   i18n.T("filepicker.openMany"),
+		Remove:     i18n.T("filepicker.remove"),
+		Count:      i18n.T("filepicker.count"),
 	})
 	// 图片选择器是独立组件：只覆盖标题/空态/拒绝提示，其余沿用文件选择器文案。
 	kit.SetImagePickerLabels(

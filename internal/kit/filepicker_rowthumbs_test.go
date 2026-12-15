@@ -44,6 +44,10 @@ func TestPickerRowThumbsDecodeAndToggle(t *testing.T) {
 	}()
 
 	waitImageEntries(t, 2)
+	// 网格视图默认开启、同样需要缩略图；本用例只验证轨道 / 行内两个开关的联动，
+	// 先切到列表视图，避免网格让 wantThumbnails 恒为真。
+	imagePicker.setGrid(false)
+	defer imagePicker.setGrid(true)
 	if !imagePicker.rowThumbsOn() {
 		t.Fatal("行内小图应默认打开")
 	}

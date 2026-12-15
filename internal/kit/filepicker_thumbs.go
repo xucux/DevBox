@@ -36,11 +36,11 @@ func (p *filePickerState) rowThumbsOn() bool {
 	return p.rowThumbs
 }
 
-// wantThumbnails 报告当前是否有任何一处需要缩略图（轨道或行内）。
+// wantThumbnails 报告当前是否有任何一处需要缩略图（轨道、行内或网格）。
 func (p *filePickerState) wantThumbnails() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.thumbs || (p.imageOnly && p.rowThumbs)
+	return p.thumbs || (p.imageOnly && (p.rowThumbs || p.grid))
 }
 
 // hasThumbs 报告缓存里是否已经有解码结果，避免开关来回按就重解码整目录。
@@ -54,7 +54,7 @@ func (p *filePickerState) hasThumbs() bool {
 func (p *filePickerState) toggleThumbs(entries []pickerEntry) {
 	p.mu.Lock()
 	p.thumbs = !p.thumbs
-	need := p.thumbs || (p.imageOnly && p.rowThumbs)
+	need := p.thumbs || (p.imageOnly && (p.rowThumbs || p.grid))
 	if !need {
 		p.thumbSeq++
 	}
@@ -121,7 +121,7 @@ func (p *filePickerState) loadThumbs(entries []pickerEntry, seq int) {
 		}
 		count++
 		p.mu.Lock()
-		stale := p.thumbSeq != seq || !(p.thumbs || (p.imageOnly && p.rowThumbs))
+		stale := p.thumbSeq != seq || !(p.thumbs || (p.imageOnly && (p.rowThumbs || p.grid)))
 		p.mu.Unlock()
 		if stale {
 			return

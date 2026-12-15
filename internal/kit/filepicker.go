@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
@@ -19,6 +20,11 @@ import (
 // image/gif 注册）：选择器列出来的文件必须能被头像、图片 Base64、图片编辑
 // 三处消费方成功解码，不能为了“看起来支持”把 bmp/webp 写进来。
 var ImagePatterns = []string{"*.png", "*.jpg", "*.jpeg", "*.gif"}
+
+const (
+	// pickerSidebarWidth 是左侧快速访问栏宽度。
+	pickerSidebarWidth = 128
+)
 
 // IsImagePath 报告文件名/路径是否属于受支持的图片类型。
 func IsImagePath(path string) bool {
@@ -86,13 +92,35 @@ type FilePickerLabels struct {
 	Thumbnails string
 	// ThumbnailsInline 是图片选择器「文件名左侧小图」的开关，与轨道互不影响。
 	ThumbnailsInline string
+
+	// 三栏布局与筛选相关文案。
+	Back       string
+	Forward    string
+	Documents  string
+	Pictures   string
+	Filter     string
+	All        string
+	Docs       string
+	Code       string
+	Grid       string
+	List       string
+	Name       string
+	Modified   string
+	Size       string
+	Type       string
+	Details    string
+	Dimensions string
+	OpenMany   string
+	Remove     string
+	Count      string
 }
 
 type pickerEntry struct {
-	Name string
-	Path string
-	Dir  bool
-	Size int64
+	Name    string
+	Path    string
+	Dir     bool
+	Size    int64
+	ModTime time.Time
 }
 
 type filePickerState struct {
@@ -110,6 +138,8 @@ type filePickerState struct {
 	entries    []pickerEntry
 	selected   int
 	picked     map[string]bool
+	// pickOrder 记录多选的先后顺序：编号徽标、底部芯片与 OnPickMany 都按它排。
+	pickOrder  []string
 	preview    pickerPreview
 	previewSeq int
 	notice     string
@@ -118,6 +148,14 @@ type filePickerState struct {
 	list       ui.ListState
 	labels     FilePickerLabels
 	invalidate func()
+
+	// 导航与筛选：后退/前进历史栈、当前文件夹过滤、类型快筛与网格视图。
+	history    []string
+	historyIdx int
+	filter     string
+	typeFilter string
+	grid       bool
+	gridList   ui.ListState
 
 	// 缩略图轨道：开关、缓存与代次。代次用于丢弃「切目录前发出的后台解码」。
 	thumbs    bool
@@ -136,11 +174,30 @@ func defaultPickerLabels() FilePickerLabels {
 		Downloads: "下载", Computer: "此电脑", Open: "打开", Cancel: "取消",
 		Empty: "没有可选文件", Loading: "读取中…", Error: "读取失败",
 		EmptyImages: "没有可选图片", NotImage: "只能选择图片文件",
-		Preview: "预览", ClosePreview: "关闭预览", Selected: "已选 %d 个",
-		MaxReached: "最多只能选择 %d 个文件/图片", PreviewFailed: "无法预览该文件",
-		PreviewUnsupported: "该类型不支持预览", PreviewTruncated: "文件较大，仅显示前 %d KB",
+		Preview: "预览", ClosePreview: "关闭预览", Selected: "已选 {n} 个",
+		MaxReached: "最多只能选择 {n} 个文件/图片", PreviewFailed: "无法预览该文件",
+		PreviewUnsupported: "该类型不支持预览", PreviewTruncated: "文件较大，仅显示前 {n} KB",
 		Thumbnails:       "缩略图",
 		ThumbnailsInline: "行内缩略图",
+		Back:             "后退",
+		Forward:          "前进",
+		Documents:        "文档",
+		Pictures:         "图片",
+		Filter:           "筛选当前文件夹",
+		All:              "全部",
+		Docs:             "文档",
+		Code:             "代码",
+		Grid:             "网格",
+		List:             "列表",
+		Name:             "名称",
+		Modified:         "修改时间",
+		Size:             "大小",
+		Type:             "类型",
+		Details:          "详细信息",
+		Dimensions:       "尺寸",
+		OpenMany:         "打开 {n} 个",
+		Remove:           "移除",
+		Count:            "{n} 项",
 	}
 }
 
@@ -148,13 +205,15 @@ func defaultPickerLabels() FilePickerLabels {
 var (
 	filePicker = &filePickerState{
 		selected: -1, picked: map[string]bool{}, labels: defaultPickerLabels(),
-		rowThumbs: true,
+		rowThumbs: true, typeFilter: "all",
 	}
 	imagePicker = &filePickerState{
 		selected:   -1,
 		picked:     map[string]bool{},
 		imageOnly:  true,
 		rowThumbs:  true,
+		grid:       true,
+		typeFilter: "all",
 		labels: func() FilePickerLabels {
 			labels := defaultPickerLabels()
 			labels.Title = "选择图片"
@@ -218,9 +277,16 @@ func openPicker(p *filePickerState, title string, patterns []string, initialDir 
 	p.maxCount = maxCount
 	p.selected = -1
 	p.picked = map[string]bool{}
+	p.pickOrder = nil
 	p.preview = pickerPreview{}
 	p.notice = ""
 	p.err = ""
+	p.filter = ""
+	if !p.imageOnly {
+		p.typeFilter = "all"
+	}
+	p.history = nil
+	p.historyIdx = -1
 	dir := initialDir
 	if dir == "" {
 		dir = p.lastDir
@@ -229,6 +295,8 @@ func openPicker(p *filePickerState, title string, patterns []string, initialDir 
 		dir = defaultPickerDir()
 	}
 	p.dir = dir
+	p.history = []string{dir}
+	p.historyIdx = 0
 	p.loading = true
 	p.entries = nil
 	p.mu.Unlock()
@@ -240,6 +308,11 @@ func FilePickerModal(c ui.C) { filePickerModal(c, filePicker) }
 
 // ImagePickerModal 是独立的图片选择器弹窗，与文件选择器互斥使用。
 func ImagePickerModal(c ui.C) { filePickerModal(c, imagePicker) }
+
+type pickerView struct {
+	idx   int
+	entry pickerEntry
+}
 
 func filePickerModal(c ui.C, p *filePickerState) {
 	if !p.open {
@@ -264,65 +337,93 @@ func filePickerModal(c ui.C, p *filePickerState) {
 			picked[path] = true
 		}
 	}
+	order := make(map[string]int, len(p.pickOrder))
+	pickOrder := make([]string, 0, len(p.pickOrder))
+	for _, path := range p.pickOrder {
+		if picked[path] {
+			order[path] = len(pickOrder) + 1
+			pickOrder = append(pickOrder, path)
+		}
+	}
 	preview := p.preview
 	notice := p.notice
+	typeFilter := p.typeFilter
+	grid := p.grid
+	canBack := p.historyIdx > 0
+	canForward := p.historyIdx >= 0 && p.historyIdx+1 < len(p.history)
 	p.mu.Unlock()
+	if typeFilter == "" {
+		typeFilter = "all"
+	}
 
 	ui.Modal(c, &p.open, title, ui.ModalSpec{Width: 860, Height: 540},
 		func() {
 			ui.Column(c).FillWidth().FillHeight().Gap(8).Children(func() {
-				ui.Row(c).FillWidth().Items(ui.Center).Gap(6).Children(func() {
-					if ui.Button(c, labels.Up).Ghost().Small().Clicked() {
+				// 工具栏：导航按钮 + 面包屑 + 当前文件夹筛选框。
+				ui.Row(c).FillWidth().Items(ui.Center).Gap(4).Children(func() {
+					backBtn := ui.Button(c, labels.Back).Icon(IconChevronLeft).
+						Ghost().IconOnly().Tooltip(labels.Back).Disabled(!canBack)
+					if backBtn.Clicked() {
+						p.goHistory(-1)
+					}
+					fwdBtn := ui.Button(c, labels.Forward).Icon(IconChevronRight).
+						Ghost().IconOnly().Tooltip(labels.Forward).Disabled(!canForward)
+					if fwdBtn.Clicked() {
+						p.goHistory(1)
+					}
+					upBtn := ui.Button(c, labels.Up).Icon(IconActionUp).
+						Ghost().IconOnly().Tooltip(labels.Up)
+					if upBtn.Clicked() {
 						p.navigateParent()
 					}
-					if ui.Button(c, labels.Home).Ghost().Small().Clicked() {
-						p.navigate(defaultPickerDir())
-					}
-					if ui.Button(c, labels.Desktop).Ghost().Small().Clicked() {
-						p.navigate(homeSub("Desktop"))
-					}
-					if ui.Button(c, labels.Downloads).Ghost().Small().Clicked() {
-						p.navigate(homeSub("Downloads"))
-					}
-					if ui.Button(c, labels.Computer).Ghost().Small().Clicked() {
-						p.navigate("")
+					p.crumbsView(c, dir, labels)
+					ui.Spacer(c)
+					ui.TextField(c, &p.filter, labels.Filter, labels.Filter).
+						Icon(IconActionSearch).Width(170)
+				})
+
+				// 第二行：文件选择器给类型快筛，图片选择器给网格/列表切换。
+				items := p.filteredEntries(entries, p.filter, typeFilter)
+				ui.Row(c).FillWidth().Items(ui.Center).Gap(6).Children(func() {
+					if imageOnly {
+						p.viewToggle(c, grid, labels)
+						if !grid {
+							railLabel := labels.Thumbnails
+							railBtn := ui.Button(c, railLabel).Icon(IconToolImage).
+								Ghost().IconOnly().Tooltip(railLabel)
+							if p.thumbsOn() {
+								railBtn = railBtn.Secondary()
+							}
+							if railBtn.Clicked() {
+								p.toggleThumbs(entries)
+							}
+							inlineLabel := labels.ThumbnailsInline
+							inlineBtn := ui.Button(c, inlineLabel).Icon(IconActionImage).
+								Ghost().IconOnly().Tooltip(inlineLabel)
+							if p.rowThumbsOn() {
+								inlineBtn = inlineBtn.Secondary()
+							}
+							if inlineBtn.Clicked() {
+								p.toggleRowThumbs(entries)
+							}
+						}
+					} else {
+						for _, option := range []struct{ value, label string }{
+							{"all", labels.All}, {"image", labels.Pictures}, {"doc", labels.Docs}, {"code", labels.Code},
+						} {
+							p.typeChip(c, option.value, option.label, typeFilter == option.value)
+						}
 					}
 					ui.Spacer(c)
-					// 两个缩略图开关只对图片选择器有意义，且互不影响：
-					// 「轨道」是左侧整目录一列，「行内」是每行文件名左边的小图。
-					if imageOnly {
-						railLabel := labels.Thumbnails
-						railBtn := ui.Button(c, railLabel).Icon(IconToolImage).
-							Ghost().IconOnly().Tooltip(railLabel)
-						if p.thumbsOn() {
-							railBtn = railBtn.Secondary()
-						}
-						if railBtn.Clicked() {
-							p.toggleThumbs(entries)
-						}
-						inlineLabel := labels.ThumbnailsInline
-						inlineBtn := ui.Button(c, inlineLabel).Icon(IconActionImage).
-							Ghost().IconOnly().Tooltip(inlineLabel)
-						if p.rowThumbsOn() {
-							inlineBtn = inlineBtn.Secondary()
-						}
-						if inlineBtn.Clicked() {
-							p.toggleRowThumbs(entries)
-						}
+					if multiple && len(picked) > 0 {
+						ui.Text(c, pickerFormat(labels.Selected, len(picked))).FontSize(11).Muted()
 					}
+					ui.Text(c, pickerFormat(labels.Count, len(items))).FontSize(11).Muted()
 				})
-				ui.Text(c, pickerDirLabel(dir, labels)).FontSize(11).Muted().Ellipsis()
-				if multiple && len(picked) > 0 {
-					ui.Text(c, pickerFormat(labels.Selected, len(picked))).FontSize(11).Muted()
-				}
 
-				ui.Row(c).Grow(1).FillWidth().FillHeight().Children(func() {
-					// 左侧缩略图轨道：一眼看清这一目录里都是些什么图，
-					// 不用挨个点「预览」；开关在工具栏，默认关（列表模式更省内存）。
-					if imageOnly && p.thumbsOn() {
-						p.thumbRail(c, entries, selected, picked, labels)
-						ui.Divider(c)
-					}
+				ui.Row(c).Grow(1).FillWidth().FillHeight().Gap(8).Children(func() {
+					p.sidebar(c, dir, labels)
+					ui.Divider(c)
 					ui.Column(c).Grow(1).FillHeight().Children(func() {
 						if loading {
 							ui.Text(c, labels.Loading).FontSize(11).Muted()
@@ -333,7 +434,7 @@ func filePickerModal(c ui.C, p *filePickerState) {
 						if notice != "" {
 							ui.Text(c, notice).FontSize(11).Muted()
 						}
-						if len(entries) == 0 && !loading {
+						if len(items) == 0 && !loading {
 							emptyText := labels.Empty
 							if imageOnly && strings.TrimSpace(labels.EmptyImages) != "" {
 								emptyText = labels.EmptyImages
@@ -341,62 +442,19 @@ func filePickerModal(c ui.C, p *filePickerState) {
 							ui.Text(c, emptyText).FontSize(11).Muted()
 							return
 						}
-						ui.List(c, &p.list, len(entries), func(row ui.ListRow) {
-							if row.Index < 0 || row.Index >= len(entries) {
-								return
-							}
-							entry := entries[row.Index]
-							row.Element.PadX(4).FillWidth()
-							row.Element.Children(func() {
-								cc := row.C
-								rowBox := ui.Row(cc).FillWidth().PadX(8).PadY(6).Radius(5).Gap(6).Items(ui.Center).
-									Hit(ui.ID(cc), entry.Name).Hover(ui.Look{}.Background(c.Theme().Hover))
-								if row.Index == selected || picked[entry.Path] {
-									rowBox = rowBox.Background(c.Theme().Secondary)
-								}
-								if rowBox.Clicked() {
-									if entry.Dir {
-										p.navigate(entry.Path)
-										return
-									}
-									if multiple {
-										p.toggleEntry(row.Index)
-									} else {
-										p.selectEntry(row.Index)
-									}
-								}
-							rowBox.Children(func() {
-								// 多选才给勾选框：单选模式下它只会误导「还能多选」。
-								// 勾选框不单独挂 Hit，点它等于点整行（行为与焦点链都不变）。
-								if multiple && !entry.Dir {
-									pickerCheckbox(cc, picked[entry.Path], c.Theme())
-								}
-								// 图片选择器：文件名左侧的小图，未解码完成时先用图标占位。
-								if imageOnly && p.rowThumbsOn() && !entry.Dir && IsImagePath(entry.Name) {
-									pickerRowThumb(cc, p.thumbFor(entry.Path), c.Theme())
-								}
-								name := entry.Name
-								if entry.Dir {
-									name = "📁 " + name
-								}
-								ui.Text(cc, name).FontSize(12).Grow(1).Ellipsis()
-									if !entry.Dir {
-										if ui.Button(cc, labels.Preview).Icon(IconActionPreview).
-											Ghost().IconOnly().Tooltip(labels.Preview).Clicked() {
-											p.openPreview(entry)
-										}
-										ui.Text(cc, humanPickerSize(entry.Size)).FontSize(10).Muted()
-									}
-								})
-								if !entry.Dir {
-									ui.ContextMenu(c, rowBox, func(menu *ui.MenuItems) {
-										if menu.Item(labels.Preview).Clicked() {
-											p.openPreview(entry)
-										}
-									})
-								}
+						if imageOnly && grid {
+							p.gridView(c, items, selected, picked, order, labels, multiple)
+							return
+						}
+						if imageOnly && p.thumbsOn() {
+							ui.Row(c).Grow(1).FillWidth().FillHeight().Children(func() {
+								p.thumbRail(c, entries, selected, picked, labels)
+								ui.Divider(c)
+								p.listView(c, items, selected, picked, labels, multiple, imageOnly)
 							})
-						}).Grow(1).FillWidth()
+							return
+						}
+						p.listView(c, items, selected, picked, labels, multiple, imageOnly)
 					})
 					if preview.Open {
 						ui.Divider(c)
@@ -420,6 +478,17 @@ func filePickerModal(c ui.C, p *filePickerState) {
 				}
 				p.mu.Unlock()
 				if multiple {
+					shown := 0
+					for _, path := range pickOrder {
+						if shown >= 3 {
+							break
+						}
+						shown++
+						p.pickChip(c, path, labels)
+					}
+					if selectedCount > 3 {
+						ui.Text(c, "+"+strconv.Itoa(selectedCount-3)).FontSize(11).Muted()
+					}
 					ui.Text(c, pickerFormat(labels.Selected, selectedCount)).FontSize(10).Muted().Grow(1).Ellipsis()
 				} else {
 					ui.Text(c, selectedPath).FontSize(10).Muted().Grow(1).Ellipsis()
@@ -428,8 +497,11 @@ func filePickerModal(c ui.C, p *filePickerState) {
 				if !multiple {
 					canOpen = selectedPath != ""
 				}
-				open := ui.Button(c, labels.Open).Outline().Disabled(!canOpen)
-				if open.Clicked() {
+				openLabel := labels.Open
+				if multiple && selectedCount > 0 {
+					openLabel = pickerFormat(labels.OpenMany, selectedCount)
+				}
+				if ui.Button(c, openLabel).Outline().Disabled(!canOpen).Clicked() {
 					p.confirm()
 				}
 				if ui.Button(c, labels.Cancel).Ghost().Clicked() {
@@ -437,6 +509,223 @@ func filePickerModal(c ui.C, p *filePickerState) {
 				}
 			})
 		})
+}
+
+// sidebar 是左侧快速访问与磁盘列表。
+func (p *filePickerState) sidebar(c ui.C, dir string, labels FilePickerLabels) {
+	theme := c.Theme()
+	ui.Column(c).Width(pickerSidebarWidth).FillHeight().Gap(2).Pad(4).
+		Background(theme.Muted).Children(func() {
+		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
+			ui.Column(c).FillWidth().Gap(2).Children(func() {
+				quick := []struct {
+					key, label string
+					icon       gfx.Icon
+					path       string
+				}{
+					{"home", labels.Home, IconActionFolderOpen, defaultPickerDir()},
+					{"desktop", labels.Desktop, IconActionFolder, homeSub("Desktop")},
+					{"downloads", labels.Downloads, IconActionDown, homeSub("Downloads")},
+					{"documents", labels.Documents, IconActionFile, homeSub("Documents")},
+					{"pictures", labels.Pictures, IconActionImage, homeSub("Pictures")},
+				}
+				for _, item := range quick {
+					p.sideItem(c, item.key, item.label, item.icon, item.path, dir)
+				}
+				ui.Text(c, labels.Computer).FontSize(10).Muted().PadX(6).PadTop(8).PadBottom(2)
+				p.sideItem(c, "computer", labels.Computer, IconActionFolder, "", dir)
+				for _, drive := range rootEntries() {
+					p.sideItem(c, "drive."+drive.Path, drive.Name, IconActionFolder, drive.Path, dir)
+				}
+			})
+		})
+	})
+}
+
+func (p *filePickerState) sideItem(c ui.C, key, label string, icon gfx.Icon, target, current string) {
+	theme := c.Theme()
+	cc := c.Key("picker.side." + key)
+	row := ui.Row(cc).FillWidth().PadX(6).PadY(5).Radius(5).Gap(6).Items(ui.Center).
+		Hit(ui.ID(cc), label).Hover(ui.Look{}.Background(theme.Hover))
+	if current == target {
+		row = row.Background(theme.Secondary)
+	}
+	if row.Clicked() {
+		p.navigate(target)
+	}
+	row.Children(func() {
+		ui.Icon(cc, icon).Size(14, 14).Color(theme.MutedForeground)
+		ui.Text(cc, label).FontSize(12).Ellipsis().Grow(1)
+	})
+}
+
+// crumbsView 声明面包屑路径：逐级可点击回跳，末段粗体。
+func (p *filePickerState) crumbsView(c ui.C, dir string, labels FilePickerLabels) {
+	theme := c.Theme()
+	crumbs, truncated := pickerCrumbs(dir, labels)
+	ui.Row(c).Grow(1).Gap(2).Items(ui.Center).Children(func() {
+		if truncated {
+			ui.Text(c, "…").FontSize(12).Muted()
+		}
+		for idx, crumb := range crumbs {
+			if idx > 0 {
+				ui.Icon(c, IconChevronRight).Size(12, 12).Color(theme.MutedForeground)
+			}
+			if crumb.Last {
+				ui.Text(c, crumb.Label).FontSize(12).Bold().Ellipsis()
+				continue
+			}
+			cc := c.Key("picker.crumb." + strconv.Itoa(idx))
+			btn := ui.Row(cc).PadX(4).PadY(3).Radius(5).
+				Hit(ui.ID(cc), crumb.Label).Hover(ui.Look{}.Background(theme.Hover))
+			if btn.Clicked() {
+				p.navigate(crumb.Path)
+			}
+			btn.Children(func() {
+				ui.Text(cc, crumb.Label).FontSize(12).Muted().Ellipsis()
+			})
+		}
+	})
+}
+
+func (p *filePickerState) typeChip(c ui.C, value, label string, active bool) {
+	theme := c.Theme()
+	cc := c.Key("picker.type." + value)
+	chip := ui.Row(cc).PadX(10).PadY(4).Radius(12).Items(ui.Center).
+		Hit(ui.ID(cc), label).Hover(ui.Look{}.Background(theme.Hover))
+	if active {
+		chip = chip.Background(theme.Primary)
+	} else {
+		chip = chip.Background(theme.Card).Border(1, theme.Border)
+	}
+	if chip.Clicked() {
+		p.mu.Lock()
+		p.typeFilter = value
+		p.mu.Unlock()
+		p.invalidatePicker()
+	}
+	chip.Children(func() {
+		color := theme.Foreground
+		if active {
+			color = theme.PrimaryForeground
+		}
+		ui.Text(cc, label).FontSize(11).Color(color)
+	})
+}
+
+// viewToggle 是图片选择器的「网格 / 列表」分段控件。
+func (p *filePickerState) viewToggle(c ui.C, grid bool, labels FilePickerLabels) {
+	theme := c.Theme()
+	ui.Row(c).Pad(2).Radius(8).Background(theme.Card).Border(1, theme.Border).
+		Gap(2).Items(ui.Center).Children(func() {
+		for _, option := range []struct {
+			key, label string
+			on         bool
+		}{
+			{"grid", labels.Grid, grid},
+			{"list", labels.List, !grid},
+		} {
+			cc := c.Key("picker.view." + option.key)
+			chip := ui.Row(cc).PadX(10).PadY(3).Radius(6).Items(ui.Center).
+				Hit(ui.ID(cc), option.label).Hover(ui.Look{}.Background(theme.Hover))
+			if option.on {
+				chip = chip.Background(theme.Primary)
+			}
+			if chip.Clicked() && !option.on {
+				p.setGrid(option.key == "grid")
+			}
+			chip.Children(func() {
+				color := theme.Foreground
+				if option.on {
+					color = theme.PrimaryForeground
+				}
+				ui.Text(cc, option.label).FontSize(11).Color(color)
+			})
+		}
+	})
+}
+
+// pickChip 是底部已选文件芯片：文件名 + 单个移除按钮。
+func (p *filePickerState) pickChip(c ui.C, path string, labels FilePickerLabels) {
+	theme := c.Theme()
+	name := filepath.Base(path)
+	cc := c.Key("picker.chip." + path)
+	ui.Row(cc).MaxWidth(150).Gap(4).PadX(8).PadY(3).Radius(10).Items(ui.Center).
+		Background(theme.Secondary).Border(1, theme.Border).Children(func() {
+		ui.Text(cc, name).FontSize(11).Ellipsis().Shrink(1)
+		rm := ui.Row(cc).Size(14, 14).Radius(4).Center().
+			Hit(ui.ID(cc), labels.Remove+" "+name).Hover(ui.Look{}.Background(theme.Hover))
+		if rm.Clicked() {
+			p.removePicked(path)
+		}
+		rm.Children(func() {
+			ui.Icon(cc, IconActionClose).Size(10, 10).Color(theme.MutedForeground)
+		})
+	})
+}
+
+func (p *filePickerState) listView(c ui.C, items []pickerView, selected int, picked map[string]bool, labels FilePickerLabels, multiple, imageOnly bool) {
+	theme := c.Theme()
+	ui.List(c, &p.list, len(items), func(row ui.ListRow) {
+		if row.Index < 0 || row.Index >= len(items) {
+			return
+		}
+		item := items[row.Index]
+		entry := item.entry
+		row.Element.PadX(4).FillWidth()
+		row.Element.Children(func() {
+			cc := row.C
+			rowBox := ui.Row(cc).FillWidth().PadX(8).PadY(6).Radius(5).Gap(6).Items(ui.Center).
+				Hit(ui.ID(cc), entry.Name).Hover(ui.Look{}.Background(theme.Hover))
+			if item.idx == selected || picked[entry.Path] {
+				rowBox = rowBox.Background(theme.Secondary)
+			}
+			if rowBox.Clicked() {
+				if entry.Dir {
+					p.navigate(entry.Path)
+					return
+				}
+				if multiple {
+					p.toggleEntry(item.idx)
+				} else {
+					p.selectEntry(item.idx)
+					if rowBox.DoubleClicked() {
+						p.confirm()
+					}
+				}
+			}
+			rowBox.Children(func() {
+				if multiple && !entry.Dir {
+					pickerCheckbox(cc, picked[entry.Path], theme)
+				}
+				switch {
+				case entry.Dir:
+					pickerEntryIcon(cc, true, theme)
+				case imageOnly && p.rowThumbsOn() && IsImagePath(entry.Name):
+					pickerRowThumb(cc, p.thumbFor(entry.Path), theme)
+				default:
+					pickerEntryIcon(cc, false, theme)
+				}
+				name := entry.Name
+				ui.Text(cc, name).FontSize(12).Grow(1).Ellipsis()
+				if !entry.Dir {
+					ui.Text(cc, pickerShortTime(entry.ModTime)).FontSize(10).Muted().Shrink(0)
+					ui.Text(cc, humanPickerSize(entry.Size)).FontSize(10).Muted().Shrink(0)
+					if ui.Button(cc, labels.Preview).Icon(IconActionPreview).
+						Ghost().IconOnly().Tooltip(labels.Preview).Clicked() {
+						p.openPreview(entry)
+					}
+				}
+			})
+			if !entry.Dir {
+				ui.ContextMenu(c, rowBox, func(menu *ui.MenuItems) {
+					if menu.Item(labels.Preview).Clicked() {
+						p.openPreview(entry)
+					}
+				})
+			}
+		})
+	}).Grow(1).FillWidth()
 }
 
 func (p *filePickerState) navigate(dir string) {
@@ -448,9 +737,186 @@ func (p *filePickerState) navigate(dir string) {
 	p.notice = ""
 	p.loading = true
 	p.preview = pickerPreview{}
+	p.pushHistoryLocked(dir)
 	patterns := append([]string(nil), p.patterns...)
 	p.mu.Unlock()
 	go p.loadWith(dir, patterns)
+}
+
+// pushHistoryLocked 把新目录写入历史栈：截断当前位置之后的前向历史。
+func (p *filePickerState) pushHistoryLocked(dir string) {
+	if p.historyIdx >= 0 && p.historyIdx < len(p.history) && p.history[p.historyIdx] == dir {
+		return
+	}
+	if p.historyIdx+1 < len(p.history) {
+		p.history = append([]string(nil), p.history[:p.historyIdx+1]...)
+	}
+	p.history = append(p.history, dir)
+	p.historyIdx = len(p.history) - 1
+}
+
+// goHistory 按方向在历史栈里前后移动（delta 为 -1 / +1）。
+func (p *filePickerState) goHistory(delta int) {
+	p.mu.Lock()
+	next := p.historyIdx + delta
+	if next < 0 || next >= len(p.history) {
+		p.mu.Unlock()
+		return
+	}
+	dir := p.history[next]
+	p.historyIdx = next
+	p.dir = dir
+	p.selected = -1
+	p.entries = nil
+	p.err = ""
+	p.notice = ""
+	p.loading = true
+	p.preview = pickerPreview{}
+	patterns := append([]string(nil), p.patterns...)
+	p.mu.Unlock()
+	go p.loadWith(dir, patterns)
+}
+
+// setGrid 切换图片选择器的网格 / 列表视图（进程内记忆）。
+func (p *filePickerState) setGrid(on bool) {
+	p.mu.Lock()
+	p.grid = on
+	p.mu.Unlock()
+	p.invalidatePicker()
+}
+
+// filteredEntries 按当前文件夹名称过滤与类型快筛过滤目录条目，保留原始下标。
+func (p *filePickerState) filteredEntries(entries []pickerEntry, filter, typeFilter string) []pickerView {
+	filter = strings.ToLower(strings.TrimSpace(filter))
+	out := make([]pickerView, 0, len(entries))
+	for idx, entry := range entries {
+		if entry.Dir {
+			if filter != "" && !strings.Contains(strings.ToLower(entry.Name), filter) {
+				continue
+			}
+			out = append(out, pickerView{idx: idx, entry: entry})
+			continue
+		}
+		if filter != "" && !strings.Contains(strings.ToLower(entry.Name), filter) {
+			continue
+		}
+		if typeFilter != "" && typeFilter != "all" && !pickerTypeMatch(entry.Name, typeFilter) {
+			continue
+		}
+		out = append(out, pickerView{idx: idx, entry: entry})
+	}
+	return out
+}
+
+// pickerTypeMatch 按扩展名把文件归入图片 / 文档 / 代码三类。
+func pickerTypeMatch(name, kind string) bool {
+	ext := strings.ToLower(filepath.Ext(name))
+	switch kind {
+	case "image":
+		return IsImagePath(name)
+	case "doc":
+		switch ext {
+		case ".txt", ".md", ".pdf", ".doc", ".docx", ".rtf", ".csv", ".xls", ".xlsx", ".ppt", ".pptx":
+			return true
+		}
+	case "code":
+		switch ext {
+		case ".go", ".js", ".ts", ".tsx", ".jsx", ".py", ".java", ".c", ".cpp", ".h", ".hpp",
+			".rs", ".json", ".yaml", ".yml", ".toml", ".xml", ".html", ".css", ".scss", ".sh",
+			".bat", ".cmd", ".ps1", ".sql", ".vue", ".kt", ".swift", ".php", ".rb":
+			return true
+		}
+	}
+	return false
+}
+
+// removePicked 从已选集合里移除某个路径。
+func (p *filePickerState) removePicked(path string) {
+	p.mu.Lock()
+	delete(p.picked, path)
+	kept := p.pickOrder[:0]
+	for _, item := range p.pickOrder {
+		if item != path {
+			kept = append(kept, item)
+		}
+	}
+	p.pickOrder = kept
+	p.notice = ""
+	p.mu.Unlock()
+	p.invalidatePicker()
+}
+
+// pickerCrumbs 把目录拆成可点击的面包屑；层级过多时保留尾部并截断。
+type pickerCrumb struct {
+	Label string
+	Path  string
+	Last  bool
+}
+
+func pickerCrumbs(dir string, labels FilePickerLabels) ([]pickerCrumb, bool) {
+	if dir == "" {
+		return []pickerCrumb{{Label: labels.Computer, Path: "", Last: true}}, false
+	}
+	clean := filepath.Clean(dir)
+	volume := filepath.VolumeName(clean)
+	rest := strings.TrimPrefix(clean, volume)
+	sep := string(filepath.Separator)
+	parts := strings.Split(strings.Trim(rest, sep), sep)
+	all := make([]pickerCrumb, 0, len(parts)+1)
+	if volume != "" {
+		all = append(all, pickerCrumb{Label: volume + sep, Path: volume + sep})
+	} else if strings.HasPrefix(clean, sep) {
+		all = append(all, pickerCrumb{Label: sep, Path: sep})
+	}
+	built := volume + sep
+	if volume == "" && !strings.HasPrefix(clean, sep) {
+		built = ""
+	}
+	for _, part := range parts {
+		if part == "" {
+			continue
+		}
+		if built == "" {
+			built = part
+		} else if strings.HasSuffix(built, sep) {
+			built += part
+		} else {
+			built += sep + part
+		}
+		all = append(all, pickerCrumb{Label: part, Path: built})
+	}
+	if len(all) == 0 {
+		return []pickerCrumb{{Label: clean, Path: clean, Last: true}}, false
+	}
+	truncated := false
+	if len(all) > 4 {
+		all = all[len(all)-3:]
+		truncated = true
+	}
+	for idx := range all {
+		all[idx].Last = idx == len(all)-1
+	}
+	return all, truncated
+}
+
+// pickerTime 把修改时间格式化为详细信息里的完整文本；零值返回空串。
+func pickerTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.Local().Format("2006-01-02 15:04")
+}
+
+// pickerShortTime 是列表行用的短时间：同年只显示月日与时分，避免挤掉文件名。
+func pickerShortTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	local := t.Local()
+	if local.Year() == time.Now().Year() {
+		return local.Format("01-02 15:04")
+	}
+	return local.Format("2006-01-02")
 }
 
 func (p *filePickerState) navigateParent() {
@@ -484,6 +950,13 @@ func (p *filePickerState) toggleEntry(index int) {
 	path := p.entries[index].Path
 	if p.picked[path] {
 		delete(p.picked, path)
+		kept := p.pickOrder[:0]
+		for _, item := range p.pickOrder {
+			if item != path {
+				kept = append(kept, item)
+			}
+		}
+		p.pickOrder = kept
 		p.notice = ""
 	} else if p.maxCount > 0 && len(p.picked) >= p.maxCount {
 		p.notice = pickerFormat(p.labels.MaxReached, p.maxCount)
@@ -492,6 +965,7 @@ func (p *filePickerState) toggleEntry(index int) {
 		return
 	} else {
 		p.picked[path] = true
+		p.pickOrder = append(p.pickOrder, path)
 		p.notice = ""
 	}
 	p.selected = index
@@ -525,12 +999,18 @@ func (p *filePickerState) confirm() {
 	}
 	if p.multiple {
 		paths := make([]string, 0, len(p.picked))
-		for _, entry := range p.entries {
-			if p.picked[entry.Path] {
-				paths = append(paths, entry.Path)
+		// 按勾选顺序输出：编号徽标、底部芯片与回调顺序一致。
+		for _, path := range p.pickOrder {
+			if p.picked[path] {
+				paths = append(paths, path)
 			}
 		}
 		// 跨目录选择时按已选顺序补上不在当前目录里的项。
+		for _, entry := range p.entries {
+			if p.picked[entry.Path] && !containsPickerPath(paths, entry.Path) {
+				paths = append(paths, entry.Path)
+			}
+		}
 		for path, on := range p.picked {
 			if on && !containsPickerPath(paths, path) {
 				paths = append(paths, path)
@@ -546,6 +1026,7 @@ func (p *filePickerState) confirm() {
 		p.onPick = nil
 		p.onPickMany = nil
 		p.picked = map[string]bool{}
+		p.pickOrder = nil
 		p.preview = pickerPreview{}
 		p.lastDir = filepath.Dir(paths[0])
 		p.mu.Unlock()
@@ -573,6 +1054,7 @@ func (p *filePickerState) confirm() {
 		p.loading = true
 		p.entries = nil
 		p.preview = pickerPreview{}
+		p.pushHistoryLocked(entry.Path)
 		patterns := append([]string(nil), p.patterns...)
 		p.mu.Unlock()
 		go p.loadWith(entry.Path, patterns)
@@ -602,6 +1084,7 @@ func (p *filePickerState) cancel() {
 	p.onPickMany = nil
 	p.selected = -1
 	p.picked = map[string]bool{}
+	p.pickOrder = nil
 	p.preview = pickerPreview{}
 	p.mu.Unlock()
 	p.invalidatePicker()
@@ -624,10 +1107,10 @@ func (p *filePickerState) loadWith(dir string, patterns []string) {
 	}
 	p.loading = false
 	p.selected = -1
-	// 换目录就作废上一批缩略图：轨道与行内小图画都必须是当前目录的图。
+	// 换目录就作废上一批缩略图：轨道、行内小图与网格都必须是当前目录的图。
 	p.thumbSeq++
 	seq := p.thumbSeq
-	wantThumbs := p.thumbs || (p.imageOnly && p.rowThumbs)
+	wantThumbs := p.thumbs || (p.imageOnly && (p.rowThumbs || p.grid))
 	p.mu.Unlock()
 	p.resetThumbs()
 	if wantThumbs {
@@ -659,7 +1142,7 @@ func readPickerEntries(dir string, patterns []string) ([]pickerEntry, error) {
 		if statErr != nil {
 			continue
 		}
-		entry := pickerEntry{Name: item.Name(), Path: filepath.Join(dir, item.Name()), Dir: item.IsDir(), Size: info.Size()}
+		entry := pickerEntry{Name: item.Name(), Path: filepath.Join(dir, item.Name()), Dir: item.IsDir(), Size: info.Size(), ModTime: info.ModTime()}
 		if !entry.Dir && !pickerAllows(entry.Name, patterns) {
 			continue
 		}

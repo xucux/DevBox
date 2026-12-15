@@ -318,3 +318,123 @@ func TestToggleThumbsResetsCache(t *testing.T) {
 		t.Fatal("切换时应当清掉缩略图缓存")
 	}
 }
+
+// 面包屑：拆段、截断与末段标记。
+func TestPickerCrumbs(t *testing.T) {
+	labels := defaultPickerLabels()
+	crumbs, truncated := pickerCrumbs("", labels)
+	if truncated || len(crumbs) != 1 || crumbs[0].Label != labels.Computer || !crumbs[0].Last {
+		t.Fatalf("空目录面包屑 = %+v, truncated=%v", crumbs, truncated)
+	}
+	dir := t.TempDir()
+	deep := filepath.Join(dir, "a", "b", "c", "d", "e")
+	crumbs, truncated = pickerCrumbs(deep, labels)
+	if !truncated {
+		t.Fatal("超过四段应标记截断")
+	}
+	if len(crumbs) != 3 || !crumbs[2].Last {
+		t.Fatalf("截断后应保留末三段: %+v", crumbs)
+	}
+	if crumbs[2].Label != "e" || crumbs[2].Path != deep {
+		t.Fatalf("末段路径不对: %+v", crumbs[2])
+	}
+}
+
+// 历史栈：前进/后退与截断前向分支。
+func TestPickerHistory(t *testing.T) {
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	dirC := t.TempDir()
+	p := &filePickerState{
+		selected: -1, picked: map[string]bool{}, labels: defaultPickerLabels(),
+		history: []string{dirA}, historyIdx: 0,
+	}
+	p.mu.Lock()
+	p.pushHistoryLocked(dirB)
+	p.pushHistoryLocked(dirC)
+	p.mu.Unlock()
+	if len(p.history) != 3 || p.historyIdx != 2 {
+		t.Fatalf("history = %v, idx = %d", p.history, p.historyIdx)
+	}
+	p.mu.Lock()
+	p.pushHistoryLocked(dirA)
+	p.mu.Unlock()
+	if len(p.history) != 4 || p.history[3] != dirA {
+		t.Fatalf("顺序导航应追加到栈尾: %v", p.history)
+	}
+	// 回到上一层后再次导航：前向分支必须被截断。
+	dirD := t.TempDir()
+	p.mu.Lock()
+	p.historyIdx = 1
+	p.pushHistoryLocked(dirD)
+	p.mu.Unlock()
+	if len(p.history) != 3 || p.history[2] != dirD || p.historyIdx != 2 {
+		t.Fatalf("新导航应截断前向分支: %v idx=%d", p.history, p.historyIdx)
+	}
+}
+
+// 筛选：名称过滤 + 类型快筛 + 文件夹始终保留。
+func TestPickerFilteredEntries(t *testing.T) {
+	p := &filePickerState{}
+	entries := []pickerEntry{
+		{Name: "src", Dir: true},
+		{Name: "photo.png"},
+		{Name: "notes.md"},
+		{Name: "main.go"},
+		{Name: "readme.txt"},
+	}
+	if got := p.filteredEntries(entries, "", "all"); len(got) != 5 {
+		t.Fatalf("all = %d", len(got))
+	}
+	if got := p.filteredEntries(entries, "main", ""); len(got) != 1 || got[0].entry.Name != "main.go" {
+		t.Fatalf("名称过滤 = %+v", got)
+	}
+	if got := p.filteredEntries(entries, "txt", ""); len(got) != 1 || got[0].entry.Name != "readme.txt" {
+		t.Fatalf("名称过滤 = %+v", got)
+	}
+	if got := p.filteredEntries(entries, "", "image"); len(got) != 2 || got[1].entry.Name != "photo.png" {
+		t.Fatalf("图片快筛 = %+v", got)
+	}
+	if got := p.filteredEntries(entries, "", "doc"); len(got) != 3 {
+		t.Fatalf("文档快筛 = %d", len(got))
+	}
+	if got := p.filteredEntries(entries, "", "code"); len(got) != 2 || got[1].entry.Name != "main.go" {
+		t.Fatalf("代码快筛 = %+v", got)
+	}
+	// 文件夹不受类型快筛影响，只受名称过滤影响。
+	if got := p.filteredEntries(entries, "sr", "image"); len(got) != 1 || !got[0].entry.Dir {
+		t.Fatalf("文件夹应保留: %+v", got)
+	}
+}
+
+// 多选顺序：编号与 OnPickMany 顺序按勾选先后，移除后重排。
+func TestPickerPickOrder(t *testing.T) {
+	dir := t.TempDir()
+	names := []string{"a.png", "b.png", "c.png"}
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("png"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var picked []string
+	OpenFilePicker(FilePickerOptions{
+		InitialDir: dir,
+		Multiple:   true,
+		OnPickMany: func(paths []string) { picked = paths },
+	})
+	defer func() {
+		filePicker.mu.Lock()
+		filePicker.open = false
+		filePicker.onPickMany = nil
+		filePicker.mu.Unlock()
+	}()
+	waitPickerEntries(t, 3)
+	filePicker.toggleEntry(2)
+	filePicker.toggleEntry(0)
+	filePicker.toggleEntry(1)
+	filePicker.removePicked(filePicker.entries[0].Path)
+	filePicker.confirm()
+	if len(picked) != 2 || filepath.Base(picked[0]) != "c.png" || filepath.Base(picked[1]) != "b.png" {
+		t.Fatalf("多选顺序 = %+v", picked)
+	}
+}
