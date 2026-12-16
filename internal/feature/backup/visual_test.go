@@ -36,13 +36,20 @@ func TestRenderBackupPage(t *testing.T) {
 		setup func()
 		text  string
 	}{
-		{"upload", "backup.png", func() { feature.tab = tabUpload }, "WebDAV 设置"},
-		{"restore", "backup-restore.png", func() {
-			feature.tab = tabRestore
+		{"webdav", "backup.png", func() { feature.tab = tabWebDAV }, "WebDAV 设置"},
+		{"remote", "backup-restore.png", func() {
+			feature.tab = tabWebDAV
 			feature.remotes = []RemoteFile{{Name: "devbox-20261206-101500.zip", Size: 1024 * 96, ModTime: time.Now()}}
 		}, "预览恢复"},
+		{"local", "backup-local.png", func() {
+			feature.tab = tabLocal
+			feature.localFiles = []LocalFile{
+				{Name: "devbox-20261216-101500.zip", Path: "local-backups/devbox-20261216-101500.zip", Size: 1024 * 88, ModTime: time.Now()},
+				{Name: "devbox-20261215-201500.zip", Path: "local-backups/devbox-20261215-201500.zip", Size: 1024 * 80, ModTime: time.Now().Add(-14 * time.Hour)},
+			}
+		}, "备份历史"},
 		{"preview", "backup-preview.png", func() {
-			feature.tab = tabRestore
+			feature.tab = tabLocal
 			feature.previewOpen = true
 			feature.preview = []Preview{
 				{ManifestFile: ManifestFile{Path: "notes/a.md", Size: 120, MTime: time.Now()}, LocalExists: true, LocalNewer: true},
@@ -53,7 +60,9 @@ func TestRenderBackupPage(t *testing.T) {
 	}
 	for _, tc := range cases {
 		feature.previewOpen = false
+		feature.localFiles = nil
 		tc.setup()
+		feature.shownTab = feature.tab
 		page := ui.NewPage(ui.PageConfig{
 			View:  func(c ui.C) { ui.Column(c).Width(1040).FillHeight().Children(func() { feature.View(c) }) },
 			Theme: &theme,

@@ -1,6 +1,8 @@
 name: release
 
-# 三端出包 → 发 GitHub Release → 生成并上传 latest.json（+ Ed25519 签名）。
+# 三平台双架构出包（Windows amd64/arm64 setup+zip、Linux amd64/arm64 tar.gz/deb/rpm、
+# macOS arm64/amd64 zip+dmg）→ 发 GitHub Release → 生成并上传 latest.json（+ Ed25519 签名）。
+# feed 只收录 8 个更新资产（zip / setup.exe / tar.gz），deb / rpm / dmg 作为分发件一并上传但不进 feed。
 #
 # 正式版：push 形如 v0.2.1 的 tag（prerelease=false，占住 releases/latest 别名）
 # 测试版：push 形如 v0.2.1-beta.1 的 tag（prerelease=true；latest.json 另存到固定 beta Release）
@@ -108,7 +110,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "**$tag** → 通道 \`$channel\`（prerelease=$prerelease）" >> "$GITHUB_STEP_SUMMARY"
 
-  # Windows：安装包 + 便携 zip。
+  # Windows：安装包 + 便携 zip（amd64 / arm64）。
   # 安装包走现有的 build.sh + installer.nsi（D-28、原地升级、%APPDATA% 保留这套定制不能换成
   # viva 内置的 NSIS 模板）；便携 zip 直接复用同一个 exe。
   build-windows:
@@ -131,45 +133,57 @@ jobs:
         run: |
           choco install nsis -y --no-progress
           if [ -x "/c/Program Files (x86)/NSIS/makensis.exe" ]; then
+            "/c/Program Files (x86)/NSIS/makensis.exe" -VERSION; echo
             echo "MAKENSIS=/c/Program Files (x86)/NSIS/makensis.exe" >> "$GITHUB_ENV"
-          elif ! command -v makensis >/dev/null; then
+          elif command -v makensis >/dev/null; then
+            makensis -VERSION; echo
+          else
             echo "没找到 makensis（choco 装了 NSIS 却不在预期位置）" >&2
             exit 1
           fi
 
-      - name: 发行版 + 安装包
-        run: ./scripts/build.sh release
-
-      - name: 安装包改成 feed 认识的命名
+      - name: 发行版 + 安装包 + 便携 zip（amd64 / arm64）
         run: |
-          src="build/release/DevBox-${VER}-setup.exe"
-          test -f "$src" || { echo "没产出安装包：$src" >&2; exit 1; }
-          mv "$src" "build/release/DevBox-${VER}-windows-amd64-setup.exe"
+          set -euo pipefail
+          rm -rf build/dist build/portable-*
+          mkdir -p build/dist
+          for arch in amd64 arm64; do
+            echo "== Windows $arch =="
+            ./scripts/build.sh release --arch "$arch"
 
-      - name: 产物自报版本
-        run: |
-          build/release/devbox.exe -version > ver.txt
-          cat ver.txt
-          grep -qF "devbox ${VER}" ver.txt || { echo "版本不对" >&2; exit 1; }
+            # 确认交叉产物真的是目标架构（arm64 在本机跑不了 -version）。
+            go version -m build/release/devbox.exe | grep "GOARCH=${arch}" >/dev/null || {
+              echo "build/release/devbox.exe 不是 ${arch}" >&2; exit 1; }
 
-      - name: 便携 zip
-        run: |
-          mkdir -p build/portable
-          cp build/release/devbox.exe build/portable/
-          cp scripts/portable-README.txt build/portable/README.txt
-          powershell -NoProfile -Command \
-            "Compress-Archive -Path 'build\\portable\\*' -DestinationPath 'build\\release\\DevBox-${VER}-windows-amd64.zip' -Force"
-          ls -l build/release/
+            if [ "$arch" = amd64 ]; then
+              build/release/devbox.exe -version > ver.txt
+              cat ver.txt
+              grep -qF "devbox ${VER}" ver.txt || { echo "版本不对" >&2; exit 1; }
+            fi
+
+            setup="build/release/DevBox-${VER}-windows-${arch}-setup.exe"
+            test -f "$setup" || { echo "没产出安装包：$setup" >&2; exit 1; }
+
+            stage="build/portable-${arch}"
+            mkdir -p "$stage"
+            cp build/release/devbox.exe "$stage/devbox.exe"
+            cp scripts/portable-README.txt "$stage/README.txt"
+            powershell -NoProfile -Command \
+              "Compress-Archive -Path 'build\\portable-${arch}\\*' -DestinationPath 'build\\release\\DevBox-${VER}-windows-${arch}.zip' -Force"
+
+            cp "$setup" "build/release/DevBox-${VER}-windows-${arch}.zip" build/dist/
+          done
+          ls -l build/dist
 
       - uses: actions/upload-artifact@v4
         with:
           name: dist-windows
           if-no-files-found: error
           path: |
-            build/release/DevBox-*-windows-amd64-setup.exe
-            build/release/DevBox-*-windows-amd64.zip
+            build/dist/DevBox-*-windows-*-setup.exe
+            build/dist/DevBox-*-windows-*.zip
 
-  # Linux：tar.gz（feed 只收 tar.gz；deb 不进 feed，后续要出再说）。
+  # Linux：tar.gz（进 feed）+ deb / rpm（分发件，feed 忽略）。
   build-linux:
     needs: [gate, meta]
     runs-on: ubuntu-latest
@@ -191,17 +205,36 @@ jobs:
       - name: 环境自检
         run: go tool viva doctor || echo "doctor 报告了环境问题（CI 无显示器时常有），继续；真缺工具时下一步会失败"
 
-      - name: 打包 tar.gz
-        run: go tool viva package -target linux -arch amd64 -format tar.gz
-
-      - name: 改名 + 自报版本
+      - name: 打包 tar.gz / deb / rpm（amd64 / arm64）
         run: |
-          src="build/devbox-${VER}-linux-amd64.tar.gz"
-          test -f "$src" || { echo "没产出：$src" >&2; ls -l build >&2; exit 1; }
-          mv "$src" "build/DevBox-${VER}-linux-amd64.tar.gz"
+          set -euo pipefail
+          rm -rf build/dist && mkdir -p build/dist
+          for arch in amd64 arm64; do
+            echo "== Linux $arch =="
+            go tool viva package -target linux -arch "$arch" -format tar.gz,deb,rpm -o build/dist
+            src="build/dist/devbox-${VER}-linux-${arch}.tar.gz"
+            test -f "$src" || { echo "没产出：$src" >&2; ls -l build/dist >&2; exit 1; }
+            mv "$src" "build/dist/DevBox-${VER}-linux-${arch}.tar.gz"
+          done
+          ls -l build/dist
 
-          mkdir -p /tmp/lx
-          tar -xzf "build/DevBox-${VER}-linux-amd64.tar.gz" -C /tmp/lx
+      - name: 产物校验 + 自报版本
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            test -s "build/dist/DevBox-${VER}-linux-${arch}.tar.gz"
+            deb="build/dist/devbox_${VER}_${arch}.deb"
+            test -s "$deb"
+            dpkg-deb --field "$deb" Package Version Architecture | tr '\n' ' '; echo
+            test "$(dpkg-deb --field "$deb" Version)" = "$VER"
+            test "$(dpkg-deb --field "$deb" Architecture)" = "$arch"
+          done
+          test -s "build/dist/devbox-${VER}-1.x86_64.rpm"
+          test -s "build/dist/devbox-${VER}-1.aarch64.rpm"
+
+          # 只有 amd64 产物能在 x64 runner 上直接执行；arm64 已在上面按文件名与 deb 元数据核对。
+          rm -rf /tmp/lx && mkdir -p /tmp/lx
+          tar -xzf "build/dist/DevBox-${VER}-linux-amd64.tar.gz" -C /tmp/lx
           bin=$(find /tmp/lx -type f -name devbox | head -1)
           test -n "$bin" || { echo "tar.gz 里没有 devbox" >&2; exit 1; }
           chmod +x "$bin"
@@ -213,11 +246,11 @@ jobs:
         with:
           name: dist-linux
           if-no-files-found: error
-          path: build/DevBox-*-linux-amd64.tar.gz
+          path: build/dist/*
 
   # macOS：一台 arm64 runner 同时交叉出 arm64 与 amd64（Xcode 的 clang 支持 -arch x86_64）。
   # --sign-identity=- 是 ad-hoc 签名：不解决 Gatekeeper 首次拦截，但让 update.Install 的
-  # codesign 校验能过，自动更新才走得通。
+  # codesign 校验能过，自动更新才走得通。zip 进 feed，dmg 只作为下载分发件。
   build-darwin:
     needs: [gate, meta]
     runs-on: macos-15
@@ -234,23 +267,32 @@ jobs:
       - name: 环境自检
         run: go tool viva doctor || echo "doctor 报告了环境问题（CI 无显示器时常有），继续；真缺工具时下一步会失败"
 
-      - name: 打包 arm64
-        run: go tool viva package -target darwin -arch arm64 -format zip -sign-identity=-
+      - name: 打包 zip + dmg（arm64 / amd64）
+        run: |
+          set -euo pipefail
+          rm -rf build/dist build/mac-*
+          mkdir -p build/dist
+          for arch in arm64 amd64; do
+            echo "== macOS $arch =="
+            go tool viva package -target darwin -arch "$arch" -format zip,dmg \
+              -sign-identity=- -o "build/mac-${arch}/DevBox.app"
+            for ext in zip dmg; do
+              src="build/mac-${arch}/devbox-${VER}-darwin-${arch}.${ext}"
+              test -f "$src" || { echo "没产出：$src" >&2; ls -l "build/mac-${arch}" >&2; exit 1; }
+              mv "$src" "build/dist/DevBox-${VER}-darwin-${arch}.${ext}"
+            done
+          done
+          ls -l build/dist
 
-      - name: 打包 amd64
-        run: go tool viva package -target darwin -arch amd64 -format zip -sign-identity=-
-
-      - name: 改名 + 自报版本
+      - name: 产物校验 + 自报版本
         run: |
           set -euo pipefail
           for arch in arm64 amd64; do
-            src="build/devbox-${VER}-darwin-${arch}.zip"
-            test -f "$src" || { echo "没产出：$src" >&2; ls -l build >&2; exit 1; }
-            mv "$src" "build/DevBox-${VER}-darwin-${arch}.zip"
+            hdiutil verify "build/dist/DevBox-${VER}-darwin-${arch}.dmg" >/dev/null
           done
 
           rm -rf /tmp/mac && mkdir -p /tmp/mac
-          unzip -q "build/DevBox-${VER}-darwin-arm64.zip" -d /tmp/mac
+          unzip -q "build/dist/DevBox-${VER}-darwin-arm64.zip" -d /tmp/mac
           app=$(find /tmp/mac -maxdepth 2 -type d -name "*.app" | head -1)
           test -n "$app" || { echo "zip 里没有 .app" >&2; exit 1; }
           "$app/Contents/MacOS/devbox" -version > ver.txt
@@ -269,7 +311,7 @@ jobs:
         with:
           name: dist-darwin
           if-no-files-found: error
-          path: build/DevBox-*-darwin-*.zip
+          path: build/dist/*
 
   # 汇总 → 生成签名 feed → 发 Release。
   feed:
@@ -305,8 +347,17 @@ jobs:
           ls -l dist
           want=(
             "DevBox-${VER}-windows-amd64-setup.exe"
+            "DevBox-${VER}-windows-arm64-setup.exe"
             "DevBox-${VER}-windows-amd64.zip"
+            "DevBox-${VER}-windows-arm64.zip"
             "DevBox-${VER}-linux-amd64.tar.gz"
+            "DevBox-${VER}-linux-arm64.tar.gz"
+            "devbox_${VER}_amd64.deb"
+            "devbox_${VER}_arm64.deb"
+            "devbox-${VER}-1.x86_64.rpm"
+            "devbox-${VER}-1.aarch64.rpm"
+            "DevBox-${VER}-darwin-arm64.dmg"
+            "DevBox-${VER}-darwin-amd64.dmg"
             "DevBox-${VER}-darwin-arm64.zip"
             "DevBox-${VER}-darwin-amd64.zip"
           )
@@ -349,6 +400,17 @@ jobs:
           test -s dist/latest.json.sig
           # 客户端设置页直接展示正文；为空说明 ver-history.json 漏了这条记录。
           jq -e '.latest.description | length > 0' dist/latest.json >/dev/null
+          # feed 必须正好覆盖三平台双架构的 8 个更新资产（deb/rpm/dmg 不在 feed 里）：
+          # 任何一个产物命名没对上 viva 的识别规则，都在这里失败，而不是静默少一个架构。
+          jq -e '
+            ([.latest.assets[] | "\(.os)/\(.arch)/\(.format)"] | sort)
+            == [
+              "darwin/amd64/zip", "darwin/arm64/zip",
+              "linux/amd64/tar.gz", "linux/arm64/tar.gz",
+              "windows/amd64/nsis", "windows/amd64/zip",
+              "windows/arm64/nsis", "windows/arm64/zip"
+            ]
+          ' dist/latest.json >/dev/null
           rm -f "$RUNNER_TEMP/update.key"
 
       - name: 校验和
@@ -447,8 +509,17 @@ jobs:
           echo "$assets"
           for f in \
             "DevBox-${VER}-windows-amd64-setup.exe" \
+            "DevBox-${VER}-windows-arm64-setup.exe" \
             "DevBox-${VER}-windows-amd64.zip" \
+            "DevBox-${VER}-windows-arm64.zip" \
             "DevBox-${VER}-linux-amd64.tar.gz" \
+            "DevBox-${VER}-linux-arm64.tar.gz" \
+            "devbox_${VER}_amd64.deb" \
+            "devbox_${VER}_arm64.deb" \
+            "devbox-${VER}-1.x86_64.rpm" \
+            "devbox-${VER}-1.aarch64.rpm" \
+            "DevBox-${VER}-darwin-arm64.dmg" \
+            "DevBox-${VER}-darwin-amd64.dmg" \
             "DevBox-${VER}-darwin-arm64.zip" \
             "DevBox-${VER}-darwin-amd64.zip" \
             "latest.json" "latest.json.sig" "SHA256SUMS.txt"; do

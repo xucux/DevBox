@@ -189,12 +189,13 @@ func (f *Feature) conversationRow(row ui.ListRow, conv Conversation, now time.Ti
 	}
 }
 
-// deleteConversation 删除本机的一个会话及其消息；正在查看它时同步清掉页面状态。
+// deleteConversation 把会话从本机「最近会话」列表移除，聊天记录仍保留。
+// 正在查看它时关闭当前聊天页；重新从联系人/群聊入口打开或收到新消息即恢复。
 func (f *Feature) deleteConversation(convID string) {
 	if f.chat == nil || convID == "" {
 		return
 	}
-	if err := f.chat.DeleteConversation(convID); err != nil {
+	if err := f.chat.HideConversation(convID); err != nil {
 		f.errText = err.Error()
 		f.invalidate()
 		return
@@ -214,6 +215,7 @@ func (f *Feature) deleteConversation(convID string) {
 	if f.searchOpen && f.searchConv == convID {
 		f.searchOpen = false
 	}
+	f.toaster.Show(f.deps.I18n.T("lanchat.conv.deletedKept"), "", ui.ToastSuccess)
 	f.reloadChat()
 	f.invalidate()
 }

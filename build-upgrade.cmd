@@ -4,6 +4,7 @@ rem
 rem   build-upgrade.cmd               build release/installer, then package the zip
 rem   build-upgrade.cmd -Verify       run build/test/vet before packaging
 rem   build-upgrade.cmd -SkipBuild    reuse the installer already in build\release
+rem   build-upgrade.cmd -Arch arm64   package the arm64 installer (default: host arch)
 rem
 rem All logic lives in scripts\build-upgrade.ps1. This wrapper only forwards the
 rem call with the right execution policy so nobody has to type -ExecutionPolicy.

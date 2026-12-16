@@ -109,6 +109,8 @@ func (s *ChatStore) saveMessageTx(tx *corestore.Tx, msg Message, incrementUnread
 	if conv.Kind == "" {
 		conv.Kind = ConvKindDirect
 	}
+	// 新消息把从「最近会话」移除的会话带回列表，旧历史保持可读。
+	conv.Hidden = false
 	if title := s.convTitle(msg); title != "" {
 		conv.Title = title
 	}
@@ -346,18 +348,72 @@ func (s *ChatStore) DeleteMessages(convID string, from, to time.Time) (int, erro
 	})
 	return deleted, err
 }
-// DeleteConversation 从本机删除一个会话及其全部消息（物理删除）。
+
+// HideConversation 把会话从本机「最近会话」列表移除（逻辑隐藏，保留全部聊天记录）。
 //
-// 只动本机的会话、消息与 msgids 索引：群资料、联系人与同步日志保持不变，
-// 群聊被删后仍在联系人列表里，新消息到来时会重新建出会话。
-func (s *ChatStore) DeleteConversation(convID string) error {
+// 只在会话项上置 Hidden 并清掉未读/提及计数：messages 与 msgids 索引保持不动，
+// 对方与本机群资料、同步日志也不受影响。重新打开或收到新消息时由
+// UnhideConversation / saveMessageTx 清除隐藏标记，旧历史照常可见。
+func (s *ChatStore) HideConversation(convID string) error {
 	if !s.Available() {
 		return errNoChatStore
 	}
 	if convID == "" {
 		return nil
 	}
-	return s.db.Update(func(tx *corestore.Tx) error { return deleteConversationTx(tx, convID) })
+	return s.db.Update(func(tx *corestore.Tx) error {
+		convs := tx.Bucket(bucketConvs)
+		if convs == nil {
+			return nil
+		}
+		raw := convs.Get(convID)
+		if raw == nil {
+			return nil
+		}
+		var conv Conversation
+		if err := json.Unmarshal(raw, &conv); err != nil {
+			return nil
+		}
+		if conv.Hidden && conv.Unread == 0 && conv.Mentions == 0 {
+			return nil
+		}
+		conv.Hidden = true
+		conv.Unread = 0
+		conv.Mentions = 0
+		updated, err := json.Marshal(conv)
+		if err != nil {
+			return err
+		}
+		return convs.Put(convID, updated)
+	})
+}
+
+// UnhideConversation 清除会话的隐藏标记（从联系人/群聊列表重新打开会话时调用）。
+// 本就未隐藏时不写库，避免每次点会话都多一次写事务。
+func (s *ChatStore) UnhideConversation(convID string) error {
+	if !s.Available() || convID == "" {
+		return nil
+	}
+	return s.db.Update(func(tx *corestore.Tx) error {
+		convs := tx.Bucket(bucketConvs)
+		if convs == nil {
+			return nil
+		}
+		raw := convs.Get(convID)
+		if raw == nil {
+			return nil
+		}
+		var conv Conversation
+		if err := json.Unmarshal(raw, &conv); err != nil || !conv.Hidden {
+			return nil
+		}
+		conv.Hidden = false
+		updated, err := json.Marshal(conv)
+		if err != nil {
+			return err
+		}
+		return convs.Put(convID, updated)
+	})
 }
 
 // ClearConversations 清空本机全部会话与消息：群资料、联系人与同步日志保留。
@@ -388,43 +444,7 @@ func (s *ChatStore) ClearConversations() error {
 	})
 }
 
-// deleteConversationTx 在同一事务里删掉会话项、该会话的消息与 msgids 索引。
-func deleteConversationTx(tx *corestore.Tx, convID string) error {
-	messages := tx.Bucket(bucketMessages)
-	ids := tx.Bucket(bucketMsgIDs)
-	convs := tx.Bucket(bucketConvs)
-	type doomedMsg struct{ key, id string }
-	var doomed []doomedMsg
-	if messages != nil {
-		prefix := convID + "|"
-		if err := messages.Each(func(key string, val []byte) error {
-			if !strings.HasPrefix(key, prefix) {
-				return nil
-			}
-			var msg Message
-			_ = json.Unmarshal(val, &msg)
-			doomed = append(doomed, doomedMsg{key: key, id: msg.ID})
-			return nil
-		}); err != nil {
-			return err
-		}
-	}
-	for _, item := range doomed {
-		if err := messages.Delete(item.key); err != nil {
-			return err
-		}
-		if ids != nil && item.id != "" {
-			if err := ids.Delete(item.id); err != nil {
-				return err
-			}
-		}
-	}
-	if convs != nil {
-		return convs.Delete(convID)
-	}
-	return nil
-}
-
+// Conversations 返回本机全部会话（含已隐藏的会话项，Hidden 字段供调用方过滤）。
 func (s *ChatStore) Conversations() ([]Conversation, error) {
 	if !s.Available() {
 		return nil, errNoChatStore

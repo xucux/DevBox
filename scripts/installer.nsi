@@ -115,8 +115,8 @@ LangString CREATE_DESKTOP_SHORTCUT ${LANG_ENGLISH} "Create a desktop shortcut"
 LangString CREATE_DESKTOP_SHORTCUT ${LANG_SIMPCHINESE} "创建桌面快捷方式"
 LangString NEEDS_WINDOWS ${LANG_ENGLISH} "${APP_NAME} needs Windows 10 or Windows Server 2016 or later."
 LangString NEEDS_WINDOWS ${LANG_SIMPCHINESE} "${APP_NAME} 需要 Windows 10 或 Windows Server 2016 或更高版本。"
-LangString NEEDS_ARCH ${LANG_ENGLISH} "${APP_NAME} needs 64-bit Windows."
-LangString NEEDS_ARCH ${LANG_SIMPCHINESE} "${APP_NAME} 需要 64 位 Windows。"
+LangString NEEDS_ARCH ${LANG_ENGLISH} "${APP_NAME} needs 64-bit Windows (x64 or ARM64)."
+LangString NEEDS_ARCH ${LANG_SIMPCHINESE} "${APP_NAME} 需要 64 位 Windows（x64 或 ARM64）。"
 LangString KEEP_DATA ${LANG_ENGLISH} "Your settings and chat history stay in %APPDATA%\DevBox and are not removed."
 LangString KEEP_DATA ${LANG_SIMPCHINESE} "配置、便签与聊天记录保留在 %APPDATA%\DevBox，卸载不会删除。"
 
@@ -244,7 +244,17 @@ Function .onInit
     MessageBox MB_OK|MB_ICONSTOP "$(NEEDS_WINDOWS)" /SD IDOK
     Abort
   ${EndIf}
-  ${IfNot} ${RunningX64}
+  ; 架构校验：接受 x64（0x8664=34404）与 ARM64（0xAA64=43620）。
+  ; 32 位安装器在 64 位 Windows 上用 IsWow64Process2 取原生机器码（与 viva 生成的
+  ; NSIS 模板同一写法）；取不到（太老的系统）或不是这两种架构都拒绝。
+  System::Call 'kernel32::GetCurrentProcess()p.r1'
+  System::Call 'kernel32::IsWow64Process2(p r1, *i .r2, *i .r3)i .r0'
+  ${If} $0 == 0
+    MessageBox MB_OK|MB_ICONSTOP "$(NEEDS_ARCH)" /SD IDOK
+    Abort
+  ${EndIf}
+  ${If} $3 != 34404
+  ${AndIf} $3 != 43620
     MessageBox MB_OK|MB_ICONSTOP "$(NEEDS_ARCH)" /SD IDOK
     Abort
   ${EndIf}

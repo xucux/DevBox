@@ -478,14 +478,23 @@ func (f *Feature) reloadChat() {
 		}
 		conversations = kept
 	}
-	f.conversations = conversations
+	f.allConversations = conversations
+	// 左侧「最近会话」不显示已隐藏（删除会话）的会话，但聊天记录仍保留；
+	// 群聊联系人入口改用 allConversations，避免隐藏的群找不到入口。
+	visible := make([]Conversation, 0, len(conversations))
+	for _, conv := range conversations {
+		if !conv.Hidden {
+			visible = append(visible, conv)
+		}
+	}
+	f.conversations = visible
 	f.convAvatars = nil
 	// 机器人头像快照跟着群资料一起刷：消息行、成员行、@ 候选每帧都读它。
 	f.refreshBotAvatars()
 	// 成员/备注可能变了：@ 渲染用的昵称表跟着失效。
 	f.mentionCache = nil
 	totalUnread := 0
-	for _, conv := range conversations {
+	for _, conv := range visible {
 		totalUnread += conv.Unread
 	}
 	if old := f.unread.Swap(int64(totalUnread)); old != int64(totalUnread) {
@@ -496,7 +505,7 @@ func (f *Feature) reloadChat() {
 		return
 	}
 	found := false
-	for _, conv := range conversations {
+	for _, conv := range visible {
 		if conv.ID == f.activeConv {
 			found = true
 			break
@@ -576,6 +585,8 @@ func (f *Feature) selectConversation(convID string) {
 	// 待发送附件不能跨会话：否则会把上一个会话的图发错人。
 	f.clearPending()
 	if f.chat != nil {
+		// 重新打开隐藏的会话（联系人/通知/群聊入口）：恢复它在最近会话列表里。
+		_ = f.chat.UnhideConversation(convID)
 		_ = f.chat.MarkRead(convID)
 	}
 	f.reloadChat()
@@ -628,6 +639,7 @@ func (f *Feature) startConversation(peerID string) {
 			f.errText = err.Error()
 		}
 	}
+	_ = f.chat.UnhideConversation(f.activeConv)
 	_ = f.chat.MarkRead(f.activeConv)
 	f.reloadChat()
 	f.msgList.ScrollToEnd()
@@ -1325,6 +1337,8 @@ func (f *Feature) joinPublicGroup(group Group) {
 	}
 	f.tab = tabChat
 	f.activeConv = GroupConvID(group.ID)
+	// 重新加入此前删除过的群：清掉隐藏标记，会话回到最近列表。
+	_ = f.chat.UnhideConversation(f.activeConv)
 	f.clearPending()
 	f.reloadChat()
 	f.msgList.ScrollToEnd()

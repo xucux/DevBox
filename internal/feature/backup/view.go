@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -21,8 +23,8 @@ import (
 )
 
 const (
-	tabUpload = iota
-	tabRestore
+	tabWebDAV = iota
+	tabLocal
 	// secretService 是系统密钥链里的服务名。
 	secretService = "DevBox WebDAV"
 )
@@ -46,8 +48,9 @@ type Feature struct {
 	deps Deps
 	app  *vivaapp.Application
 
-	tab    int
-	loaded bool
+	tab      int
+	shownTab int
+	loaded   bool
 
 	// 设置。
 	url              string
@@ -57,21 +60,30 @@ type Feature struct {
 	includeClipboard bool
 	autoHours        string
 	lastUpload       time.Time
+	localDir         string
 
-	// 上传。
+	// 上传 / 本地备份。
 	uploading bool
+	localBusy bool
 
-	// 恢复。
-	remotes        []RemoteFile
-	remoteList     ui.ListState
-	listing        bool
-	downloading    bool
-	preview        []Preview
-	previewList    ui.ListState
-	previewOpen    bool
-	previewZip     string
+	// 远程恢复。
+	remotes     []RemoteFile
+	listing     bool
+	previewing  bool
+	preview     []Preview
+	previewList ui.ListState
+	previewOpen bool
+	previewZip  string
+	// previewTemp 为真表示 previewZip 是下载到缓存的临时文件，关闭时要删；
+	// 本地历史与导入的外部文件不能删。
+	previewTemp    bool
 	overwriteNewer bool
 	restoring      bool
+
+	// 本地备份历史。
+	localFiles   []LocalFile
+	localList    ui.ListState
+	localListing bool
 
 	autoStarted bool
 	err         string
@@ -120,18 +132,25 @@ func (f *Feature) View(c ui.C) {
 	i18n := f.deps.I18n
 	f.errorBar(c)
 
-	tabs := []int{tabUpload, tabRestore}
+	tabs := []int{tabWebDAV, tabLocal}
 	ui.Tabs(c, &f.tab, tabs, func(v int) string {
-		if v == tabRestore {
-			return i18n.T("backup.tab.restore")
+		if v == tabLocal {
+			return i18n.T("backup.tab.local")
 		}
-		return i18n.T("backup.tab.upload")
+		return i18n.T("backup.tab.webdav")
 	}).Line()
 
-	if f.tab == tabRestore {
-		f.restoreView(c)
+	if f.tab != f.shownTab {
+		f.shownTab = f.tab
+		if f.tab == tabLocal {
+			f.refreshLocal()
+		}
+	}
+
+	if f.tab == tabLocal {
+		f.localView(c)
 	} else {
-		f.uploadView(c)
+		f.webdavView(c)
 	}
 	f.previewDialog(c)
 	if !f.previewOpen && f.previewZip != "" {
@@ -149,14 +168,15 @@ func (f *Feature) load() {
 	f.username = b.WebDAV.Username
 	f.remoteDir = b.WebDAV.RemoteDir
 	f.includeClipboard = b.IncludeClipboard
+	f.localDir = b.LocalDir
 	if b.AutoHours > 0 {
 		f.autoHours = strconv.Itoa(b.AutoHours)
 	}
 	f.lastUpload = b.LastUpload
 }
 
-// uploadView 是设置与上传。
-func (f *Feature) uploadView(c ui.C) {
+// webdavView 是 WebDAV 设置、上传与远程备份列表。
+func (f *Feature) webdavView(c ui.C) {
 	i18n := f.deps.I18n
 	ui.Scroll(c).FillWidth().FillHeight().Scrollbars().Children(func() {
 		ui.Column(c).FillWidth().Pad(kit.PagePad).Gap(12).Children(func() {
@@ -190,12 +210,50 @@ func (f *Feature) uploadView(c ui.C) {
 				}
 			})
 
-			ui.Divider(c)
 			last := i18n.T("backup.never")
 			if !f.lastUpload.IsZero() {
 				last = f.lastUpload.Local().Format("2006-01-02 15:04:05")
 			}
 			ui.Text(c, i18n.Tf("backup.lastUpload", "time", last)).FontSize(11).Muted()
+
+			ui.Divider(c)
+
+			ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+				ui.Text(c, i18n.T("backup.remote.title")).FontSize(13).Bold().Grow(1)
+				if f.listing || f.previewing {
+					ui.Spinner(c)
+				}
+				if ui.Button(c, i18n.T("backup.restore.refresh")).Outline().Small().Clicked() {
+					f.listRemote()
+				}
+			})
+			ui.Text(c, i18n.T("backup.restore.hint")).FontSize(10).Muted()
+
+			if len(f.remotes) == 0 {
+				empty.View(c, empty.Spec{
+					Icon: kit.IconEmptyInbox, Boxed: true, Title: i18n.T("backup.restore.empty"),
+				}, nil).FillWidth().Height(160)
+				return
+			}
+			ui.Column(c).FillWidth().Gap(6).Children(func() {
+				for idx, item := range f.remotes {
+					cc := c.KeyInt(idx)
+					ui.Row(cc).FillWidth().PadX(10).PadY(8).Gap(10).Items(ui.Center).
+						Radius(6).Background(c.Theme().Card)
+					ui.Column(cc).Grow(1).Gap(3).Children(func() {
+						ui.Text(cc, item.Name).FontSize(13).Bold().Ellipsis()
+						ui.Text(cc, fmt.Sprintf("%s · %s", humanSize(item.Size), item.ModTime.Local().Format("2006-01-02 15:04"))).
+							FontSize(10).Muted()
+					})
+					preview := ui.Button(cc, i18n.T("backup.restore.preview")).Outline().Small()
+					if f.previewing || f.restoring {
+						preview = preview.Disabled(true)
+					}
+					if preview.Clicked() {
+						f.downloadPreview(item)
+					}
+				}
+			})
 		})
 	})
 }
@@ -204,6 +262,97 @@ func (f *Feature) field(c ui.C, label string, value *string, placeholder string)
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
 		ui.Text(c, label).FontSize(11).Muted()
 		ui.TextField(c, value, "", placeholder).FillWidth()
+	})
+}
+
+// localView 是本地备份设置、导入恢复与备份历史。
+func (f *Feature) localView(c ui.C) {
+	i18n := f.deps.I18n
+	ui.Column(c).FillWidth().FillHeight().Children(func() {
+		ui.Column(c).FillWidth().Pad(kit.PagePad).PadBottom(8).Gap(10).Children(func() {
+			ui.Text(c, i18n.T("backup.local.settings")).FontSize(13).Bold()
+			ui.Column(c).FillWidth().Gap(4).Children(func() {
+				ui.Text(c, i18n.T("backup.local.dir")).FontSize(11).Muted()
+				ui.TextField(c, &f.localDir, "", f.defaultLocalDir()).FillWidth()
+			})
+			ui.Text(c, i18n.Tf("backup.local.dirHint", "dir", f.localDirPath())).FontSize(10).Muted()
+
+			ui.Row(c).Items(ui.Center).Children(func() {
+				ui.Checkbox(c, &f.includeClipboard, i18n.T("backup.includeClipboard"))
+			})
+			ui.Text(c, i18n.T("backup.includeClipboardHint")).FontSize(10).Muted()
+			ui.Text(c, i18n.T("backup.local.hint")).FontSize(10).Muted()
+			ui.Text(c, i18n.T("backup.lanchatExcluded")).FontSize(10).Muted()
+
+			ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+				if ui.Button(c, i18n.T("backup.saveSettings")).Outline().Clicked() {
+					f.saveSettings()
+				}
+				if f.localBusy {
+					ui.Spinner(c)
+				}
+				backup := ui.Button(c, i18n.T("backup.local.backupNow")).Outline()
+				if f.localBusy {
+					backup = backup.Disabled(true)
+				}
+				if backup.Clicked() {
+					f.localBackup()
+				}
+			})
+		})
+
+		ui.Divider(c)
+		ui.Row(c).FillWidth().PadX(kit.PagePad).PadY(8).Gap(8).Items(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).Gap(2).Children(func() {
+				ui.Text(c, i18n.T("backup.local.import")).FontSize(12).Bold()
+				ui.Text(c, i18n.T("backup.local.importHint")).FontSize(10).Muted()
+			})
+			if ui.Button(c, i18n.T("backup.local.importButton")).Outline().Small().Clicked() {
+				f.importLocal()
+			}
+		})
+		ui.Divider(c)
+
+		ui.Row(c).FillWidth().PadX(kit.PagePad).PadTop(10).PadBottom(6).Gap(8).Items(ui.Center).Children(func() {
+			ui.Text(c, i18n.T("backup.local.history")).FontSize(13).Bold().Grow(1)
+			if f.localListing {
+				ui.Spinner(c)
+			}
+			if ui.Button(c, i18n.T("backup.local.openDir")).Outline().Small().Clicked() {
+				f.openLocalDir()
+			}
+			if ui.Button(c, i18n.T("backup.local.refresh")).Outline().Small().Clicked() {
+				f.refreshLocal()
+			}
+		})
+
+		if len(f.localFiles) == 0 {
+			empty.View(c, empty.Spec{
+				Icon: kit.IconEmptyInbox, Boxed: true, Title: i18n.T("backup.local.empty"),
+			}, nil).Grow(1).FillWidth().PadX(kit.PagePad)
+			return
+		}
+		ui.List(c, &f.localList, len(f.localFiles), func(row ui.ListRow) {
+			if row.Index < 0 || row.Index >= len(f.localFiles) {
+				return
+			}
+			item := f.localFiles[row.Index]
+			row.Element.PadX(10).PadY(9).Gap(10).Items(ui.Center)
+			row.Element.Children(func() {
+				ui.Column(row.C).Grow(1).Gap(3).Children(func() {
+					ui.Text(row.C, item.Name).FontSize(13).Bold().Ellipsis()
+					ui.Text(row.C, fmt.Sprintf("%s · %s", humanSize(item.Size), item.ModTime.Local().Format("2006-01-02 15:04"))).
+						FontSize(10).Muted()
+				})
+				preview := ui.Button(row.C, i18n.T("backup.restore.preview")).Outline().Small()
+				if f.previewing || f.restoring {
+					preview = preview.Disabled(true)
+				}
+				if preview.Clicked() {
+					f.previewLocalFile(item.Path)
+				}
+			})
+		}).Grow(1).FillWidth()
 	})
 }
 
@@ -225,6 +374,7 @@ func (f *Feature) saveSettings() {
 		}
 		f.deps.Cfg.Backup.IncludeClipboard = f.includeClipboard
 		f.deps.Cfg.Backup.AutoHours = hours
+		f.deps.Cfg.Backup.LocalDir = strings.TrimSpace(f.localDir)
 		f.deps.Cfg.Backup = f.deps.Cfg.Backup.WithDefaults()
 		if f.deps.SaveConfig != nil {
 			if err := f.deps.SaveConfig(); err != nil {
@@ -241,6 +391,9 @@ func (f *Feature) saveSettings() {
 		f.password = ""
 	}
 	f.toaster.Show(f.deps.I18n.T("backup.saved"), "", ui.ToastSuccess)
+	if f.tab == tabLocal {
+		f.refreshLocal()
+	}
 }
 
 // upload 打包并上传。
@@ -259,6 +412,7 @@ func (f *Feature) upload() {
 	password := f.password
 	paths := f.deps.Paths
 	client := f.deps.Client
+	excludeDir := localExcludeDir(paths, f.localDirPath())
 
 	f.uploading = true
 	f.err = ""
@@ -285,7 +439,7 @@ func (f *Feature) upload() {
 		zipPath := filepath.Join(tmpDir, name)
 		defer os.Remove(zipPath)
 
-		files, err := collectFiles(paths, includeClip)
+		files, err := collectFilesWithExclude(paths, includeClip, excludeDir)
 		if err != nil {
 			f.post(func() { f.uploading = false; f.fail(err); f.invalidate() })
 			return
@@ -330,6 +484,124 @@ func (f *Feature) upload() {
 	}()
 }
 
+// localBackup 在本地备份目录创建 zip。
+func (f *Feature) localBackup() {
+	if f.localBusy {
+		return
+	}
+	paths := f.deps.Paths
+	dir := f.localDirPath()
+	includeClip := f.includeClipboard
+	f.localBusy = true
+	f.err = ""
+	f.invalidate()
+	go func() {
+		dest, err := createLocalBackup(paths, dir, includeClip)
+		f.post(func() {
+			f.localBusy = false
+			if err != nil {
+				f.fail(err)
+				f.invalidate()
+				return
+			}
+			f.toaster.Show(f.deps.I18n.T("backup.local.done"), filepath.Base(dest), ui.ToastSuccess)
+			f.refreshLocal()
+			f.invalidate()
+		})
+	}()
+}
+
+// refreshLocal 读取本地备份历史（不阻塞窗口线程）。
+func (f *Feature) refreshLocal() {
+	if f.localListing {
+		return
+	}
+	dir := f.localDirPath()
+	if f.app == nil {
+		files, err := listLocalBackups(dir)
+		if err != nil {
+			f.fail(err)
+			return
+		}
+		f.localFiles = files
+		return
+	}
+	f.localListing = true
+	f.invalidate()
+	go func() {
+		files, err := listLocalBackups(dir)
+		f.post(func() {
+			f.localListing = false
+			if err != nil {
+				f.fail(err)
+				f.invalidate()
+				return
+			}
+			f.localFiles = files
+			f.invalidate()
+		})
+	}()
+}
+
+// importLocal 用内置文件选择器挑一个 zip 备份包做恢复预览。
+func (f *Feature) importLocal() {
+	i18n := f.deps.I18n
+	kit.OpenFilePicker(kit.FilePickerOptions{
+		Title:    i18n.T("backup.local.importTitle"),
+		Patterns: []string{"*.zip"},
+		OnPick: func(path string) {
+			f.previewLocalFile(path)
+		},
+	})
+}
+
+// previewLocalFile 对本地历史或导入的 zip 生成恢复预览。
+func (f *Feature) previewLocalFile(path string) {
+	if f.previewing || f.restoring {
+		return
+	}
+	dataDir := f.deps.Paths.Root
+	f.previewing = true
+	f.err = ""
+	f.invalidate()
+	go func() {
+		preview, err := PreviewArchive(path, dataDir)
+		f.post(func() {
+			f.previewing = false
+			if err != nil {
+				f.fail(err)
+				f.invalidate()
+				return
+			}
+			f.preview = preview
+			f.previewZip = path
+			f.previewTemp = false
+			f.overwriteNewer = false
+			f.previewOpen = true
+			f.invalidate()
+		})
+	}()
+}
+
+// openLocalDir 在系统文件管理器里打开本地备份目录。
+func (f *Feature) openLocalDir() {
+	dir := f.localDirPath()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		f.fail(err)
+		f.invalidate()
+		return
+	}
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.Command("explorer", dir)
+	} else {
+		cmd = exec.Command("xdg-open", dir)
+	}
+	if err := cmd.Start(); err != nil {
+		f.failMsg(f.deps.I18n.T("backup.local.openFailed"))
+	}
+}
+
 // maybeAutoUpload 在窗口线程检查是否到了自动上传时间。
 func (f *Feature) maybeAutoUpload() {
 	if f.deps.Cfg == nil || f.uploading {
@@ -347,48 +619,6 @@ func (f *Feature) maybeAutoUpload() {
 	f.remoteDir = b.WebDAV.RemoteDir
 	f.includeClipboard = b.IncludeClipboard
 	f.upload()
-}
-
-// restoreView 是远程备份列表。
-func (f *Feature) restoreView(c ui.C) {
-	i18n := f.deps.I18n
-	ui.Row(c).FillWidth().Pad(kit.PagePad).PadBottom(8).Gap(8).Items(ui.Center).Children(func() {
-		ui.Text(c, i18n.T("backup.restore.hint")).FontSize(11).Muted().Grow(1)
-		if f.listing || f.downloading {
-			ui.Spinner(c)
-		}
-		if ui.Button(c, i18n.T("backup.restore.refresh")).Outline().Clicked() {
-			f.listRemote()
-		}
-	})
-
-	if len(f.remotes) == 0 {
-		empty.View(c, empty.Spec{
-			Icon: kit.IconEmptyInbox, Boxed: true, Title: i18n.T("backup.restore.empty"),
-		}, nil).Grow(1).FillWidth().PadX(kit.PagePad)
-		return
-	}
-	ui.List(c, &f.remoteList, len(f.remotes), func(row ui.ListRow) {
-		if row.Index < 0 || row.Index >= len(f.remotes) {
-			return
-		}
-		item := f.remotes[row.Index]
-		row.Element.PadX(10).PadY(9).Gap(10).Items(ui.Center)
-		row.Element.Children(func() {
-			ui.Column(row.C).Grow(1).Gap(3).Children(func() {
-				ui.Text(row.C, item.Name).FontSize(13).Bold().Ellipsis()
-				ui.Text(row.C, fmt.Sprintf("%s · %s", humanSize(item.Size), item.ModTime.Local().Format("2006-01-02 15:04"))).
-					FontSize(10).Muted()
-			})
-			preview := ui.Button(row.C, i18n.T("backup.restore.preview")).Outline().Small()
-			if f.downloading {
-				preview = preview.Disabled(true)
-			}
-			if preview.Clicked() {
-				f.downloadPreview(item)
-			}
-		})
-	}).Grow(1).FillWidth()
 }
 
 // listRemote 拉取远程目录。
@@ -448,20 +678,20 @@ func (f *Feature) downloadPreview(item RemoteFile) {
 	}
 	client := f.deps.Client
 	paths := f.deps.Paths
-	f.downloading = true
+	f.previewing = true
 	f.err = ""
 	f.invalidate()
 	go func() {
 		tmpDir := filepath.Join(paths.Cache, "webdav")
 		if err := os.MkdirAll(tmpDir, 0o700); err != nil {
-			f.post(func() { f.downloading = false; f.fail(err); f.invalidate() })
+			f.post(func() { f.previewing = false; f.fail(err); f.invalidate() })
 			return
 		}
 		zipPath := filepath.Join(tmpDir, "preview.zip")
 		_ = os.Remove(zipPath)
 		file, err := os.Create(zipPath)
 		if err != nil {
-			f.post(func() { f.downloading = false; f.fail(err); f.invalidate() })
+			f.post(func() { f.previewing = false; f.fail(err); f.invalidate() })
 			return
 		}
 		dav := &Client{BaseURL: url, Username: user, Password: password, HTTP: client}
@@ -471,12 +701,12 @@ func (f *Feature) downloadPreview(item RemoteFile) {
 		file.Close()
 		if err != nil {
 			_ = os.Remove(zipPath)
-			f.post(func() { f.downloading = false; f.fail(err); f.invalidate() })
+			f.post(func() { f.previewing = false; f.fail(err); f.invalidate() })
 			return
 		}
 		preview, err := PreviewArchive(zipPath, paths.Root)
 		f.post(func() {
-			f.downloading = false
+			f.previewing = false
 			if err != nil {
 				_ = os.Remove(zipPath)
 				f.fail(err)
@@ -485,6 +715,7 @@ func (f *Feature) downloadPreview(item RemoteFile) {
 			}
 			f.preview = preview
 			f.previewZip = zipPath
+			f.previewTemp = true
 			f.overwriteNewer = false
 			f.previewOpen = true
 			f.invalidate()
@@ -586,11 +817,24 @@ func (f *Feature) applyRestore() {
 
 func (f *Feature) closePreview() {
 	if f.previewZip != "" {
-		_ = os.Remove(f.previewZip)
+		if f.previewTemp {
+			_ = os.Remove(f.previewZip)
+		}
 		f.previewZip = ""
 	}
+	f.previewTemp = false
 	f.preview = nil
 	f.previewOpen = false
+}
+
+// defaultLocalDir 返回默认本地备份目录。
+func (f *Feature) defaultLocalDir() string {
+	return filepath.Join(f.deps.Paths.Root, "local-backups")
+}
+
+// localDirPath 返回当前生效的本地备份目录。
+func (f *Feature) localDirPath() string {
+	return localBackupDir(f.deps.Paths, f.localDir)
 }
 
 func (f *Feature) webdavSettings() (url, username, dir string) {

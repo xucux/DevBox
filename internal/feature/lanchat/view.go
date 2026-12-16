@@ -147,11 +147,14 @@ type Feature struct {
 	blessBursts  []blessBurst
 
 	conversations []Conversation
-	messages      []Message
-	activeConv    string
-	convList      ui.ListState
-	convAvatars   map[string]string
-	msgList       ui.ListState
+	// allConversations 含已隐藏（从最近会话删除但保留记录）的会话：
+	// 只给群聊联系人入口用，最近会话列表看 conversations。
+	allConversations []Conversation
+	messages         []Message
+	activeConv       string
+	convList         ui.ListState
+	convAvatars      map[string]string
+	msgList          ui.ListState
 	// input 用 ui.Field 而不是 string：只有拿到 Field 的 Editor 才能读到光标位置，
 	// @ 候选要按光标前的内容判断、并且精确替换掉「@查询串」这一段。
 	// 注意 Editor.Caret 是 rune 下标、字符串切片是字节下标，换算见 mention.go 的 byteIndex。
@@ -2938,7 +2941,7 @@ func (f *Feature) groupsView(c ui.C) {
 		f.groupCreateForm(c)
 	}
 	var joined []int
-	for idx, conv := range f.conversations {
+	for idx, conv := range f.allConversations {
 		if conv.Kind == ConvKindGroup || GroupIDFromConv(conv.ID) != "" {
 			joined = append(joined, idx)
 		}
@@ -2950,7 +2953,7 @@ func (f *Feature) groupsView(c ui.C) {
 				contactEmpty(c, i18n.T("lanchat.contacts.groupsEmpty"))
 			}
 			for _, idx := range joined {
-				f.groupConversationRow(c, f.conversations[idx])
+				f.groupConversationRow(c, f.allConversations[idx])
 			}
 		})
 	}

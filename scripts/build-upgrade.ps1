@@ -3,7 +3,7 @@
 # 先走一遍发行版构建（含 NSIS 安装包），再把安装包封装成可直接分发的升级 zip：
 #
 #   build\release\DevBox-<版本>-upgrade.zip
-#     ├─ DevBox-<版本>-setup.exe   NSIS 安装包（原地升级，保留用户数据）
+#     ├─ DevBox-<版本>-windows-<arch>-setup.exe   NSIS 安装包（原地升级，保留用户数据）
 #     ├─ upgrade.cmd               双击启动安装程序
 #     ├─ README.txt                升级步骤与静默参数
 #     └─ SHA256SUMS.txt            文件校验和
@@ -12,6 +12,7 @@
 #   .\build-upgrade.cmd                  # 先构建 release + 安装包，再打包
 #   .\build-upgrade.cmd -Verify          # 构建前跑全量验收
 #   .\build-upgrade.cmd -SkipBuild       # 复用 build\release 里已有的安装包
+#   .\build-upgrade.cmd -Arch arm64      # 指定架构（默认按宿主 PROCESSOR_ARCHITECTURE 推断）
 #
 # 需要 makensis（查找顺序同 build.ps1）；找不到时不能生成升级包，脚本会给出安装提示。
 # 升级包依赖安装程序自身的原地升级能力：跟随原安装位置、保留 %APPDATA%\DevBox。
@@ -22,10 +23,20 @@ param(
     [switch]$SkipBuild,
 
     # 构建前跑 go build / test / vet / viva vet
-    [switch]$Verify
+    [switch]$Verify,
+
+    # 目标架构：留空按宿主 PROCESSOR_ARCHITECTURE 推断（ARM64 → arm64，其余 amd64）
+    [string]$Arch = ''
 )
 
 $ErrorActionPreference = 'Stop'
+
+if ([string]::IsNullOrWhiteSpace($Arch)) {
+    if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { $Arch = 'arm64' } else { $Arch = 'amd64' }
+}
+if ($Arch -ne 'amd64' -and $Arch -ne 'arm64') {
+    throw "不支持的架构：$Arch（只支持 amd64 或 arm64）"
+}
 
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 
@@ -76,13 +87,13 @@ if ($Version -ne $SrcVersion) {
 if (-not $SkipBuild) {
     Write-Host '== 构建发行版与安装包 ==' -ForegroundColor Cyan
     # build.ps1 自己会做版本校验、图标检查与产物 -version 自检。
-    & (Join-Path $PSScriptRoot 'build.ps1') release -Arch amd64 -Verify:$Verify
+    & (Join-Path $PSScriptRoot 'build.ps1') release -Arch $Arch -Verify:$Verify
     if ($LASTEXITCODE -ne 0) {
         throw "构建失败（退出码 $LASTEXITCODE）"
     }
 }
 
-$Setup = Join-Path $Root "build\release\DevBox-$Version-setup.exe"
+$Setup = Join-Path $Root "build\release\DevBox-$Version-windows-$Arch-setup.exe"
 if (-not (Test-Path -LiteralPath $Setup)) {
     throw @"
 找不到安装包：$Setup

@@ -16,7 +16,7 @@
 # 产物：
 #   build\dev\devbox.exe        开发版
 #   build\release\devbox.exe    发行版
-#   build\release\DevBox-<版本>-setup.exe   Windows 发行版的安装包（需要 makensis）
+#   build\release\DevBox-<版本>-windows-<arch>-setup.exe   Windows 发行版的安装包（需要 makensis；arm64 需 3.10+）
 #
 # 安装包默认装到 D:\Program Files\DevBox（D-28；D: 不是固定盘时退回系统 Program Files）。
 # makensis 的查找顺序：$env:MAKENSIS → PATH → %LOCALAPPDATA%\DevBoxTools\nsis\makensis.exe；
@@ -171,6 +171,11 @@ try {
 
 $DevVersion = "$TomlVersion-dev.$Sha$Dirty"
 
+# 只有「目标平台与架构都等于宿主」时产物才能在本机跑 -version 自检；
+# 在 x64 宿主上交叉编 arm64 时不能尝试执行。
+$HostOS = (& go env GOHOSTOS).Trim()
+$HostArch = (& go env GOHOSTARCH).Trim()
+
 $ExeSuffix = if ($Target -eq 'windows') { '.exe' } else { '' }
 $DevOut = Join-Path $Root "build\dev\devbox$ExeSuffix"
 $RelOut = Join-Path $Root "build\release\devbox$ExeSuffix"
@@ -227,9 +232,8 @@ function Build-Dev {
 
     Write-Host "-> $DevOut  ($(Get-FileSize $DevOut))" -ForegroundColor Green
 
-    # 本机产物才跑 -version 自检：跨平台构建的执行不了。
-    $hostOS = (& go env GOHOSTOS).Trim()
-    if ($Target -eq $hostOS) {
+    # 本机同平台同架构的产物才跑 -version 自检：跨平台/跨架构构建的执行不了。
+    if ($Target -eq $HostOS -and $Arch -eq $HostArch) {
         $got = Get-ExeVersion -Path $DevOut
         if ($got -ne "devbox $DevVersion") {
             throw "版本校验失败：程序自报 '$got'，期望 'devbox $DevVersion'"
@@ -274,8 +278,7 @@ function Build-Release {
 
     Write-Host "-> $RelOut  ($(Get-FileSize $RelOut))" -ForegroundColor Green
 
-    $hostOS = (& go env GOHOSTOS).Trim()
-    if ($Target -eq $hostOS) {
+    if ($Target -eq $HostOS -and $Arch -eq $HostArch) {
         $got = Get-ExeVersion -Path $RelOut
         if ($got -ne "devbox $TomlVersion") {
             throw "版本校验失败：程序自报 '$got'，期望 'devbox $TomlVersion'"
@@ -302,11 +305,6 @@ function Build-Installer {
         return ''
     }
     if ($Target -ne 'windows') { return '' }
-    if ($Arch -ne 'amd64') {
-        Write-Host '== 安装包 ==' -ForegroundColor Cyan
-        Write-Host '安装包目前只支持 amd64（脚本按 64 位 Windows 校验），已跳过'
-        return ''
-    }
 
     $makensis = Find-Makensis
     if ([string]::IsNullOrWhiteSpace($makensis)) {
@@ -316,6 +314,23 @@ function Build-Installer {
         Write-Host '  2) 把 NSIS 3.x 的 zip 解压到 %LOCALAPPDATA%\DevBoxTools\nsis'
         Write-Host '  3) 设置环境变量 MAKENSIS 指向 makensis.exe'
         return ''
+    }
+
+    # ARM64 安装包需要 NSIS 3.10+（安装器里的 IsWow64Process2 架构校验与 ARM64 支持）。
+    if ($Arch -eq 'arm64') {
+        $verText = (& $makensis -VERSION 2>$null | Out-String).Trim()
+        $verMatch = [regex]::Match($verText, 'v?(\d+)\.(\d+)')
+        $arm64Ok = $false
+        if ($verMatch.Success) {
+            $verMajor = [int]$verMatch.Groups[1].Value
+            $verMinor = [int]$verMatch.Groups[2].Value
+            $arm64Ok = ($verMajor -gt 3) -or ($verMajor -eq 3 -and $verMinor -ge 10)
+        }
+        if (-not $arm64Ok) {
+            Write-Host '== 安装包 ==' -ForegroundColor Cyan
+            Write-Host "makensis 版本 $verText 不支持 ARM64 安装包（需要 3.10+），已跳过"
+            return ''
+        }
     }
 
     Write-Host '== 安装包 ==' -ForegroundColor Cyan
@@ -331,7 +346,7 @@ function Build-Installer {
     # Out-Host：函数要返回安装包路径，icogen 的进度行不能混进返回值。
     Invoke-Exe go @('run', 'tools/icogen/main.go', $iconRel, 'build\release\app.ico') | Out-Host
 
-    $installer = Join-Path $Root "build\release\DevBox-$TomlVersion-setup.exe"
+    $installer = Join-Path $Root "build\release\DevBox-$TomlVersion-windows-$Arch-setup.exe"
     $installerName = Split-Path -Leaf $installer
 
     # 注意：makensis 的路径必须给**反斜杠的 Windows 相对路径**（相对 scripts\）。

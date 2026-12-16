@@ -127,7 +127,7 @@ The trade-off: Viva's Windows backend is still marked Experimental. In exchange,
 
 ### Install a release
 
-1. Grab the latest `DevBox-<version>-setup.exe` (Windows installer) or the portable zip from [Releases](https://github.com/xucux/DevBox/releases).
+1. Grab the latest release from [Releases](https://github.com/xucux/DevBox/releases): Windows gets `DevBox-<version>-windows-amd64-setup.exe` (or `-arm64-`) and a portable zip; Linux gets `.deb` / `.rpm` / `.tar.gz` for amd64 and arm64; macOS gets `.dmg` / `.zip` for Apple Silicon and Intel.
 2. The installer defaults to `D:\Program Files\DevBox`, falling back to the system `Program Files` when no fixed `D:` drive exists.
 3. Uninstalling keeps `%APPDATA%\DevBox` (config, notes, chat history).
 
@@ -153,7 +153,7 @@ go tool viva dev ./cmd/devbox
 .\build.cmd release -Verify     # PowerShell on Windows (runs checks first)
 ```
 
-Artifacts: `build/dev/devbox.exe` (console build, logs visible), `build/release/devbox.exe` (GUI subsystem, embedded icon), and `build/release/DevBox-<version>-setup.exe`.
+Artifacts: `build/dev/devbox.exe` (console build, logs visible), `build/release/devbox.exe` (GUI subsystem, embedded icon), and `build/release/DevBox-<version>-windows-<arch>-setup.exe`.
 
 ---
 

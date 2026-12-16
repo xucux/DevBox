@@ -17,9 +17,9 @@
 #   开发版 = <版本>-dev.<git sha>[.dirty]，通过 -ldflags -X 注入，不影响清单。
 #
 # 产物：
-#   build/dev/devbox.exe                        （Linux：build/dev/devbox）
-#   build/release/devbox.exe                     （Linux：build/release/devbox）
-#   build/release/DevBox-<版本>-setup.exe        Windows 发行版的安装包（需要 makensis）
+#   build/dev/devbox.exe                                       （Linux：build/dev/devbox）
+#   build/release/devbox.exe                                    （Linux：build/release/devbox）
+#   build/release/DevBox-<版本>-windows-<arch>-setup.exe        Windows 发行版的安装包（需要 makensis；arm64 需 3.10+）
 #
 # 安装包默认装到 D:\Program Files\DevBox（D-28；D: 不是固定盘时退回系统 Program Files）。
 # makensis 的查找顺序：$MAKENSIS → PATH → %LOCALAPPDATA%\DevBoxTools\nsis\makensis.exe；
@@ -119,6 +119,11 @@ if [ "$TARGET" = "windows" ]; then
 	exe_suffix=".exe"
 fi
 
+# 只有「目标平台与架构都等于宿主」时产物才能在本机跑 `-version` 自检；
+# 在 x64 宿主上交叉编 arm64 时不能尝试执行。
+host_os=$(go env GOHOSTOS)
+host_arch=$(go env GOHOSTARCH)
+
 DEV_OUT="$ROOT/build/dev/devbox${exe_suffix}"
 REL_OUT="$ROOT/build/release/devbox${exe_suffix}"
 
@@ -161,8 +166,8 @@ build_dev() {
 		-o "$DEV_OUT" ./cmd/devbox
 	echo "→ $DEV_OUT  ($(size_of "$DEV_OUT"))"
 
-	# 在本机跑一次 -version，确认注入真的进了二进制（跨平台构建跑不了）。
-	if [ "$TARGET" = "$(go env GOHOSTOS)" ]; then
+	# 在本机跑一次 -version，确认注入真的进了二进制（跨平台/跨架构构建跑不了）。
+	if [ "$TARGET" = "$host_os" ] && [ "$ARCH" = "$host_arch" ]; then
 		got=$("$DEV_OUT" -version)
 		if [ "$got" != "devbox $dev_version" ]; then
 			echo "版本校验失败：程序自报 '$got'，期望 'devbox $dev_version'" >&2
@@ -205,7 +210,7 @@ build_release() {
 	fi
 	echo "→ $REL_OUT  ($(size_of "$REL_OUT"))"
 
-	if [ "$TARGET" = "$(go env GOHOSTOS)" ]; then
+	if [ "$TARGET" = "$host_os" ] && [ "$ARCH" = "$host_arch" ]; then
 		got=$("$REL_OUT" -version)
 		if [ "$got" != "devbox $toml_version" ]; then
 			echo "版本校验失败：程序自报 '$got'，期望 'devbox $toml_version'" >&2
@@ -247,11 +252,6 @@ build_installer() {
 	if [ "$TARGET" != "windows" ]; then
 		return
 	fi
-	if [ "$ARCH" != "amd64" ]; then
-		echo "== 安装包 =="
-		echo "安装包目前只支持 amd64（脚本按 64 位 Windows 校验），已跳过" >&2
-		return
-	fi
 
 	makensis=$(find_makensis) || makensis=""
 	if [ -z "$makensis" ]; then
@@ -261,6 +261,24 @@ build_installer() {
 		echo "  2) 把 NSIS 3.x 的 zip 解压到 %LOCALAPPDATA%\\DevBoxTools\\nsis" >&2
 		echo "  3) 设置环境变量 MAKENSIS 指向 makensis.exe" >&2
 		return
+	fi
+
+	# ARM64 安装包需要 NSIS 3.10+（安装器里的 IsWow64Process2 架构校验与 ARM64 支持）。
+	if [ "$ARCH" = "arm64" ]; then
+		makensis_ver=$("$makensis" -VERSION 2>/dev/null | tr -d '\r')
+		makensis_ok=0
+		if [[ "$makensis_ver" =~ v([0-9]+)\.([0-9]+) ]]; then
+			ver_major=$((10#${BASH_REMATCH[1]}))
+			ver_minor=$((10#${BASH_REMATCH[2]}))
+			if [ "$ver_major" -gt 3 ] || { [ "$ver_major" -eq 3 ] && [ "$ver_minor" -ge 10 ]; }; then
+				makensis_ok=1
+			fi
+		fi
+		if [ "$makensis_ok" != "1" ]; then
+			echo "== 安装包 =="
+			echo "makensis 版本 ${makensis_ver:-未知} 不支持 ARM64 安装包（需要 3.10+），已跳过" >&2
+			return
+		fi
 	fi
 
 	echo "== 安装包 =="
@@ -278,7 +296,7 @@ build_installer() {
 	# 安装程序的 MUI 图标要 .ico：用与 exe 图标同源的编码器（viva 的 winpkg）现转一份。
 	go run tools/icogen/main.go "$icon_rel" "$ROOT/build/release/app.ico"
 
-	installer="$ROOT/build/release/DevBox-${toml_version}-setup.exe"
+	installer="$ROOT/build/release/DevBox-${toml_version}-windows-${ARCH}-setup.exe"
 	out_rel="..\\build\\release\\$(basename "$installer")"
 
 	# 注意：makensis 的路径必须给**反斜杠的 Windows 相对路径**（相对 scripts/）。

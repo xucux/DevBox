@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -38,9 +39,28 @@ type Manifest struct {
 //   - cache/recommend.md 与缓存元信息
 //   - data.db（仅在显式勾选「包含剪贴板历史」时）
 func collectFiles(paths core.Paths, includeClipboard bool) ([]ManifestFile, error) {
+	return collectFilesWithExclude(paths, includeClipboard, "")
+}
+
+// collectFilesWithExclude 与 collectFiles 相同，但跳过 excludeDir 下的文件。
+//
+// 本地备份目录若被用户配到白名单目录内（如 backups/local），
+// 不排除会把旧备份 zip 再打进新包，越备越大。
+func collectFilesWithExclude(paths core.Paths, includeClipboard bool, excludeDir string) ([]ManifestFile, error) {
 	var out []ManifestFile
+	excludeAbs := ""
+	if strings.TrimSpace(excludeDir) != "" {
+		if abs, err := filepath.Abs(excludeDir); err == nil {
+			excludeAbs = abs
+		}
+	}
 
 	add := func(rel, abs string) error {
+		if excludeAbs != "" {
+			if fileAbs, err := filepath.Abs(abs); err == nil && sameOrUnder(excludeAbs, fileAbs) {
+				return nil
+			}
+		}
 		info, err := os.Stat(abs)
 		if os.IsNotExist(err) {
 			return nil
@@ -124,4 +144,19 @@ func safeJoin(root, rel string) (string, error) {
 		return "", fmt.Errorf("非法路径: %s", rel)
 	}
 	return filepath.Join(root, clean), nil
+}
+
+// sameOrUnder 报告 path 是否等于 dir 或位于 dir 之下。
+func sameOrUnder(dir, path string) bool {
+	d := filepath.Clean(dir)
+	p := filepath.Clean(path)
+	if runtime.GOOS == "windows" {
+		d = strings.ToLower(d)
+		p = strings.ToLower(p)
+	}
+	rel, err := filepath.Rel(d, p)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }

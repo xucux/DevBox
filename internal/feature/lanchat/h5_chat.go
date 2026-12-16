@@ -86,7 +86,7 @@ func (f *Feature) h5Conversations() ([]h5Conversation, error) {
 		Kind:  ConvKindDevice,
 	})
 	for _, conv := range convs {
-		if conv.ID == assistantID {
+		if conv.ID == assistantID || conv.Hidden {
 			continue
 		}
 		title := conv.Title

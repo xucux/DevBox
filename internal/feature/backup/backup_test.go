@@ -165,6 +165,98 @@ func TestCreatePreviewExtract(t *testing.T) {
 	}
 }
 
+func TestLocalBackupAndHistory(t *testing.T) {
+	p := testPaths(t)
+	dir := filepath.Join(p.Backups, "local")
+	first, err := createLocalBackup(p, dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(first); err != nil {
+		t.Fatalf("first local backup missing: %v", err)
+	}
+
+	if err := os.WriteFile(filepath.Join(p.Notes, "a.md"), []byte("# updated"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	second, err := createLocalBackup(p, dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second == first {
+		t.Fatal("second backup should not overwrite the first")
+	}
+
+	files, err := listLocalBackups(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 2 {
+		t.Fatalf("local backups = %d, want 2", len(files))
+	}
+	if files[0].Name != filepath.Base(second) {
+		t.Fatalf("history not sorted by newest: %+v", files)
+	}
+
+	// 备份目录位于白名单目录内时，新包不能再包含旧备份 zip。
+	manifest, err := ReadManifest(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range manifest.Files {
+		if strings.HasPrefix(entry.Path, "backups/local/") || strings.HasSuffix(entry.Path, ".zip") {
+			t.Fatalf("local backup leaked into archive: %s", entry.Path)
+		}
+	}
+	foundNote := false
+	for _, entry := range manifest.Files {
+		if entry.Path == "notes/a.md" {
+			foundNote = true
+		}
+	}
+	if !foundNote {
+		t.Fatal("notes/a.md missing from local backup")
+	}
+
+	preview, err := PreviewArchive(second, p.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(preview) == 0 {
+		t.Fatal("preview should list files")
+	}
+
+	// 关闭本地预览不能删掉历史 zip。
+	f := New(Deps{Paths: p})
+	f.previewZip = second
+	f.previewTemp = false
+	f.closePreview()
+	if _, err := os.Stat(second); err != nil {
+		t.Fatalf("closing local preview deleted history zip: %v", err)
+	}
+	// 临时下载包关闭时要删。
+	tmp := filepath.Join(t.TempDir(), "preview.zip")
+	if err := os.WriteFile(tmp, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.previewZip = tmp
+	f.previewTemp = true
+	f.closePreview()
+	if _, err := os.Stat(tmp); !os.IsNotExist(err) {
+		t.Fatalf("temp preview zip should be removed, err=%v", err)
+	}
+
+	if got := localBackupDir(p, ""); got != filepath.Join(p.Root, "local-backups") {
+		t.Fatalf("default local dir = %q", got)
+	}
+	if got := localExcludeDir(p, dir); got == "" {
+		t.Fatal("local dir inside root should be excluded")
+	}
+	if got := localExcludeDir(p, t.TempDir()); got != "" {
+		t.Fatalf("outside local dir should not be excluded, got %q", got)
+	}
+}
+
 func TestWebDAVClient(t *testing.T) {
 	stored := map[string][]byte{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

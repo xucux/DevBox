@@ -823,7 +823,7 @@ type RecommendConfig struct {
 	URL string `json:"url"`
 }
 
-// BackupConfig 是 WebDAV 备份设置。
+// BackupConfig 是备份设置（WebDAV 与本地备份共用内容策略）。
 type BackupConfig struct {
 	WebDAV           WebDAVConfig `json:"webdav"`
 	IncludeClipboard bool         `json:"includeClipboard"`
@@ -831,6 +831,8 @@ type BackupConfig struct {
 	AutoHours int `json:"autoHours"`
 	// LastUpload 是上次成功上传时间，用于自动上传的节流。
 	LastUpload time.Time `json:"lastUpload,omitempty"`
+	// LocalDir 是本地备份目录；为空时用 <数据根目录>/local-backups。
+	LocalDir string `json:"localDir,omitempty"`
 }
 
 // WebDAVConfig 是连接参数；密码单独存系统密钥链，不在这里。

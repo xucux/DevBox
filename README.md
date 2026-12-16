@@ -127,7 +127,7 @@ DevBox 是一个 Windows / Linux 桌面端开发者工具箱：单进程、原�
 
 ### 直接使用
 
-1. 到 [Releases](https://github.com/xucux/DevBox/releases) 下载最新的 `DevBox-<版本>-setup.exe`（Windows 安装包）或便携 zip。
+1. 到 [Releases](https://github.com/xucux/DevBox/releases) 下载：Windows 选 `DevBox-<版本>-windows-amd64-setup.exe`（ARM64 用 `-arm64-`）或便携 zip；Linux 提供 `.deb` / `.rpm` / `.tar.gz`（amd64 与 arm64）；macOS 提供 `.dmg` / `.zip`（Apple Silicon 与 Intel）。
 2. 安装包默认装到 `D:\Program Files\DevBox`；没有固定 D 盘时回落到系统 `Program Files`。
 3. 卸载不会删除 `%APPDATA%\DevBox` 下的配置、笔记与聊天记录。
 
@@ -153,7 +153,7 @@ go tool viva dev ./cmd/devbox
 .\build.cmd release -Verify     # Windows PowerShell（先跑验收再出包）
 ```
 
-产物位置：开发版 `build/dev/devbox.exe`（带控制台，方便看日志），发行版 `build/release/devbox.exe`（GUI 子系统、内嵌图标），安装包 `build/release/DevBox-<版本>-setup.exe`。
+产物位置：开发版 `build/dev/devbox.exe`（带控制台，方便看日志），发行版 `build/release/devbox.exe`（GUI 子系统、内嵌图标），安装包 `build/release/DevBox-<版本>-windows-<arch>-setup.exe`。
 
 ---
 

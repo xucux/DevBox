@@ -20,7 +20,7 @@ func TestChatHeaderHeightMatchesNavTab(t *testing.T) {
 	}
 }
 
-func TestChatStoreDeleteAndClearConversations(t *testing.T) {
+func TestChatStoreHideAndClearConversations(t *testing.T) {
 	store := openTestStore(t, "self")
 	now := time.Now()
 	convA := DirectConvID("self", "peer-a")
@@ -38,43 +38,74 @@ func TestChatStoreDeleteAndClearConversations(t *testing.T) {
 	if err := store.SaveGroup(group); err != nil {
 		t.Fatal(err)
 	}
+	findConv := func(id string) (Conversation, bool) {
+		t.Helper()
+		convs, err := store.Conversations()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, conv := range convs {
+			if conv.ID == id {
+				return conv, true
+			}
+		}
+		return Conversation{}, false
+	}
 
-	if err := store.DeleteConversation(convA); err != nil {
+	// 隐藏会话：打 Hidden 标记并清未读，消息与 msgids 索引必须保留。
+	if err := store.HideConversation(convA); err != nil {
 		t.Fatal(err)
 	}
-	if msgs, err := store.Messages(convA, 10); err != nil || len(msgs) != 0 {
-		t.Fatalf("删除会话后仍能读到消息: %+v, %v", msgs, err)
+	conv, ok := findConv(convA)
+	if !ok {
+		t.Fatal("隐藏后会话项被误删")
 	}
-	if _, ok, err := store.MessageByID("a1"); err != nil || ok {
-		t.Fatalf("删除会话后 msgids 索引未清: ok=%v err=%v", ok, err)
+	if !conv.Hidden || conv.Unread != 0 || conv.Mentions != 0 {
+		t.Fatalf("隐藏后的会话项 = %+v，想要 Hidden=true 且未读归零", conv)
 	}
-	convs, err := store.Conversations()
-	if err != nil {
-		t.Fatal(err)
+	if msgs, err := store.Messages(convA, 10); err != nil || len(msgs) != 2 {
+		t.Fatalf("隐藏会话后历史消息丢失: %+v, %v", msgs, err)
 	}
-	var kept []string
-	for _, conv := range convs {
-		kept = append(kept, conv.ID)
+	if _, ok, err := store.MessageByID("a1"); err != nil || !ok {
+		t.Fatalf("隐藏会话后 msgids 索引丢失: ok=%v err=%v", ok, err)
 	}
-	if len(convs) != 2 || convs[0].ID != convB || convs[1].ID != GroupConvID("g1") {
-		t.Fatalf("删除后会话列表 = %v, %v", kept, err)
+	if convB, ok := findConv(convB); !ok || convB.Hidden {
+		t.Fatalf("误隐藏了其它会话: %+v ok=%v", convB, ok)
 	}
 	if msgs, _ := store.Messages(convB, 10); len(msgs) != 1 {
 		t.Fatalf("误删了其它会话的消息: %+v", msgs)
 	}
 	if _, ok, err := store.Group("g1"); err != nil || !ok {
-		t.Fatalf("删除会话误删了群资料: ok=%v err=%v", ok, err)
+		t.Fatalf("隐藏会话误删了群资料: ok=%v err=%v", ok, err)
 	}
 
-	// 新消息到来会重新建出会话（群聊仍在联系人列表里，私聊重新开聊也靠这条）。
+	// 从联系人/群聊入口重新打开：清除隐藏，旧历史还在。
+	if err := store.UnhideConversation(convA); err != nil {
+		t.Fatal(err)
+	}
+	if conv, _ = findConv(convA); conv.Hidden {
+		t.Fatal("重新打开后仍带隐藏标记")
+	}
+	if msgs, _ := store.Messages(convA, 10); len(msgs) != 2 {
+		t.Fatalf("重新打开后历史不完整: %+v", msgs)
+	}
+
+	// 隐藏后收到新消息：会话自动回到列表，旧历史与新消息都在，未读从 0 起算。
+	if err := store.HideConversation(convA); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := store.SaveMessage(Message{
 		ID: "a3", ConvID: convA, From: "peer-a", To: "self", Kind: MsgKindText, Text: "回来了",
 		TS: now.Add(3 * time.Second), State: MsgStateReceive,
 	}, true); err != nil {
 		t.Fatal(err)
 	}
-	if convs, _ := store.Conversations(); len(convs) != 3 {
-		t.Fatalf("新消息没有重新建出会话: %+v", convs)
+	conv, _ = findConv(convA)
+	if conv.Hidden || conv.Unread != 1 {
+		t.Fatalf("新消息未恢复会话: %+v", conv)
+	}
+	if msgs, _ := store.Messages(convA, 10); len(msgs) != 3 {
+		t.Fatalf("新消息到来后旧历史丢失: %+v", msgs)
 	}
 
 	if err := store.ClearConversations(); err != nil {
@@ -91,6 +122,54 @@ func TestChatStoreDeleteAndClearConversations(t *testing.T) {
 	}
 	if _, ok, err := store.Group("g1"); err != nil || !ok {
 		t.Fatalf("清空会话误删了群资料: ok=%v err=%v", ok, err)
+	}
+}
+
+// 隐藏的会话不出现在 H5 的最近会话列表；重新打开后恢复。
+func TestH5ConversationsSkipHidden(t *testing.T) {
+	i18n := mustI18n(t)
+	root := t.TempDir()
+	db, err := corestore.Open(filepath.Join(root, "lanchat.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	f := New(Deps{I18n: i18n, Paths: core.Paths{Root: root}, DB: db})
+	f.loaded = true
+	f.ident = Identity{NodeID: "self"}
+	f.cfg = DefaultConfig()
+	f.chat = NewChatStore(db, "self")
+
+	convID := DirectConvID("self", "peer")
+	if _, err := f.chat.SaveMessage(Message{
+		ID: "h1", ConvID: convID, From: "peer", FromNick: "小林", To: "self",
+		Kind: MsgKindText, Text: "手机端", TS: time.Now(), State: MsgStateReceive,
+	}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.chat.HideConversation(convID); err != nil {
+		t.Fatal(err)
+	}
+	has := func() bool {
+		list, err := f.h5Conversations()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range list {
+			if item.ID == convID {
+				return true
+			}
+		}
+		return false
+	}
+	if has() {
+		t.Fatal("隐藏会话仍出现在 H5 最近会话列表")
+	}
+	if err := f.chat.UnhideConversation(convID); err != nil {
+		t.Fatal(err)
+	}
+	if !has() {
+		t.Fatal("重新打开后 H5 列表未恢复会话")
 	}
 }
 
@@ -165,11 +244,31 @@ func TestConversationContextMenuDeletesConversation(t *testing.T) {
 	if len(f.conversations) != 0 || f.activeConv != "" {
 		t.Fatalf("删除后仍有会话: %+v active=%q", f.conversations, f.activeConv)
 	}
-	if msgs, err := f.chat.Messages(convID, 10); err != nil || len(msgs) != 0 {
-		t.Fatalf("删除后库里仍有消息: %+v, %v", msgs, err)
+	// 删除会话只是从最近列表移除（隐藏）：历史消息仍保留，可从联系人重新打开。
+	if msgs, err := f.chat.Messages(convID, 10); err != nil || len(msgs) != 1 {
+		t.Fatalf("删除会话后历史消息丢失: %+v, %v", msgs, err)
+	}
+	if !session.HasText(f.deps.I18n.T("lanchat.conv.deletedKept")) {
+		t.Fatal("删除会话后缺少聊天记录保留提示")
+	}
+	if len(f.allConversations) != 1 || !f.allConversations[0].Hidden {
+		t.Fatalf("隐藏标记未落到会话项: %+v", f.allConversations)
 	}
 	if !session.HasText(f.deps.I18n.T("lanchat.chat.emptyConversations")) {
 		t.Fatal("删除后列表未显示空态")
+	}
+	// 重新从联系人进入：会话恢复显示，旧历史可见。
+	f.startConversation("peer-node")
+	for i := 0; i < 2; i++ {
+		if err := session.Frame(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.activeConv != convID || len(f.conversations) != 1 {
+		t.Fatalf("重新打开后会话未恢复: active=%q convs=%+v", f.activeConv, f.conversations)
+	}
+	if !session.HasText("待删除会话") {
+		t.Fatal("重新打开后历史消息未显示")
 	}
 }
 

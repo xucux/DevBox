@@ -217,7 +217,7 @@ go vet -tags visual ./...       # 带 visual tag 的截图工具也要编译通�
 # 出包（详见 docs/编译与发布.md）
 ./scripts/build.sh              # 开发版 build/dev + 发行版 build/release（带图标、无控制台）
 ./scripts/build.sh --verify     # 先跑下面的验收门槛，再出包
-./scripts/build.sh release      # 发行版 + 安装包 build/release/DevBox-<版本>-setup.exe
+./scripts/build.sh release      # 发行版 + 安装包 build/release/DevBox-<版本>-windows-<arch>-setup.exe（arm64 需 NSIS 3.10+）
 # Windows 上等价的 PowerShell 版（功能一致，可双击）：
 .\build.cmd                     # = scripts\build.ps1 all
 .\build.cmd release -Verify     # 只出发行版并先验收

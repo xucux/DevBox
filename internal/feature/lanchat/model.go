@@ -149,7 +149,10 @@ type Conversation struct {
 	Unread  int      `json:"unread"`
 	// Mentions 是未读里「@我」的条数：会话列表用它把红点换成 @ 角标。
 	// 旧库没有这个字段，反序列化为 0。
-	Mentions  int       `json:"mentions,omitempty"`
+	Mentions int `json:"mentions,omitempty"`
+	// Hidden 表示会话已从本机「最近会话」列表移除，但会话项与全部消息仍保留：
+	// 重新打开（联系人/群聊列表）或收到新消息时清除。旧库没有这个字段，默认 false。
+	Hidden    bool      `json:"hidden,omitempty"`
 	LastText  string    `json:"lastText,omitempty"`
 	LastAt    time.Time `json:"lastAt,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt"`
