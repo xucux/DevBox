@@ -208,6 +208,63 @@ func TestAboutShowsVersionHistory(t *testing.T) {
 	}
 }
 
+// 「关于」只列最近 3 条更新记录，更多记录进「查看更多」分页弹窗；从弹窗里仍可打开详情。
+func TestAboutHistoryPreviewAndPagination(t *testing.T) {
+	entries := make([]core.VersionEntry, 0, 10)
+	for i := 0; i < 10; i++ {
+		entries = append(entries, core.VersionEntry{
+			Version: fmt.Sprintf("0.2.%d", i),
+			Date:    "2026-12-10",
+			Title:   fmt.Sprintf("版本条目%02d", i),
+			Notes:   fmt.Sprintf("第 %d 条的完整说明", i),
+		})
+	}
+	_, driver, _ := openWith(t, func(deps *shell.Deps) { deps.VersionHistory = entries })
+	click(t, driver, "设置")
+	click(t, driver, "关于")
+
+	for _, want := range []string{"版本条目00", "版本条目01", "版本条目02"} {
+		if !shows(driver, want) {
+			t.Fatalf("「关于」应展示最近 3 条中的 %q", want)
+		}
+	}
+	for _, gone := range []string{"版本条目03", "版本条目09"} {
+		if shows(driver, gone) {
+			t.Fatalf("「关于」不应直接列出第 4 条之后的记录 %q", gone)
+		}
+	}
+
+	click(t, driver, "查看更多（共 10 条）")
+	for _, want := range []string{"全部更新记录", "第 1 / 2 页"} {
+		if !shows(driver, want) {
+			t.Fatalf("分页弹窗缺少 %q", want)
+		}
+	}
+
+	click(t, driver, "下一页")
+	if !shows(driver, "第 2 / 2 页") {
+		t.Fatal("翻页后没有到第 2 页")
+	}
+	click(t, driver, "版本条目08")
+	if !shows(driver, "第 8 条的完整说明") {
+		t.Fatal("分页弹窗里点记录没有打开详情弹窗")
+	}
+
+	// Esc 只关最上层的详情弹窗，分页弹窗仍停在原页。
+	if err := driver.Key(gfx.KeyEscape, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if shows(driver, "第 8 条的完整说明") {
+		t.Fatal("按 Esc 后详情弹窗仍然可见")
+	}
+	if !shows(driver, "第 2 / 2 页") {
+		t.Fatal("关掉详情弹窗后分页弹窗没有停在原页")
+	}
+}
+
 // 「更新」分类展示当前版本与通道；打开 beta 开关会回调落盘并切换通道文案。
 func TestUpdateTabAndBetaSwitch(t *testing.T) {
 	_, driver, p := open(t)

@@ -3,6 +3,7 @@ package shell
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	vivaapp "github.com/vivaui/viva/app"
@@ -55,6 +56,12 @@ const (
 	keyAutoStart     = 3400
 	keyVersionRow    = 3500
 	keyAboutRepo     = 3600
+	keyHistoryMore   = 3610
+	keyHistoryPrev   = 3611
+	keyHistoryNext   = 3612
+	// keyHistoryAllRow 是「全部更新记录」弹窗里的行；与「关于」页的 keyVersionRow
+	// 分开，因为两个列表会同时存在（弹窗叠在设置页上）。
+	keyHistoryAllRow = 3620
 	keyUpdateBeta    = 3700
 	keyUpdateCheck   = 3710
 	keyUpdateInstall = 3711
@@ -75,6 +82,12 @@ const (
 	clipEntriesStep = 100
 	clipEntriesMin  = 200
 	clipEntriesMax  = 20000
+)
+
+// 「关于」页的更新记录只列最近几条，其余收进分页弹窗。
+const (
+	historyPreviewCount = 3
+	historyPageSize     = 8
 )
 
 // settings 声明设置弹窗。关闭方式交给 ui.Modal：Esc、点遮罩、右上角关闭、「完成」都把它置 false。
@@ -342,7 +355,8 @@ func (s *Shell) languagePane(c ui.C) {
 }
 
 // aboutPane 是「关于」分类：版本、平台与能力探测结果，出问题时便于让人一眼报给开发者。
-// 下方是开源地址与版本迭代记录：点任意一条记录打开详情弹窗（Markdown 正文）。
+// 下方是开源地址与最近几条版本记录：点任意一条记录打开详情弹窗（Markdown 正文），
+// 记录多于 historyPreviewCount 条时末尾给「查看更多」，在分页弹窗里看全部。
 func (s *Shell) aboutPane(c ui.C) {
 	i18n := s.deps.I18n
 	caps := s.deps.Caps
@@ -380,18 +394,31 @@ func (s *Shell) aboutPane(c ui.C) {
 		ui.Text(c, i18n.T("settings.about.noHistory")).FontSize(11).Muted()
 		return
 	}
+	shown := s.history
+	if len(shown) > historyPreviewCount {
+		shown = shown[:historyPreviewCount]
+	}
 	ui.Column(c).FillWidth().Gap(3).Children(func() {
-		for idx, entry := range s.history {
-			s.historyRow(c, idx, entry)
+		for idx, entry := range shown {
+			s.historyRow(c, keyVersionRow+idx, idx, entry)
 		}
 	})
+	if len(s.history) > historyPreviewCount {
+		ui.Row(c).FillWidth().PadTop(4).Children(func() {
+			if ui.Button(c.KeyInt(keyHistoryMore), i18n.Tf("settings.about.more", "total", strconv.Itoa(len(s.history)))).
+				Outline().Small().Clicked() {
+				s.openHistoryList()
+			}
+		})
+	}
 }
 
 // historyRow 是版本记录的一行：版本号 + 标题 + 日期，当前版本带标记。
-func (s *Shell) historyRow(c ui.C, idx int, entry core.VersionEntry) {
+// key 由调用方给：关于页与「全部更新记录」弹窗的列表同时存在，不能用同一段 key。
+func (s *Shell) historyRow(c ui.C, key, idx int, entry core.VersionEntry) {
 	theme := c.Theme()
 	i18n := s.deps.I18n
-	cc := c.KeyInt(keyVersionRow + idx)
+	cc := c.KeyInt(key)
 	title := s.versionTitle(entry)
 	label := title
 	if strings.TrimSpace(label) == "" {
@@ -418,6 +445,62 @@ func (s *Shell) historyRow(c ui.C, idx int, entry core.VersionEntry) {
 			ui.Text(cc, entry.Date).FontSize(10).Muted()
 		}
 	})
+}
+
+// historyList 是「全部更新记录」弹窗：每页 historyPageSize 条，底部翻页；
+// 点某条仍打开详情弹窗（叠在它之上），关掉详情回到这一页。
+func (s *Shell) historyList(c ui.C) {
+	if !s.historyAllOpen || len(s.history) <= historyPreviewCount {
+		return
+	}
+	i18n := s.deps.I18n
+	pages := (len(s.history) + historyPageSize - 1) / historyPageSize
+	page := min(max(s.historyPage, 0), pages-1)
+	s.historyPage = page
+
+	ui.Modal(c, &s.historyAllOpen, i18n.T("settings.about.allTitle"), ui.ModalSpec{Width: 560, Height: 430},
+		func() { s.historyListBody(c, page, pages) },
+		nil,
+	)
+}
+
+// historyListBody 是分页列表与翻页条。
+func (s *Shell) historyListBody(c ui.C, page, pages int) {
+	i18n := s.deps.I18n
+	start := page * historyPageSize
+	end := min(start+historyPageSize, len(s.history))
+
+	ui.Column(c).FillWidth().Gap(3).Children(func() {
+		for idx := start; idx < end; idx++ {
+			s.historyRow(c, keyHistoryAllRow+idx-start, idx, s.history[idx])
+		}
+	})
+	if pages <= 1 {
+		return
+	}
+	ui.Row(c).FillWidth().Items(ui.Center).Gap(8).PadTop(10).Children(func() {
+		if ui.Button(c.KeyInt(keyHistoryPrev), i18n.T("settings.about.prev")).Outline().Small().
+			Disabled(page <= 0).Clicked() {
+			s.historyPage = page - 1
+			s.invalidate()
+		}
+		ui.Text(c, i18n.Tf("settings.about.page", "page", strconv.Itoa(page+1), "pages", strconv.Itoa(pages))).FontSize(11).Muted()
+		if ui.Button(c.KeyInt(keyHistoryNext), i18n.T("settings.about.next")).Outline().Small().
+			Disabled(page >= pages-1).Clicked() {
+			s.historyPage = page + 1
+			s.invalidate()
+		}
+	})
+}
+
+// openHistoryList 打开「全部更新记录」弹窗，每次从第一页开始。
+func (s *Shell) openHistoryList() {
+	if len(s.history) <= historyPreviewCount {
+		return
+	}
+	s.historyAllOpen = true
+	s.historyPage = 0
+	s.invalidate()
 }
 
 // versionDetail 声明版本详情弹窗；它叠在设置弹窗之上，关闭后回到「关于」。

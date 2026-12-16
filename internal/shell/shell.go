@@ -140,10 +140,13 @@ type Shell struct {
 	elevateErr     string
 
 	// 版本历史：列表数据来自内嵌 JSON，弹窗开关与当前条目是纯界面状态。
-	history     []core.VersionEntry
-	historyOpen bool
-	historyIdx  int
-	repoErr     string
+	// historyAllOpen/historyPage 是「全部更新记录」分页弹窗的开关与页码。
+	history        []core.VersionEntry
+	historyOpen    bool
+	historyIdx     int
+	historyAllOpen bool
+	historyPage    int
+	repoErr        string
 	// md 是版本详情弹窗的 Markdown 渲染状态（解析与排版缓存归它持有）。
 	md mdview.State
 
@@ -280,7 +283,8 @@ func (s *Shell) View(c ui.C) {
 
 	// 弹窗声明在页面最后：它自带遮罩与键盘作用域，压在整页之上。
 	s.settings(c)
-	// 版本历史详情叠在设置弹窗之上：点「关于」里的某条记录后打开。
+	// 全部更新记录分页弹窗叠在设置弹窗之上；详情弹窗再叠在它之上。
+	s.historyList(c)
 	s.versionDetail(c)
 	// 更新弹窗：顶栏更新图标或通知 Toast 的「查看」打开。
 	s.updateDialog(c)
