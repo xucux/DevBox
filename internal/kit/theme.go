@@ -360,7 +360,6 @@ func LinkColor(theme gfx.Theme) gfx.Color {
 	return gfx.RGB24(0x1A5FD0)
 }
 
-
 // StoneColors 返回棋类对弈双方的棋子填色与描边。
 //
 // 填色是固定深浅两色，不随主题走：跟随主题的「白子」在浅色模式下会与背景撞色
@@ -368,4 +367,96 @@ func LinkColor(theme gfx.Theme) gfx.Color {
 // 深背景上的深子都有轮廓可辨。
 func StoneColors(theme gfx.Theme) (dark, light, border gfx.Color) {
 	return gfx.RGB24(0x2E333D), gfx.RGB24(0xF3F4F6), theme.MutedForeground
+}
+
+// GameColors 是牌桌 / 纸牌 / 麻将牌 / 棋盘等对局界面专用色。
+//
+// 「实物」颜色（纸牌纸面、麻将象牙白、棋盘木色、棋子、牌背）是固定色，
+// 不随明暗主题反相；牌桌底、座位面板与金色高亮随主题取明暗两套值，
+// 其余页面表面与文字仍然从 gfx.Theme 取。
+type GameColors struct {
+	CardFrom, CardTo         gfx.Color // 纸牌纸面渐变（固定）
+	CardInk, SuitRed         gfx.Color // 牌面墨色、红桃/方块/大王（固定）
+	CardEdge                 gfx.Color // 牌面内描边
+	CardBackFrom, CardBackTo gfx.Color // 牌背渐变（固定）
+	CardBackEdge             gfx.Color
+
+	TableFrom, TableTo      gfx.Color // 牌桌底渐变
+	TableBorder             gfx.Color
+	SeatSurface, SeatBorder gfx.Color // 座位面板半透明底与描边
+
+	WoodFrom, WoodTo                 gfx.Color // 五子棋棋盘木色（固定）
+	WoodLine, WoodInk                gfx.Color
+	StoneDark, StoneLight, StoneEdge gfx.Color
+	StoneLastLight                   gfx.Color // 黑子上的最后一手标记点
+	StoneLastDark                    gfx.Color // 白子上的最后一手标记点
+	GhostBlack, GhostWhite           gfx.Color // 空位悬停预落子
+
+	Gold, GoldSoft gfx.Color // 地主 / 响应高亮 / 胡牌强调
+
+	TileFrom, TileTo gfx.Color // 麻将牌面象牙白（固定）
+	TileEdge         gfx.Color // 牌张底部厚度与描边
+	TileWan          gfx.Color // 万
+	TileTiao         gfx.Color // 条
+	TileTong         gfx.Color // 筒
+	TileWind         gfx.Color // 东南西北
+	TileZhong        gfx.Color // 红中
+	TileFa           gfx.Color // 发财
+	TileBai          gfx.Color // 白板
+}
+
+// GamePalette 返回当前主题下的游戏专用色。
+func GamePalette(theme gfx.Theme) GameColors {
+	darkFill, lightFill, stoneEdge := StoneColors(theme)
+	pal := GameColors{
+		CardFrom:     gfx.RGB24(0xFFFFFF),
+		CardTo:       gfx.RGB24(0xEFF1F6),
+		CardInk:      gfx.RGB24(0x1A1F2B),
+		SuitRed:      gfx.RGB24(0xD5433A),
+		CardEdge:     gfx.RGBA(15, 23, 42, 0.14),
+		CardBackFrom: gfx.RGB24(0x4462E8),
+		CardBackTo:   gfx.RGB24(0x2A3FA8),
+		CardBackEdge: gfx.RGBA(255, 255, 255, 0.34),
+
+		WoodFrom:       gfx.RGB24(0xE2C48C),
+		WoodTo:         gfx.RGB24(0xCFAE72),
+		WoodLine:       gfx.RGB24(0x7A5A30),
+		WoodInk:        gfx.RGB24(0x5E421E),
+		StoneDark:      darkFill,
+		StoneLight:     lightFill,
+		StoneEdge:      stoneEdge,
+		StoneLastLight: gfx.RGB24(0xF87171),
+		StoneLastDark:  gfx.RGB24(0x1E232B),
+		GhostBlack:     gfx.RGBA(22, 26, 34, 0.32),
+		GhostWhite:     gfx.RGBA(255, 255, 255, 0.58),
+
+		TileFrom:  gfx.RGB24(0xFFFEF8),
+		TileTo:    gfx.RGB24(0xF0EADA),
+		TileEdge:  gfx.RGB24(0xBFB393),
+		TileWan:   gfx.RGB24(0xB23A32),
+		TileTiao:  gfx.RGB24(0x1F7A4D),
+		TileTong:  gfx.RGB24(0x2B5FA8),
+		TileWind:  gfx.RGB24(0x2E3646),
+		TileZhong: gfx.RGB24(0xC53030),
+		TileFa:    gfx.RGB24(0x1F7A4D),
+		TileBai:   gfx.RGB24(0x3F6BD8),
+	}
+	if IsDark(theme) {
+		pal.TableFrom = gfx.RGB24(0x1B263D)
+		pal.TableTo = gfx.RGB24(0x0E1524)
+		pal.TableBorder = gfx.RGB24(0x2B3A56)
+		pal.SeatSurface = gfx.RGBA(11, 17, 29, 0.55)
+		pal.SeatBorder = gfx.RGB24(0x27344C)
+		pal.Gold = gfx.RGB24(0xF2B84B)
+		pal.GoldSoft = gfx.RGBA(242, 184, 75, 0.16)
+	} else {
+		pal.TableFrom = gfx.RGB24(0xF1F4FC)
+		pal.TableTo = gfx.RGB24(0xE2E8F6)
+		pal.TableBorder = gfx.RGB24(0xC7D0E4)
+		pal.SeatSurface = gfx.RGBA(255, 255, 255, 0.72)
+		pal.SeatBorder = gfx.RGB24(0xD5DDEF)
+		pal.Gold = gfx.RGB24(0xB7791F)
+		pal.GoldSoft = gfx.RGBA(183, 121, 31, 0.14)
+	}
+	return pal
 }

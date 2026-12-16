@@ -337,6 +337,12 @@ type Feature struct {
 	gameChatLog    []gameChatLine
 	gameChatList   ui.ListState
 	gameChatInput  string
+	// 聊天栏纯 UI 状态（只在窗口线程读写）：折叠、未读提示与标准 emoji 选择器。
+	gameChatCollapsed bool
+	gameChatUnread    int
+	gameEmojiOpen     bool
+	gameEmojiTab      string
+	gameEmojiRecent   []string
 
 	unread           atomic.Int64
 	soundAlert       atomic.Bool
@@ -3942,10 +3948,65 @@ func roomPhaseLabel(i18n *kit.I18n, phase string) string {
 	}
 }
 
-// ddzTable 画斗地主牌桌：底牌居中在上，上家在左、下家在右（仿牌桌座位），
-// 我的出牌与手牌压在最下面。手牌任何时候都展示，只在轮到自己时可点。
+// ddzNick 返回座位昵称，空则退回短节点 ID。
+func ddzNick(view ddzStateView, seat int) string {
+	if seat >= 0 && seat < len(view.Nicks) {
+		if n := strings.TrimSpace(view.Nicks[seat]); n != "" {
+			return n
+		}
+	}
+	if seat >= 0 && seat < len(view.Players) {
+		return shortNode(view.Players[seat])
+	}
+	return ""
+}
+
+func ddzPlayerID(view ddzStateView, seat int) string {
+	if seat >= 0 && seat < len(view.Players) {
+		return view.Players[seat]
+	}
+	return ""
+}
+
+func ddzCount(view ddzStateView, seat int) int {
+	if seat >= 0 && seat < len(view.Counts) {
+		return view.Counts[seat]
+	}
+	return 0
+}
+
+// ddzSeatPlays 返回座位最近出的牌：优先 Plays，旧版主节点缺字段时用 LastActor 兜底。
+func ddzSeatPlays(view ddzStateView, seat int) []int {
+	if view.Plays != nil && seat >= 0 && seat < len(view.Plays) && len(view.Plays[seat]) > 0 {
+		return view.Plays[seat]
+	}
+	if view.LastActor == seat && len(view.LastPlay) > 0 {
+		return view.LastPlay
+	}
+	return nil
+}
+
+// ddzSelectedCards 按手牌顺序取出当前选中的牌，顺手过滤掉已经不在手里的旧选择。
+func ddzSelectedCards(hand []int, selected map[int]bool) []int {
+	if len(selected) == 0 {
+		return nil
+	}
+	picked := make([]int, 0, len(selected))
+	for _, card := range hand {
+		if selected[card] {
+			picked = append(picked, card)
+		}
+	}
+	return picked
+}
+
+// ddzTable 画斗地主牌桌：底牌居中在上，上家在左、下家在右，我的座位与手牌在底部。
+// 手牌任何时候都展示，只在轮到自己且处于出牌阶段时可点选。
 func (f *Feature) ddzTable(c ui.C, view ddzStateView, isHost bool, selected map[int]bool) {
 	i18n := f.deps.I18n
+	theme := c.Theme()
+	pal := kit.GamePalette(*theme)
+
 	myIndex := -1
 	for i, player := range view.Players {
 		if player == f.ident.NodeID {
@@ -3954,92 +4015,33 @@ func (f *Feature) ddzTable(c ui.C, view ddzStateView, isHost bool, selected map[
 		}
 	}
 
-	ui.Column(c).FillWidth().Gap(6).Children(func() {
+	surface := c.Key("lanchat.ddz.surface")
+	ui.Column(surface).FillWidth().Pad(14).Gap(8).Radius(16).
+		Gradient(ui.ToBottomRight, pal.TableFrom, pal.TableTo).
+		Border(1, pal.TableBorder).Children(func() {
 		if view.Landlord >= 0 && len(view.Bottom) > 0 {
-			ui.Row(c).FillWidth().Justify(ui.Center).Items(ui.Center).Gap(6).Children(func() {
-				ui.Text(c, i18n.T("lanchat.game.bottom")).FontSize(10).Muted()
-				f.gameCardsRow(c, view.Bottom, nil, false)
+			row := surface.Key("bottom")
+			ui.Row(row).FillWidth().Justify(ui.Center).Items(ui.Center).Gap(8).Children(func() {
+				gameChip(row.Key("label"), pal, i18n.T("lanchat.game.bottom"), false)
+				f.gameCardsStrip(row, "lanchat.ddz.bottom.cards", view.Bottom, cardMini)
 			})
 		}
 
 		if myIndex >= 0 {
-			// 出牌顺序 0→1→2：上家是 (my+2)%3，下家是 (my+1)%3。
-			left := (myIndex + 2) % 3
-			right := (myIndex + 1) % 3
-			ui.Row(c).FillWidth().Justify(ui.Between).Items(ui.Start).Gap(12).Children(func() {
-				f.ddzSeatPanel(c, view, left, false)
-				f.ddzSeatPanel(c, view, right, true)
+			left, right := (myIndex+2)%3, (myIndex+1)%3
+			row := surface.Key("mid")
+			ui.Row(row).FillWidth().Items(ui.Start).Justify(ui.Between).Gap(10).Children(func() {
+				f.ddzSeatPanel(row.Key("lanchat.ddz.left"), view, left, false)
+				f.ddzCenter(row.Key("lanchat.ddz.center"), view, myIndex)
+				f.ddzSeatPanel(row.Key("lanchat.ddz.right"), view, right, true)
 			})
-			f.ddzMySeat(c, view, myIndex)
+			f.ddzMyBar(surface.Key("lanchat.ddz.mybar"), view, myIndex, isHost, selected)
+			f.ddzHand(surface.Key("lanchat.ddz.hand"), view, myIndex, selected)
 		} else {
 			// 观战兜底：不认座位就逐行列出。
 			for i := range view.Nicks {
-				f.ddzSeatPanel(c, view, i, false)
+				f.ddzSeatPanel(surface.Key("lanchat.ddz.seat."+strconv.Itoa(i)), view, i, i%2 == 1)
 			}
-		}
-
-		ui.Text(c, view.Message).FontSize(12).Bold()
-
-		if view.Phase == ddzPhaseFinished {
-			if isHost {
-				if ui.Button(c, i18n.T("lanchat.game.again")).Outline().Clicked() {
-					f.resetHostRoom()
-				}
-			} else {
-				ui.Text(c, i18n.T("lanchat.game.waitHostAgain")).FontSize(11).Muted()
-			}
-			return
-		}
-
-		// 我的手牌：不轮到自己也能看到，只是点不了。
-		if len(view.Hand) > 0 {
-			clickable := view.Turn == myIndex && view.Phase == ddzPhasePlaying
-			for start := 0; start < len(view.Hand); start += 10 {
-				end := min(start+10, len(view.Hand))
-				ui.Row(c).FillWidth().Gap(2).Children(func() {
-					for _, card := range view.Hand[start:end] {
-						f.gameCard(c, card, selected[card], clickable)
-					}
-				})
-			}
-		}
-
-		if myIndex >= 0 && view.Turn == myIndex {
-			switch view.Phase {
-			case ddzPhaseBidding:
-				ui.Row(c).Items(ui.Center).Gap(8).Children(func() {
-					if ui.Button(c, i18n.T("lanchat.game.bidYes")).Outline().Clicked() {
-						f.gameAct("bid", true, nil)
-					}
-					if ui.Button(c, i18n.T("lanchat.game.bidNo")).Ghost().Clicked() {
-						f.gameAct("bid", false, nil)
-					}
-				})
-			case ddzPhasePlaying:
-				ui.Row(c).Items(ui.Center).Gap(8).Children(func() {
-					play := ui.Button(c, i18n.T("lanchat.game.play")).Outline().Disabled(len(selected) == 0)
-					if play.Clicked() {
-						cards := make([]int, 0, len(selected))
-						for card, picked := range selected {
-							if picked {
-								cards = append(cards, card)
-							}
-						}
-						sortCards(cards)
-						f.gameAct("play", false, cards)
-					}
-					pass := ui.Button(c, i18n.T("lanchat.game.pass")).Ghost().Disabled(len(view.LastPlay) == 0)
-					if pass.Clicked() {
-						f.gameAct("pass", false, nil)
-					}
-				})
-			}
-		} else {
-			turnName := ""
-			if view.Turn >= 0 && view.Turn < len(view.Nicks) {
-				turnName = view.Nicks[view.Turn]
-			}
-			ui.Text(c, i18n.Tf("lanchat.game.turn", "name", turnName)).FontSize(11).Muted()
 		}
 	})
 
@@ -4050,142 +4052,270 @@ func (f *Feature) ddzTable(c ui.C, view ddzStateView, isHost bool, selected map[
 	}
 }
 
-// ddzSeatPanel 画一位对手的座位：昵称 + 地主标记 + 剩牌数 + 回合指示，
-// 下面是他最近一次出的牌（或「不要」）。alignEnd 为 true 时内容右对齐（下家）。
+// ddzSeatPanel 画一位对手的座位：头像 + 昵称 + 身份徽标 + 张数，下方常驻最近动作。
+// alignEnd 为 true 时内容右对齐（下家）。
 func (f *Feature) ddzSeatPanel(c ui.C, view ddzStateView, seat int, alignEnd bool) {
-	cc := c.Key("lanchat.ddz.seat." + strconv.Itoa(seat))
-	col := ui.Column(cc).Gap(3)
+	i18n := f.deps.I18n
+	theme := c.Theme()
+	pal := kit.GamePalette(*theme)
+	seatW := clampF32(f.gameContentWidth(c)*0.24, 116, 190)
+
+	col := ui.Column(c).Width(seatW).Shrink(0).Pad(9).Radius(12).
+		Background(pal.SeatSurface).Border(1, pal.SeatBorder).Gap(7)
 	if alignEnd {
 		col = col.Items(ui.End)
 	}
 	col.Children(func() {
-		f.ddzSeatName(c, view, seat)
-		f.ddzSeatPlay(c, view, seat)
+		headKey := c.Key("head")
+		head := ui.Row(headKey).Items(ui.Center).Gap(7)
+		if alignEnd {
+			head = head.Justify(ui.End)
+		}
+		head.Children(func() {
+			avatarSize := float32(34)
+			nameMax := max(float32(40), seatW-92)
+			if seatW < 140 {
+				avatarSize = 26
+				nameMax = max(float32(26), seatW-86)
+			}
+			f.avatarBadge(headKey.Key("avatar"), ddzPlayerID(view, seat), ddzNick(view, seat), avatarSize)
+			meta := headKey.Key("meta")
+			ui.Column(meta).Gap(1).Children(func() {
+				nameRow := meta.Key("name")
+				ui.Row(nameRow).Items(ui.Center).Gap(4).Children(func() {
+					ui.Text(nameRow, ddzNick(view, seat)).FontSize(12).Bold().
+						MaxWidth(nameMax).Ellipsis()
+					if view.Landlord == seat {
+						gameChip(nameRow.Key("role"), pal, i18n.T("lanchat.game.landlord"), true)
+					} else if view.Landlord >= 0 {
+						gameChip(nameRow.Key("role"), pal, i18n.T("lanchat.game.farmer"), false)
+					}
+				})
+				countRow := meta.Key("count")
+				ui.Row(countRow).Items(ui.Center).Gap(4).Children(func() {
+					cardBack(countRow, 10, 14)
+					ui.Text(countRow, i18n.Tf("lanchat.game.cardsLeft", "n", strconv.Itoa(ddzCount(view, seat)))).
+						FontSize(10).Muted()
+				})
+			})
+		})
+		playKey := c.Key("play")
+		play := ui.Row(playKey).Items(ui.Center).Gap(3).MinHeight(40)
+		if alignEnd {
+			play = play.Justify(ui.End)
+		}
+		play.Children(func() {
+			if view.Passed != nil && seat < len(view.Passed) && view.Passed[seat] {
+				pass := playKey.Key("pass")
+				ui.Row(pass).Items(ui.Center).PadX(10).PadY(4).Radius(12).
+					Background(theme.Muted).Border(1, theme.Border).Children(func() {
+					ui.Text(pass, i18n.T("lanchat.game.pass")).FontSize(11).Bold().Muted()
+				})
+				return
+			}
+			if cards := ddzSeatPlays(view, seat); len(cards) > 0 {
+				f.gameCardsStrip(playKey, "lanchat.ddz.seat.cards", cards, cardTiny)
+			}
+		})
 	})
 }
 
-// ddzMySeat 画自己的座位行：名字一行居中，最近动作（出的牌/不要）居中在其下。
-func (f *Feature) ddzMySeat(c ui.C, view ddzStateView, seat int) {
-	cc := c.Key("lanchat.ddz.my")
-	ui.Column(cc).FillWidth().Items(ui.Center).Gap(3).Children(func() {
-		f.ddzSeatName(c, view, seat)
-		f.ddzSeatPlay(c, view, seat)
-	})
-}
-
-// ddzSeatName 画座位名行：昵称、地主徽标、剩牌数与回合指示。
-func (f *Feature) ddzSeatName(c ui.C, view ddzStateView, seat int) {
+// ddzCenter 画中央区域：回合提示胶囊 + 出牌区（最近一手牌与牌型）或结算结果卡。
+func (f *Feature) ddzCenter(c ui.C, view ddzStateView, myIndex int) {
 	i18n := f.deps.I18n
-	if seat < 0 || seat >= len(view.Nicks) {
-		return
-	}
-	cc := c.Key("lanchat.ddz.name." + strconv.Itoa(seat))
-	ui.Row(cc).Items(ui.Center).Gap(6).Children(func() {
-		ui.Text(cc, view.Nicks[seat]).FontSize(11).Bold()
-		if view.Landlord == seat {
-			ui.Badge(cc, i18n.T("lanchat.game.landlord")).Secondary()
-		}
-		count := ""
-		if seat < len(view.Counts) {
-			count = i18n.Tf("lanchat.game.cardsLeft", "n", strconv.Itoa(view.Counts[seat]))
-		}
-		ui.Text(cc, count).FontSize(10).Muted()
-		if view.Turn == seat && view.Phase != ddzPhaseFinished {
-			ui.Text(cc, "●").FontSize(10).Color(c.Theme().Primary)
-		}
-	})
-}
-
-// ddzSeatPlay 画座位的最近动作：不要（文字）或最近出的那手牌。
-// Plays / Passed 是新增下发字段，旧版本主节点不带——nil 时退回只看 LastPlay。
-func (f *Feature) ddzSeatPlay(c ui.C, view ddzStateView, seat int) {
-	i18n := f.deps.I18n
-	cc := c.Key("lanchat.ddz.play." + strconv.Itoa(seat))
-	if view.Passed != nil && seat < len(view.Passed) && view.Passed[seat] {
-		ui.Text(cc, i18n.T("lanchat.game.pass")).FontSize(10).Muted()
-		return
-	}
-	if view.Plays != nil && seat < len(view.Plays) && len(view.Plays[seat]) > 0 {
-		f.gameCardsRow(cc, view.Plays[seat], nil, false)
-		return
-	}
-	if view.LastActor == seat && len(view.LastPlay) > 0 {
-		f.gameCardsRow(cc, view.LastPlay, nil, false)
-	}
-}
-
-// gameCardsRow 画一排不可点的 ASCII 牌（底牌、上一手牌）。
-func (f *Feature) gameCardsRow(c ui.C, cards []int, selected map[int]bool, clickable bool) {
-	ui.Row(c).Items(ui.Center).Gap(2).Children(func() {
-		for _, card := range cards {
-			f.gameCard(c, card, selected != nil && selected[card], clickable)
-		}
-	})
-}
-
-// gameCard 画一张 ASCII 牌：三行制表符边框 + 花色点数。
-//
-// 选中用双线框 + 主色 + 强调底色；红桃/方块/大王用危险色。
-// 可点时空格键/点击都能选中，悬停给完整牌名（张三行里 小王/大王 完整显示）。
-func (f *Feature) gameCard(c ui.C, card int, selected, clickable bool) {
 	theme := c.Theme()
-	cc := c.KeyInt(card)
-	lines := cardArtLines(card, selected)
+	pal := kit.GamePalette(*theme)
+	myTurn := view.Turn == myIndex && view.Phase != ddzPhaseFinished
 
-	box := ui.Column(cc).PadX(2).PadY(2).Radius(4).Background(theme.Card)
-	if clickable {
-		box = box.Hit(ui.ID(cc), cardLabel(card)).Tooltip(cardLabel(card)).
-			Hover(ui.Look{}.Background(theme.Hover))
-	}
-	if selected {
-		box = box.Background(theme.Accent)
-	}
+	ui.Column(c).Grow(1).FillWidth().Items(ui.Center).Justify(ui.Center).Gap(8).Children(func() {
+		if view.Phase == ddzPhaseFinished {
+			result := c.Key("result")
+			ui.Column(result).Items(ui.Center).Gap(4).PadX(16).PadY(10).Radius(14).
+				Background(pal.GoldSoft).Border(1, pal.Gold).Children(func() {
+				ui.Text(result, view.Message).FontSize(13).Bold()
+			})
+			return
+		}
 
-	color := theme.Foreground
-	switch {
-	case selected:
-		color = theme.Primary
-	case cardIsRed(card):
-		color = theme.Danger
-	}
-	box.Children(func() {
-		for _, line := range lines {
-			ui.Text(cc, line).Mono().FontSize(12).LineHeight(14).Color(color)
+		bannerText := ""
+		bannerMine := myTurn
+		if view.Phase == ddzPhaseBidding {
+			if myTurn {
+				bannerText = i18n.T("lanchat.game.yourBid")
+			} else if view.Turn >= 0 && view.Turn < len(view.Nicks) {
+				bannerText = i18n.Tf("lanchat.game.turn", "name", ddzNick(view, view.Turn))
+			}
+		} else if myTurn {
+			bannerText = i18n.T("lanchat.game.yourTurn")
+		} else if view.Turn >= 0 && view.Turn < len(view.Nicks) {
+			bannerText = i18n.Tf("lanchat.game.turn", "name", ddzNick(view, view.Turn))
+		}
+		if bannerText != "" {
+			banner := c.Key("banner")
+			bg, fg, border := pal.SeatSurface, theme.MutedForeground, pal.SeatBorder
+			if bannerMine {
+				bg, fg, border = kit.BubbleSurface(*theme, true), theme.Primary, theme.Primary.WithAlpha(0.45)
+			}
+			ui.Row(banner).Items(ui.Center).Gap(7).PadX(12).PadY(5).Radius(14).
+				Background(bg).Border(1, border).Children(func() {
+				ui.Column(banner.Key("dot")).Size(6, 6).Radius(3).Background(fg)
+				ui.Text(banner, bannerText).FontSize(11.5).Bold().Color(fg)
+			})
+		}
+
+		zone := c.Key("zone")
+		if len(view.LastPlay) > 0 && view.LastActor >= 0 && view.LastActor < len(view.Nicks) {
+			ui.Column(zone).Items(ui.Center).Gap(6).PadX(16).PadY(10).Radius(14).
+				Background(pal.SeatSurface).Border(1, pal.SeatBorder).Children(func() {
+				ui.Text(zone, i18n.Tf("lanchat.game.playerPlayed", "name", ddzNick(view, view.LastActor))).
+					FontSize(10.5).Bold().Muted()
+				f.gameCardsStrip(zone, "lanchat.ddz.zone.cards", view.LastPlay, cardMid)
+				if summary := gameComboSummary(i18n, view.LastPlay); summary != "" {
+					gameChip(zone.Key("combo"), pal, summary, false)
+				}
+			})
+		} else if view.Message != "" {
+			ui.Text(zone, view.Message).FontSize(11).Muted()
 		}
 	})
-	if clickable && box.Clicked() {
-		f.toggleGameCard(card)
-	}
 }
 
-// cardArtLines 生成三行 ASCII 牌面；标签按显示宽度右侧补空格，边框才能对齐。
-//
-// 边框只用 ASCII 的 "+ - |"：框架自带字体里制表符的横向线（─ ━ ═）是空白字形，
-// 用它们画出来的框只有四个角、上下两条线看不见——`fixdoc/2026-12-07-牌面边框缺横向线.md`。
-func cardArtLines(id int, selected bool) []string {
-	const inner = 4
-	label := cardLabel(id)
-	label += strings.Repeat(" ", max(0, inner-displayCells(label)))
+// ddzMyBar 画自己的座位行与动作条：身份 / 张数在左，已选摘要与操作按钮在右。
+func (f *Feature) ddzMyBar(c ui.C, view ddzStateView, seat int, isHost bool, selected map[int]bool) {
+	i18n := f.deps.I18n
+	theme := c.Theme()
+	pal := kit.GamePalette(*theme)
+	myTurn := view.Turn == seat && view.Phase != ddzPhaseFinished
 
-	edge := "-"
-	if selected {
-		edge = "="
-	}
-	line := strings.Repeat(edge, inner)
-	return []string{"+" + line + "+", "|" + label + "|", "+" + line + "+"}
-}
-
-// displayCells 估算文本的显示宽度：CJK 与全角字符算两格，其余算一格。
-func displayCells(text string) int {
-	cells := 0
-	for _, r := range text {
-		if r > 0x2E80 {
-			cells += 2
-			continue
+	ui.Row(c).FillWidth().Items(ui.Center).Gap(8).PadX(4).Children(func() {
+		f.avatarBadge(c.Key("avatar"), ddzPlayerID(view, seat), ddzNick(view, seat), 26)
+		ui.Text(c, ddzNick(view, seat)).FontSize(12.5).Bold()
+		if view.Landlord == seat {
+			gameChip(c.Key("role"), pal, i18n.T("lanchat.game.landlord"), true)
+		} else if view.Landlord >= 0 {
+			gameChip(c.Key("role"), pal, i18n.T("lanchat.game.farmer"), false)
 		}
-		cells++
+		ui.Text(c, i18n.Tf("lanchat.game.cardsLeft", "n", strconv.Itoa(ddzCount(view, seat)))).FontSize(10.5).Muted()
+		if myTurn && view.Phase == ddzPhasePlaying {
+			ui.Column(c.Key("dot")).Size(6, 6).Radius(3).Background(theme.Primary)
+		}
+		ui.Spacer(c)
+
+		if view.Phase == ddzPhaseFinished {
+			if isHost {
+				if ui.Button(c.Key("again"), i18n.T("lanchat.game.again")).Outline().Clicked() {
+					f.resetHostRoom()
+				}
+			} else {
+				ui.Text(c, i18n.T("lanchat.game.waitHostAgain")).FontSize(10.5).Muted()
+			}
+			return
+		}
+		if !myTurn {
+			return
+		}
+		actions := c.Key("actions")
+		if view.Phase == ddzPhaseBidding {
+			ui.Row(actions).Items(ui.Center).Gap(8).Children(func() {
+				if ui.Button(actions.Key("no"), i18n.T("lanchat.game.bidNo")).Ghost().Clicked() {
+					f.gameAct("bid", false, nil)
+				}
+				if ui.Button(actions.Key("yes"), i18n.T("lanchat.game.bidYes")).Clicked() {
+					f.gameAct("bid", true, nil)
+				}
+			})
+			return
+		}
+
+		selCards := ddzSelectedCards(view.Hand, selected)
+		ui.Row(actions).Items(ui.Center).Gap(8).Children(func() {
+			hint := i18n.T("lanchat.game.selNone")
+			if n := len(selCards); n > 0 {
+				if summary := gameComboSummary(i18n, selCards); summary != "" {
+					hint = i18n.Tf("lanchat.game.selSummary", "n", strconv.Itoa(n), "combo", summary)
+				} else {
+					hint = i18n.Tf("lanchat.game.selCount", "n", strconv.Itoa(n))
+				}
+			}
+			boxBg, boxBorder, ink := pal.SeatSurface, pal.SeatBorder, theme.MutedForeground
+			if len(selCards) > 0 {
+				boxBg, boxBorder, ink = pal.SeatSurface, theme.Primary.WithAlpha(0.5), theme.Foreground
+			}
+			hintRow := actions.Key("hint")
+			ui.Row(hintRow).Items(ui.Center).PadX(10).PadY(5).Radius(9).
+				Background(boxBg).Border(1, boxBorder).Children(func() {
+				ui.Text(hintRow, hint).FontSize(11).Bold().Color(ink)
+			})
+			if ui.Button(actions.Key("pass"), i18n.T("lanchat.game.pass")).Ghost().
+				Disabled(len(view.LastPlay) == 0).Clicked() {
+				f.gameAct("pass", false, nil)
+			}
+			if ui.Button(actions.Key("play"), i18n.T("lanchat.game.play")).
+				Disabled(len(selCards) == 0).Clicked() {
+				cards := append([]int(nil), selCards...)
+				sortCards(cards)
+				f.gameAct("play", false, cards)
+			}
+		})
+	})
+}
+
+// ddzHand 画重叠扇形手牌：未选中的先声明保持扇面顺序，选中的后声明并抬高，
+// 浮在最上层。步进按可用宽度压缩，20 张也能落在牌桌内。
+func (f *Feature) ddzHand(c ui.C, view ddzStateView, myIndex int, selected map[int]bool) {
+	if len(view.Hand) == 0 {
+		return
 	}
-	return cells
+	clickable := view.Turn == myIndex && view.Phase == ddzPhasePlaying
+	m := gameCardMetricsFor(cardHand)
+	const lift = 18
+	n := len(view.Hand)
+	maxW := min(f.gameContentWidth(c)-20, 560)
+	step := m.w - 18
+	if n > 1 {
+		if s := (maxW - m.w) / float32(n-1); s < step {
+			step = s
+		}
+	}
+	step = clampF32(step, 14, m.w-16)
+	total := m.w
+	if n > 1 {
+		total = m.w + float32(n-1)*step
+	}
+
+	order := make([]int, 0, n)
+	for i, card := range view.Hand {
+		if !selected[card] {
+			order = append(order, i)
+		}
+	}
+	for i, card := range view.Hand {
+		if selected[card] {
+			order = append(order, i)
+		}
+	}
+
+	row := c.Key("row")
+	ui.Row(row).FillWidth().Justify(ui.Center).Children(func() {
+		stack := row.Key("stack")
+		ui.Stack(stack).Size(total, m.h+lift+4).Children(func() {
+			for _, i := range order {
+				card := view.Hand[i]
+				sel := selected[card]
+				bottom := float32(0)
+				hitW := step
+				if sel {
+					bottom = lift
+					hitW = m.w
+				}
+				cc := stack.KeyInt(i)
+				box := gameCardNode(cc, card, cardHand, sel, clickable, hitW, func() {
+					f.toggleGameCard(card)
+				})
+				box.Absolute().Left(float32(i) * step).Bottom(bottom)
+			}
+		})
+	})
 }
 
 // cardIsRed 报告这张牌是否该用红色：红桃、方块与大王。
@@ -4208,90 +4338,6 @@ func (f *Feature) toggleGameCard(card int) {
 	f.gameSelected[card] = !f.gameSelected[card]
 	f.gameMu.Unlock()
 	f.invalidate()
-}
-
-// gameChatPanel 是牌局右侧的伴生聊天面板：消息流 + 快捷短语 + 输入行。
-func (f *Feature) gameChatPanel(c ui.C, view gameStateView) {
-	i18n := f.deps.I18n
-	theme := c.Theme()
-
-	f.gameMu.Lock()
-	log := make([]gameChatLine, len(f.gameChatLog))
-	copy(log, f.gameChatLog)
-	f.gameMu.Unlock()
-
-	ui.Column(c).Width(280).FillHeight().Background(theme.Card).Children(func() {
-		ui.Text(c, i18n.T("lanchat.game.chat.title")).FontSize(12).Bold().
-			PadX(kit.PagePad).PadY(8)
-		ui.Divider(c)
-
-		if len(log) == 0 {
-			ui.Column(c).Grow(1).FillWidth().Items(ui.Center).Children(func() {
-				ui.Text(c, i18n.T("lanchat.game.chat.empty")).FontSize(11).Muted().Pad(24)
-			})
-		} else {
-			// 同主聊天：悬停式滚动条 + 贴底跟随，翻历史时新消息不拽人。
-			ui.List(c, &f.gameChatList, len(log), f.gameChatRow).Grow(1).FillWidth().Scrollbars().Follow(true)
-		}
-
-		ui.Column(c).FillWidth().PadX(kit.PagePad).PadY(8).Gap(6).Background(theme.Muted).Children(func() {
-			phrases := f.gameChatQuickPhrases()
-			for start := 0; start < len(phrases); start += 2 {
-				end := min(start+2, len(phrases))
-				row := make([]string, end-start)
-				copy(row, phrases[start:end])
-				ui.Row(c).FillWidth().Gap(6).Children(func() {
-					for _, phrase := range row {
-						if ui.Button(c.Key("lanchat.game.chat.quick."+phrase), phrase).Ghost().Small().Clicked() {
-							f.sendGameChat(phrase)
-						}
-					}
-				})
-			}
-			ui.Row(c).FillWidth().Items(ui.Center).Gap(6).Children(func() {
-				// 单行 TextField 原生支持 Submitted：回车即发送。
-				field := ui.TextField(c, &f.gameChatInput, "", i18n.T("lanchat.game.chat.placeholder")).FillWidth().Grow(1)
-				send := ui.Button(c, i18n.T("lanchat.game.chat.send")).Outline().Small()
-				if send.Clicked() || field.Submitted() {
-					f.sendGameChat(f.gameChatInput)
-				}
-			})
-		})
-	})
-}
-
-// gameChatRow 画一条游戏聊天：昵称在上、正文在下；本机消息昵称用主色区分。
-func (f *Feature) gameChatRow(row ui.ListRow) {
-	f.gameMu.Lock()
-	line := f.gameChatLineAt(row.Index)
-	f.gameMu.Unlock()
-	if line == nil {
-		return
-	}
-	theme := row.C.Theme()
-	nick := line.Nick
-	if nick == "" {
-		nick = shortNode(line.From)
-	}
-	timeText := ""
-	if line.TS > 0 {
-		timeText = time.Unix(line.TS, 0).Local().Format("15:04")
-	}
-	row.Element.PadX(kit.PagePad).PadY(4).FillWidth()
-	row.Element.Children(func() {
-		ui.Column(row.C).FillWidth().Gap(2).Children(func() {
-			ui.Row(row.C).FillWidth().Children(func() {
-				nickText := ui.Text(row.C, nick).FontSize(10).Bold()
-				if line.Self {
-					nickText = nickText.Color(theme.Primary)
-				} else {
-					nickText = nickText.Muted()
-				}
-				ui.Text(row.C, timeText).FontSize(10).Muted().Grow(1)
-			})
-			ui.Text(row.C, line.Text).FontSize(11)
-		})
-	})
 }
 
 func (f *Feature) storageSection(c ui.C) {

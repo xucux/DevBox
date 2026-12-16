@@ -41,9 +41,14 @@ func (f *Feature) HandleGameChat(fromNode string, msg gameChatMsg) {
 		TS:   msg.TS,
 	})
 	f.gameMu.Unlock()
-	// 不再手动滚到底：消息列表声明了 Follow(true)，贴底时自动跟随，
-	// 正在往回翻游戏聊天时位置优先。
-	f.post(f.invalidate)
+	// 不在底部（翻历史）或聊天栏折叠时，把新消息计入未读提示；窗口线程读取
+	// gameChatList 与折叠状态，所以放到 post 回调里判断。
+	f.post(func() {
+		if f.gameChatCollapsed || !f.gameChatList.AtEnd() {
+			f.gameChatUnread++
+		}
+		f.invalidate()
+	})
 }
 
 // sendGameChat 发送一条游戏聊天：先记进本机日志，再直发给另外两家。
@@ -79,6 +84,10 @@ func (f *Feature) sendGameChat(text string) {
 			}
 		}
 	}
+	// 自己发消息视为「去最新」：关闭表情浮层、清未读并回到底部。
+	f.gameEmojiOpen = false
+	f.gameChatUnread = 0
+	f.gameChatList.ScrollToEnd()
 	f.invalidate()
 }
 
