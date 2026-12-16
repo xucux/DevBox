@@ -10,7 +10,6 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
-	"github.com/vivaui/viva/ui/alert"
 	"github.com/vivaui/viva/ui/empty"
 
 	"github.com/xucux/devbox/internal/core/handoff"
@@ -38,13 +37,12 @@ type Feature struct {
 	err    string
 	query  string
 
-	// toaster 是操作反馈（已新建…）；notice 是错误条的开关状态。
+	// toaster 是操作反馈（已新建…）。
 	toaster ui.Toaster
-	notice  *alert.Alert
 }
 
 // New 构造便签页。
-func New(d Deps) *Feature { return &Feature{deps: d, notice: alert.New()} }
+func New(d Deps) *Feature { return &Feature{deps: d} }
 
 // View 声明整页：工具条 + 便签卡片流。
 //
@@ -76,7 +74,7 @@ func (f *Feature) View(c ui.C) {
 			}
 		})
 
-		f.errorBar(c)
+		kit.DrainErrorToast(&f.toaster, &f.err, ui.ToastError)
 
 		if len(items) == 0 {
 			empty.View(c, empty.Spec{
@@ -190,26 +188,6 @@ func (f *Feature) card(c ui.C, n *Note, theme *gfx.Theme) {
 			}
 		})
 	})
-}
-
-// errorBar 画一条错误：给人话，并给「复制详情」——原始错误报给开发者时需要原文。
-func (f *Feature) errorBar(c ui.C) {
-	if f.err == "" {
-		return
-	}
-	f.notice.Reopen()
-	f.notice.View(c, alert.Spec{
-		Status:      ui.StatusDanger,
-		Description: f.err,
-		Action:      f.deps.I18n.T("common.copyDetails"),
-		Closable:    true,
-	}).FillWidth()
-	if f.notice.ActionClicked() {
-		_ = clip.SetClipboardText(f.err)
-	}
-	if f.notice.Closed() {
-		f.err = ""
-	}
 }
 
 // relativeTime 把时间说成人话：刚刚 / N 分钟前 / N 小时前，超过一天给到分钟。

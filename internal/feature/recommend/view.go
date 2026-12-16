@@ -11,12 +11,10 @@ import (
 	vivaapp "github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
-	"github.com/vivaui/viva/ui/alert"
 	mdview "github.com/vivaui/viva/ui/markdown"
 
 	"github.com/xucux/devbox/internal/core"
 	"github.com/xucux/devbox/internal/kit"
-	"github.com/xucux/devbox/internal/platform/clip"
 )
 
 // Deps 是推荐软件页的依赖。
@@ -45,12 +43,11 @@ type Feature struct {
 	err      string
 	md       mdview.State
 
-	notice  *alert.Alert
 	toaster ui.Toaster
 }
 
 // New 构造推荐软件页。
-func New(d Deps) *Feature { return &Feature{deps: d, notice: alert.New()} }
+func New(d Deps) *Feature { return &Feature{deps: d} }
 
 // ID 返回稳定标识。
 func (f *Feature) ID() string { return "recommend" }
@@ -72,7 +69,7 @@ func (f *Feature) View(c ui.C) {
 		f.load()
 	}
 	i18n := f.deps.I18n
-	f.errorBar(c)
+	kit.DrainErrorToast(&f.toaster, &f.err, ui.ToastError)
 
 	ui.Row(c).FillWidth().Pad(kit.PagePad).PadBottom(8).Gap(8).Items(ui.Center).Children(func() {
 		ui.TextField(c, &f.urlEdit, "", i18n.T("recommend.url")).FillWidth().Grow(1)
@@ -232,24 +229,5 @@ func (f *Feature) post(fn func()) {
 func (f *Feature) invalidate() {
 	if f.deps.Invalidate != nil {
 		f.deps.Invalidate()
-	}
-}
-
-func (f *Feature) errorBar(c ui.C) {
-	if f.err == "" {
-		return
-	}
-	f.notice.Reopen()
-	f.notice.View(c, alert.Spec{
-		Status:      ui.StatusDanger,
-		Description: f.err,
-		Action:      f.deps.I18n.T("common.copyDetails"),
-		Closable:    true,
-	}).FillWidth().PadX(kit.PagePad).PadTop(kit.PagePad)
-	if f.notice.ActionClicked() {
-		_ = clip.SetClipboardText(f.err)
-	}
-	if f.notice.Closed() {
-		f.err = ""
 	}
 }

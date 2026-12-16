@@ -10,7 +10,6 @@ import (
 	vivaapp "github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
-	"github.com/vivaui/viva/ui/alert"
 
 	"github.com/xucux/devbox/internal/core/handoff"
 	"github.com/xucux/devbox/internal/core/store"
@@ -65,16 +64,15 @@ type Feature struct {
 	pc     portCheckState
 	subnet subnetState
 
-	// toaster 是操作反馈（已复制…）；notice 是错误条的开关状态。
-	toaster ui.Toaster
-	notice  *alert.Alert
+	// toaster 是操作反馈（已复制…）；errToasts 负责把工具错误去重后弹成 toast。
+	toaster   ui.Toaster
+	errToasts kit.ToasterOnce
 }
 
 // New 构造工具箱页。
 func New(d Deps) *Feature {
 	f := &Feature{
 		deps:   d,
-		notice: alert.New(),
 		enc:    encodingState{charset: charsets[0], fromBase: 16, toBase: 10},
 		base:   baseState{from: 10},
 		hex:    hexStateZero(),
@@ -356,24 +354,11 @@ func (f *Feature) toolView(c ui.C) {
 	})
 }
 
-// errorBar 画一条错误：给人话，并给「复制详情」——原始错误报给开发者时需要原文。
+// errorBar 把工具错误以自动消失的 toast 提示；保留原字段给工具页内联展示与状态判断。
+// 同一来源的同一错误只弹一次，清空后再次出错会重新提示。
 func (f *Feature) errorBar(c ui.C, err *string) {
-	if *err == "" {
-		return
-	}
-	f.notice.Reopen()
-	f.notice.View(c, alert.Spec{
-		Status:      ui.StatusDanger,
-		Description: *err,
-		Action:      f.deps.I18n.T("common.copyDetails"),
-		Closable:    true,
-	}).FillWidth()
-	if f.notice.ActionClicked() {
-		_ = clip.SetClipboardText(*err)
-	}
-	if f.notice.Closed() {
-		*err = ""
-	}
+	_ = c
+	f.errToasts.Show(&f.toaster, err, *err, ui.ToastError)
 }
 
 // copyText 把结果放回剪贴板并提示（自身回写由剪贴板页的抑制窗口兜住）。

@@ -15,13 +15,11 @@ import (
 
 	vivaapp "github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
-	"github.com/vivaui/viva/ui/alert"
 	"github.com/vivaui/viva/ui/empty"
 
 	"github.com/xucux/devbox/internal/core/handoff"
 	"github.com/xucux/devbox/internal/kit"
 	"github.com/xucux/devbox/internal/platform"
-	"github.com/xucux/devbox/internal/platform/clip"
 )
 
 // autoRefreshInterval 是「自动刷新」打开时的刷新间隔。
@@ -45,12 +43,12 @@ type Feature struct {
 
 	app *vivaapp.Application
 
-	tab      int // 0 = 进程列表，1 = 文件占用
-	query    string
-	procs    []platform.Process
-	rows     []platform.Process // 过滤 + 排序后的结果
-	cpu      map[uint32]float64
-	prev     sample
+	tab       int // 0 = 进程列表，1 = 文件占用
+	query     string
+	procs     []platform.Process
+	rows      []platform.Process // 过滤 + 排序后的结果
+	cpu       map[uint32]float64
+	prev      sample
 	loaded    bool
 	loading   bool
 	loadErr   string
@@ -58,9 +56,8 @@ type Feature struct {
 	// actionPermission 表示 actionErr 是权限不足导致的，页面会补一个提权入口。
 	actionPermission bool
 
-	// toaster 是操作反馈（已结束进程…）；notice 是错误条的开关状态。
+	// toaster 是操作反馈（已结束进程…）。
 	toaster ui.Toaster
-	notice  *alert.Alert
 
 	// 自动刷新：只在页面可见且开关打开时跑。
 	auto     bool
@@ -93,7 +90,7 @@ type Feature struct {
 
 // New 构造进程页。
 func New(d Deps) *Feature {
-	return &Feature{deps: d, sortCol: -1, notice: alert.New()}
+	return &Feature{deps: d, sortCol: -1}
 }
 
 // ID 返回稳定标识，与侧栏导航项一致。
@@ -156,10 +153,10 @@ func (f *Feature) View(c ui.C) {
 
 	if f.tab == tabFileLock {
 		f.fileLockView(c)
-		return
+	} else {
+		f.listView(c)
 	}
-
-	f.listView(c)
+	ui.Toasts(c, &f.toaster)
 }
 
 // listView 是进程列表：搜索 + 刷新 + 自动刷新 + 表格。
@@ -205,13 +202,12 @@ func (f *Feature) listView(c ui.C) {
 
 	f.procTable(c)
 	f.killDialog(c)
-	ui.Toasts(c, &f.toaster)
 }
 
-// notices 是错误条：加载失败与操作失败各一条，都带「复制详情」。
+// notices 将加载失败与操作失败转成一次性 toast，并保留权限不足时的提权入口。
 func (f *Feature) notices(c ui.C) {
-	f.errorBar(c, &f.loadErr)
-	f.errorBar(c, &f.actionErr)
+	kit.DrainErrorToast(&f.toaster, &f.loadErr, ui.ToastError)
+	kit.DrainErrorToast(&f.toaster, &f.actionErr, ui.ToastError)
 	if f.actionPermission {
 		f.elevateButton(c)
 	}
@@ -228,26 +224,6 @@ func (f *Feature) elevateButton(c ui.C) {
 			f.deps.RelaunchElevated()
 		}
 	})
-}
-
-// errorBar 画一条错误：给人话，并给「复制详情」——原始错误报给开发者时需要原文。
-func (f *Feature) errorBar(c ui.C, err *string) {
-	if *err == "" {
-		return
-	}
-	f.notice.Reopen()
-	f.notice.View(c, alert.Spec{
-		Status:      ui.StatusDanger,
-		Description: *err,
-		Action:      f.deps.I18n.T("common.copyDetails"),
-		Closable:    true,
-	}).FillWidth().PadX(kit.PagePad)
-	if f.notice.ActionClicked() {
-		_ = clip.SetClipboardText(*err)
-	}
-	if f.notice.Closed() {
-		*err = ""
-	}
 }
 
 // procTable 是进程表本体：虚拟化 + 点表头排序 + 行内动作。

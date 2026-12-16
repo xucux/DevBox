@@ -27,10 +27,10 @@ const (
 type lockState int
 
 const (
-	lockIdle    lockState = iota // 还没查过
-	lockBusy                     // 查询中
-	lockDone                     // 查到了结果（可能为空）
-	lockFailed                   // 查询失败
+	lockIdle   lockState = iota // 还没查过
+	lockBusy                    // 查询中
+	lockDone                    // 查到了结果（可能为空）
+	lockFailed                  // 查询失败
 )
 
 // fileLockView 是文件占用页：路径输入 + 查询按钮 + 结果表格。
@@ -47,7 +47,7 @@ func (f *Feature) fileLockView(c ui.C) {
 	// 从剪贴板带入的路径会走 Receive；这里给一句说明，别让人以为要手动重查。
 	ui.Text(c, i18n.T("process.lockHint")).FontSize(11).Muted().PadX(kit.PagePad)
 
-	f.errorBar(c, &f.lockErr)
+	kit.DrainErrorToast(&f.toaster, &f.lockErr, ui.ToastError)
 	if f.lockPermission {
 		f.elevateButton(c)
 	}

@@ -10,14 +10,12 @@ import (
 
 	vivaapp "github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
-	"github.com/vivaui/viva/ui/alert"
 	"github.com/vivaui/viva/ui/empty"
 	"github.com/vivaui/viva/ui/tag"
 
 	"github.com/xucux/devbox/internal/core"
 	"github.com/xucux/devbox/internal/kit"
 	"github.com/xucux/devbox/internal/platform"
-	"github.com/xucux/devbox/internal/platform/clip"
 )
 
 // 页面 tab 索引。
@@ -117,14 +115,13 @@ type Feature struct {
 	// 错误与反馈。
 	err     string
 	toaster ui.Toaster
-	notice  *alert.Alert
 	// needReload 标记动作成功后需要刷新缓存。
 	needReload bool
 }
 
 // New 构造环境变量页。
 func New(d Deps) *Feature {
-	return &Feature{deps: d, notice: alert.New(), vars: map[string]string{}}
+	return &Feature{deps: d, vars: map[string]string{}}
 }
 
 // ID 返回稳定标识，与侧栏导航项一致。
@@ -156,7 +153,7 @@ func (f *Feature) View(c ui.C) {
 	}
 	i18n := f.deps.I18n
 
-	f.errorBar(c)
+	kit.DrainErrorToast(&f.toaster, &f.err, ui.ToastError)
 
 	tabs := []int{tabJDK, tabNode, tabRuntimes, tabPath, tabHosts, tabBackups}
 	ui.Tabs(c, &f.tab, tabs, func(v int) string {
@@ -419,26 +416,6 @@ func (f *Feature) fail(err error) {
 func (f *Feature) failMsg(msg string) {
 	f.err = msg
 	f.invalidate()
-}
-
-// errorBar 是页面顶部的错误条，带「复制详情」。
-func (f *Feature) errorBar(c ui.C) {
-	if f.err == "" {
-		return
-	}
-	f.notice.Reopen()
-	f.notice.View(c, alert.Spec{
-		Status:      ui.StatusDanger,
-		Description: f.err,
-		Action:      f.deps.I18n.T("common.copyDetails"),
-		Closable:    true,
-	}).FillWidth().PadX(kit.PagePad).PadTop(kit.PagePad)
-	if f.notice.ActionClicked() {
-		_ = clip.SetClipboardText(f.err)
-	}
-	if f.notice.Closed() {
-		f.err = ""
-	}
 }
 
 // saveSnapshot 写一份快照；没有配置快照目录时返回错误（宁可拒绝写入）。

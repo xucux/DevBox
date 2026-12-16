@@ -8,7 +8,6 @@ import (
 
 	vivaapp "github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
-	"github.com/vivaui/viva/ui/alert"
 	"github.com/vivaui/viva/ui/empty"
 	mdview "github.com/vivaui/viva/ui/markdown"
 
@@ -16,7 +15,6 @@ import (
 	"github.com/xucux/devbox/internal/core"
 	"github.com/xucux/devbox/internal/core/handoff"
 	"github.com/xucux/devbox/internal/kit"
-	"github.com/xucux/devbox/internal/platform/clip"
 )
 
 // Deps 是 AI 助手页的依赖。
@@ -54,7 +52,6 @@ type Feature struct {
 	loaded bool
 
 	err     string
-	notice  *alert.Alert
 	toaster ui.Toaster
 
 	// 聊天。
@@ -199,7 +196,6 @@ type modelForm struct {
 func New(d Deps) *Feature {
 	return &Feature{
 		deps:       d,
-		notice:     alert.New(),
 		mdStates:   map[string]*mdview.State{},
 		reasonOpen: map[string]bool{},
 		keyState:   map[string]bool{},
@@ -238,7 +234,7 @@ func (f *Feature) View(c ui.C) {
 	}
 	i18n := f.deps.I18n
 
-	f.errorBar(c)
+	kit.DrainErrorToast(&f.toaster, &f.err, ui.ToastError)
 	tabs := []int{tabChat, tabTranslate, tabProviders, tabMCP, tabBots}
 	ui.Tabs(c, &f.tab, tabs, func(v int) string {
 		switch v {
@@ -492,26 +488,6 @@ func (f *Feature) checkKeys() {
 func (f *Feature) markKey(id string, has bool) {
 	f.keyState[id] = has
 	f.keyChecked[id] = true
-}
-
-// errorBar 在页面顶部展示最近一次错误，可复制详情。
-func (f *Feature) errorBar(c ui.C) {
-	if f.err == "" {
-		return
-	}
-	f.notice.Reopen()
-	f.notice.View(c, alert.Spec{
-		Status:      ui.StatusDanger,
-		Description: f.err,
-		Action:      f.deps.I18n.T("common.copyDetails"),
-		Closable:    true,
-	}).FillWidth().PadX(kit.PagePad).PadTop(kit.PagePad)
-	if f.notice.ActionClicked() {
-		_ = clip.SetClipboardText(f.err)
-	}
-	if f.notice.Closed() {
-		f.err = ""
-	}
 }
 
 // fail 记录错误并请求重绘。

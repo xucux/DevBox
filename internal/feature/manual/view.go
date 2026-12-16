@@ -4,7 +4,6 @@ import (
 	"strconv"
 
 	"github.com/vivaui/viva/ui"
-	"github.com/vivaui/viva/ui/alert"
 	"github.com/vivaui/viva/ui/empty"
 
 	"github.com/xucux/devbox/internal/core"
@@ -44,13 +43,12 @@ type Feature struct {
 	favorites map[string]bool
 	warning   string
 	detail    string
-	alert     *alert.Alert
 	toaster   ui.Toaster
 }
 
 // New 构造速查手册页。
 func New(d Deps) *Feature {
-	return &Feature{deps: d, alert: alert.New(), favorites: map[string]bool{}}
+	return &Feature{deps: d, favorites: map[string]bool{}}
 }
 
 // ID 返回稳定标识，与侧栏导航项一致。
@@ -83,7 +81,7 @@ func (f *Feature) View(c ui.C) {
 				ui.TextField(c, &f.query, "", i18n.T("manual.search")).FillWidth().Grow(1)
 				ui.Checkbox(c, &f.onlyFav, i18n.T("manual.onlyFavorites"))
 			})
-			f.warningBar(c)
+			f.warningToast()
 
 			if len(f.cats) == 0 {
 				empty.View(c, empty.Spec{
@@ -155,25 +153,14 @@ func (f *Feature) categoryRow(c ui.C, idx int) {
 	})
 }
 
-// warningBar 显示数据目录覆盖文件的解析失败提示。
-func (f *Feature) warningBar(c ui.C) {
+// warningToast 把数据目录覆盖文件的解析失败提示以一次性 Warning toast 呈现，
+// 不再在手册页顶部挂常驻警告条。
+func (f *Feature) warningToast() {
 	if f.warning == "" || f.detail == "" {
 		return
 	}
-	i18n := f.deps.I18n
-	f.alert.Reopen()
-	f.alert.View(c, alert.Spec{
-		Status:      ui.StatusWarning,
-		Description: f.warning,
-		Action:      i18n.T("common.copyDetails"),
-		Closable:    true,
-	}).FillWidth().PadX(kit.PagePad).PadBottom(6)
-	if f.alert.ActionClicked() {
-		_ = clip.SetClipboardText(f.detail)
-	}
-	if f.alert.Closed() {
-		f.detail = ""
-	}
+	f.detail = ""
+	kit.DrainErrorToast(&f.toaster, &f.warning, ui.ToastWarning)
 }
 
 // rowView 声明分组标题或一条命令。

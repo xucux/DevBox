@@ -12,12 +12,10 @@ import (
 
 	vivaapp "github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
-	"github.com/vivaui/viva/ui/alert"
 	"github.com/vivaui/viva/ui/empty"
 
 	"github.com/xucux/devbox/internal/kit"
 	"github.com/xucux/devbox/internal/platform"
-	"github.com/xucux/devbox/internal/platform/clip"
 )
 
 // 页面 tab 索引。
@@ -56,8 +54,8 @@ type Feature struct {
 	routeErr   string
 	routeBusy  atomic.Bool
 
-	// notice 是错误条的开关状态（可关闭、可复制详情）。
-	notice *alert.Alert
+	// toaster 是操作反馈（错误 toast）。
+	toaster ui.Toaster
 }
 
 // portRow 是端口表的一行：平台条目 + 反查到的进程名。
@@ -67,7 +65,7 @@ type portRow struct {
 }
 
 // New 构造端口与路由页。
-func New(d Deps) *Feature { return &Feature{deps: d, notice: alert.New()} }
+func New(d Deps) *Feature { return &Feature{deps: d} }
 
 // ID 返回稳定标识，与侧栏导航项一致。
 func (f *Feature) ID() string { return "net" }
@@ -108,9 +106,10 @@ func (f *Feature) View(c ui.C) {
 
 	if f.tab == tabRoutes {
 		f.routesView(c)
-		return
+	} else {
+		f.portsView(c)
 	}
-	f.portsView(c)
+	ui.Toasts(c, &f.toaster)
 }
 
 // refreshCurrent 刷新当前 tab。
@@ -134,7 +133,7 @@ func (f *Feature) portsView(c ui.C) {
 		}
 	})
 
-	f.errorBar(c, &f.portErr)
+	kit.DrainErrorToast(&f.toaster, &f.portErr, ui.ToastError)
 
 	rows := filterPorts(f.ports, f.portQuery, f.listenOnly)
 	if len(rows) == 0 {
@@ -178,7 +177,7 @@ func (f *Feature) routesView(c ui.C) {
 		}
 	})
 
-	f.errorBar(c, &f.routeErr)
+	kit.DrainErrorToast(&f.toaster, &f.routeErr, ui.ToastError)
 	if len(f.routes) == 0 {
 		empty.View(c, empty.Spec{Icon: kit.IconEmptyInbox, Boxed: true, Title: i18n.T("net.noRoute")}, nil).
 			Grow(1).FillWidth()
@@ -200,26 +199,6 @@ func (f *Feature) routesView(c ui.C) {
 			Striped: true,
 		})
 	})
-}
-
-// errorBar 画一条错误：给人话，并给「复制详情」——原始错误报给开发者时需要原文。
-func (f *Feature) errorBar(c ui.C, err *string) {
-	if *err == "" {
-		return
-	}
-	f.notice.Reopen()
-	f.notice.View(c, alert.Spec{
-		Status:      ui.StatusDanger,
-		Description: *err,
-		Action:      f.deps.I18n.T("common.copyDetails"),
-		Closable:    true,
-	}).FillWidth().PadX(kit.PagePad)
-	if f.notice.ActionClicked() {
-		_ = clip.SetClipboardText(*err)
-	}
-	if f.notice.Closed() {
-		*err = ""
-	}
 }
 
 // refreshPorts 枚举端口并反查进程名。

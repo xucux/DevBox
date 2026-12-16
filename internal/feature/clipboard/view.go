@@ -11,7 +11,6 @@ import (
 	vivaapp "github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
-	"github.com/vivaui/viva/ui/alert"
 	"github.com/vivaui/viva/ui/empty"
 	"github.com/vivaui/viva/ui/imagepreview"
 	"github.com/vivaui/viva/ui/textview"
@@ -74,9 +73,8 @@ type Feature struct {
 	err      string
 	watchErr string
 
-	// toaster 是操作反馈（已复制、已清空…）；notice 是错误条的开关状态。
+	// toaster 是操作反馈（已复制、已清空…）。
 	toaster ui.Toaster
-	notice  *alert.Alert
 
 	// ownHash/ownAt 记一次自身回写，用于抑制回环。
 	ownHash string
@@ -116,7 +114,6 @@ func New(d Deps) *Feature {
 		keys:         make(map[string]int),
 		thumbs:       make(map[string]*gfx.Bitmap),
 		previewImage: imagepreview.New(),
-		notice:       alert.New(),
 	}
 	f.setPrefs(d.Config)
 	// Key 只在这里赋值一次：每帧新建方法值会分配，且列表要求 Key 稳定。
@@ -189,22 +186,8 @@ func (f *Feature) notices(c ui.C) {
 	if f.deps.Store.MemoryOnly() {
 		ui.Text(c, i18n.T("clipboard.memoryOnly")).FontSize(11).Muted()
 	}
-	if f.err != "" {
-		// 错误要给人话 + 「复制详情」：原始错误可能很长，报给开发者时需要原文。
-		f.notice.Reopen()
-		f.notice.View(c, alert.Spec{
-			Status:      ui.StatusDanger,
-			Description: f.err,
-			Action:      i18n.T("common.copyDetails"),
-			Closable:    true,
-		}).FillWidth()
-		if f.notice.ActionClicked() {
-			_ = clip.SetClipboardText(f.err)
-		}
-		if f.notice.Closed() {
-			f.err = ""
-		}
-	}
+	// 错误改走自动消失的 toast；notices 里的常驻提示只剩暂停/监听降级/仅内存。
+	kit.DrainErrorToast(&f.toaster, &f.err, ui.ToastError)
 }
 
 // body 是列表或多行空态。

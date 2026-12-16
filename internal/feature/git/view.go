@@ -10,7 +10,6 @@ import (
 
 	vivaapp "github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
-	"github.com/vivaui/viva/ui/alert"
 	"github.com/vivaui/viva/ui/empty"
 
 	"github.com/xucux/devbox/internal/kit"
@@ -106,13 +105,12 @@ type Feature struct {
 	// 错误与反馈。
 	err        string
 	toaster    ui.Toaster
-	notice     *alert.Alert
 	needReload bool
 }
 
 // New 构造页面。
 func New(d Deps) *Feature {
-	return &Feature{deps: d, notice: alert.New(), genType: "ed25519", genBits: 4096}
+	return &Feature{deps: d, genType: "ed25519", genBits: 4096}
 }
 
 // ID 返回稳定标识，与侧栏导航项一致。
@@ -143,7 +141,7 @@ func (f *Feature) View(c ui.C) {
 		f.reload()
 	}
 	i18n := f.deps.I18n
-	f.errorBar(c)
+	kit.DrainErrorToast(&f.toaster, &f.err, ui.ToastError)
 
 	tabs := []int{tabGit, tabKeys, tabSSH, tabBackups}
 	ui.Tabs(c, &f.tab, tabs, func(v int) string {
@@ -246,25 +244,6 @@ func (f *Feature) fail(err error) {
 func (f *Feature) failMsg(msg string) {
 	f.err = msg
 	f.invalidate()
-}
-
-func (f *Feature) errorBar(c ui.C) {
-	if f.err == "" {
-		return
-	}
-	f.notice.Reopen()
-	f.notice.View(c, alert.Spec{
-		Status:      ui.StatusDanger,
-		Description: f.err,
-		Action:      f.deps.I18n.T("common.copyDetails"),
-		Closable:    true,
-	}).FillWidth().PadX(kit.PagePad).PadTop(kit.PagePad)
-	if f.notice.ActionClicked() {
-		_ = clip.SetClipboardText(f.err)
-	}
-	if f.notice.Closed() {
-		f.err = ""
-	}
 }
 
 // ---------------------------------------------------------------------------

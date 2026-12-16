@@ -37,8 +37,8 @@ func (f *Feature) View(c ui.C) {
 		}
 	}
 	ui.Column(c).Fill().Pad(kit.PagePad).Gap(8).Children(func() {
+		kit.DrainErrorToast(&f.toaster, &f.errText, ui.ToastError)
 		f.connectBar(c)
-		f.errorBar(c)
 		ui.Divider(c)
 		if f.logFull {
 			f.logPanel(c, true)
@@ -113,23 +113,6 @@ func (f *Feature) connectBar(c ui.C) {
 		ui.Popover(c, settings, &f.settingsOpen, ui.PopoverSpec{Width: 380, Align: ui.End}, func() {
 			f.settingsPanel(c)
 		})
-	})
-}
-
-// errorBar 是错误条：给人话，并给「复制详情」。
-func (f *Feature) errorBar(c ui.C) {
-	if strings.TrimSpace(f.errText) == "" {
-		return
-	}
-	ui.Row(c).FillWidth().Pad(6).Radius(6).Gap(8).Items(ui.Center).
-		Background(c.Theme().Card).Border(1, c.Theme().Danger).Children(func() {
-		ui.Text(c, f.errText).FontSize(11).Color(c.Theme().Danger).Grow(1)
-		if ui.Button(c, f.deps.I18n.T("common.copyDetails")).Ghost().Small().Clicked() {
-			f.copyText(f.errText)
-		}
-		if ui.Button(c, f.deps.I18n.T("common.close")).Ghost().Small().Clicked() {
-			f.errText = ""
-		}
 	})
 }
 

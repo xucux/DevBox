@@ -28,4 +28,5 @@
 | 2026-12-16 | [群聊点头像私聊闪退](./2026-12-16-群聊点头像私聊闪退.md) | internal/feature/lanchat 消息列表帧内快照、头像点击延后到帧首切换私聊 |
 | 2026-12-16 | [文件传输错误仍挂在聊天顶部错误条](./2026-12-16-文件传输错误改为toast.md) | internal/feature/lanchat 文件接收离线/预处理/取消失败改走 toast，不写 errText |
 | 2026-12-16 | [聊天顶部 errorBar 常驻错误全部替换为 toast](./2026-12-16-聊天错误提示全部改toast.md) | internal/feature/lanchat 移除 errorBar/errText，全部错误提示统一走 toast，applyAndSave 返回 bool |
+| 2026-12-16 | [其他模块顶部 errorBar 统一改为 toast](./2026-12-16-其他模块错误条统一改toast.md) | aichat/backup/clipboard/env/git/manual/net/power/process/recommend/sticky/tools/mcp 移除 alert 错误条，新增 kit.DrainErrorToast/ToasterOnce |
 | 2026-12-16 | [macOS 命令面板快捷键测试](./2026-12-16-macOS命令面板快捷键测试.md) | internal/shell 测试改用 `ui.Primary`（mac 为 ⌘K） |

@@ -12,11 +12,9 @@ import (
 
 	vivaapp "github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/ui"
-	"github.com/vivaui/viva/ui/alert"
 
 	"github.com/xucux/devbox/internal/kit"
 	"github.com/xucux/devbox/internal/platform"
-	"github.com/xucux/devbox/internal/platform/clip"
 )
 
 // Controller 是关机命令的抽象，测试可注入不真正执行命令的实现。
@@ -51,13 +49,12 @@ type Feature struct {
 	tickGen int
 	err     string
 
-	notice  *alert.Alert
 	toaster ui.Toaster
 }
 
 // New 构造定时关机页，默认 30 分钟。
 func New(d Deps) *Feature {
-	return &Feature{deps: d, preset: 30, notice: alert.New()}
+	return &Feature{deps: d, preset: 30}
 }
 
 // ID 返回稳定标识。
@@ -76,7 +73,7 @@ func (f *Feature) View(c ui.C) {
 		f.app = ui.Application(c)
 	}
 	i18n := f.deps.I18n
-	f.errorBar(c)
+	kit.DrainErrorToast(&f.toaster, &f.err, ui.ToastError)
 
 	ui.Column(c).FillWidth().FillHeight().Pad(kit.PagePad).Gap(14).Children(func() {
 		ui.Text(c, i18n.T("power.hint")).FontSize(11).Muted()
@@ -238,25 +235,6 @@ func (f *Feature) async(fn func()) {
 func (f *Feature) invalidate() {
 	if f.deps.Invalidate != nil {
 		f.deps.Invalidate()
-	}
-}
-
-func (f *Feature) errorBar(c ui.C) {
-	if f.err == "" {
-		return
-	}
-	f.notice.Reopen()
-	f.notice.View(c, alert.Spec{
-		Status:      ui.StatusDanger,
-		Description: f.err,
-		Action:      f.deps.I18n.T("common.copyDetails"),
-		Closable:    true,
-	}).FillWidth().PadX(kit.PagePad).PadTop(kit.PagePad)
-	if f.notice.ActionClicked() {
-		_ = clip.SetClipboardText(f.err)
-	}
-	if f.notice.Closed() {
-		f.err = ""
 	}
 }
 
