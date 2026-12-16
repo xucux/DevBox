@@ -128,7 +128,7 @@ func (f *Feature) pickAvatar() {
 				data, encodeErr := makeAvatarPNG(path)
 				if encodeErr != nil {
 					f.post(func() {
-						f.errText = encodeErr.Error()
+						f.toastError(encodeErr.Error())
 						f.invalidate()
 					})
 					return
@@ -143,7 +143,7 @@ func (f *Feature) pickAvatar() {
 func (f *Feature) applyAvatarPNG(data []byte) {
 	target := filepath.Join(Dir(f.deps.Paths.Root), "avatar", f.ident.NodeID+".png")
 	if err := core.WriteFileAtomic(target, data, 0o644); err != nil {
-		f.errText = err.Error()
+		f.toastError(err.Error())
 		f.invalidate()
 		return
 	}
@@ -164,7 +164,7 @@ func (f *Feature) applyAvatarPNG(data []byte) {
 func (f *Feature) choosePresetAvatar(id string) {
 	data, err := presetAvatarPNG(id)
 	if err != nil {
-		f.errText = err.Error()
+		f.toastError(err.Error())
 		f.invalidate()
 		return
 	}

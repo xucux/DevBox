@@ -74,11 +74,10 @@ func (f *Feature) applyAlias(clear bool) {
 		f.cfg.Aliases[peerID] = name
 	}
 	if err := f.persist(); err != nil {
-		f.errText = f.deps.I18n.Tf("lanchat.saveFailed", "err", err.Error())
+		f.toastError(f.deps.I18n.Tf("lanchat.saveFailed", "err", err.Error()))
 		f.invalidate()
 		return
 	}
-	f.errText = ""
 	f.noticeText = f.deps.I18n.T("lanchat.saved")
 	f.aliasOpen = false
 	f.invalidate()

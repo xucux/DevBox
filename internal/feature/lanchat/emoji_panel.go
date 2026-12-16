@@ -354,10 +354,10 @@ func (f *Feature) sendSticker(id string) {
 	f.sendChat()
 }
 
-// saveRecent 只落配置（最近使用），失败时走错误条，不打断发送。
+// saveRecent 只落配置（最近使用），失败时弹 toast，不打断发送。
 func (f *Feature) saveRecent() {
 	if err := SaveConfig(f.deps.Paths.Root, f.cfg); err != nil {
-		f.errText = err.Error()
+		f.toastError(err.Error())
 	}
 }
 

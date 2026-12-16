@@ -374,7 +374,7 @@ func (f *Feature) startH5() {
 	f.pickH5Port()
 	server := newH5Server(f, f.cfg.H5)
 	if err := server.Start(); err != nil {
-		f.errText = f.deps.I18n.Tf("lanchat.h5.startFailed", "err", err.Error())
+		f.toastError(f.deps.I18n.Tf("lanchat.h5.startFailed", "err", err.Error()))
 		return
 	}
 	f.setH5(server)

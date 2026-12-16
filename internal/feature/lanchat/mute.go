@@ -330,8 +330,7 @@ func (f *Feature) saveMuteDialog() {
 	f.cfg.MuteAll = f.muteDraftAll
 	f.cfg.MutePeers = f.muteDraftIDs(f.mutePeerTargets(), f.muteDraftPeers)
 	f.cfg.MuteGroups = f.muteDraftIDs(f.muteGroupTargets(), f.muteDraftGroups)
-	f.applyAndSave(false)
-	if f.errText != "" {
+	if !f.applyAndSave(false) {
 		f.cfg.MuteAll, f.cfg.MutePeers, f.cfg.MuteGroups = prevAll, prevPeers, prevGroups
 		f.invalidate()
 		return

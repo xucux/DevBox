@@ -57,7 +57,7 @@ func (f *Feature) pasteFiles(paths []string) {
 		}
 		if skipped > 0 {
 			f.post(func() {
-				f.errText = f.deps.I18n.T("lanchat.paste.notFile")
+				f.toastError(f.deps.I18n.T("lanchat.paste.notFile"))
 				f.invalidate()
 			})
 		}
@@ -71,9 +71,9 @@ func (f *Feature) pasteClipboardImage() {
 		if err != nil {
 			f.post(func() {
 				if errors.Is(err, clip.ErrClipboardImageTooLarge) {
-					f.errText = f.deps.I18n.T("lanchat.paste.tooLarge")
+					f.toastError(f.deps.I18n.T("lanchat.paste.tooLarge"))
 				} else {
-					f.errText = f.deps.I18n.Tf("lanchat.paste.failed", "err", err.Error())
+					f.toastError(f.deps.I18n.Tf("lanchat.paste.failed", "err", err.Error()))
 				}
 				f.invalidate()
 			})
@@ -108,7 +108,7 @@ func (f *Feature) pasteClipboardImage() {
 
 func (f *Feature) postPasteError(err error) {
 	f.post(func() {
-		f.errText = f.deps.I18n.Tf("lanchat.paste.failed", "err", err.Error())
+		f.toastError(f.deps.I18n.Tf("lanchat.paste.failed", "err", err.Error()))
 		f.invalidate()
 	})
 }

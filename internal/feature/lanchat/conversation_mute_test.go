@@ -540,7 +540,7 @@ func TestConversationContextMenuDeleteNonActiveNoPanic(t *testing.T) {
 	}
 }
 
-// 回归：文件传输取消/拒绝走自动消失的 toast，不再写全局 errText 挂成顶部错误条。
+// 回归：文件传输取消/拒绝走自动消失的 toast，不再挂常驻顶部错误条。
 func TestFileTransferCancelUsesToastNotErrorBar(t *testing.T) {
 	f, session := openChatPage(t, "你好")
 	if !session.HasText("小林") {
@@ -561,9 +561,6 @@ func TestFileTransferCancelUsesToastNotErrorBar(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if f.errText != "" {
-		t.Fatalf("取消文件传输不应写全局错误条: %q", f.errText)
-	}
 	if !session.HasText("对方取消了文件传输") {
 		t.Fatal("缺少自动消失的取消 toast 文案")
 	}
@@ -572,5 +569,60 @@ func TestFileTransferCancelUsesToastNotErrorBar(t *testing.T) {
 	}
 	if text, _, ok := f.fileTransferToast(FileStateFailed, "disk full"); !ok || text != "disk full" {
 		t.Fatalf("未知失败原因应原样保留: %q %v", text, ok)
+	}
+}
+
+// 回归：接收文件时对方已离线，应弹自动消失的 toast，而不是在页面顶部挂红色错误条。
+func TestFileAcceptOfflineUsesToastNotErrorBar(t *testing.T) {
+	f, session := openChatPage(t, "你好")
+	if !session.HasText("小林") {
+		t.Skip("无头渲染不可用")
+	}
+	// 未连接任何节点的引擎：SendFileAccept 找不到 peer 连接，模拟「对方不在线」。
+	f.setEngine(NewEngine(EngineDeps{Identity: f.ident, Config: f.cfg}))
+	msg := Message{
+		ID: "file-offline-1", ConvID: f.activeConv, From: "peer-node", FromNick: "小林", To: "self-node",
+		Kind: MsgKindFile, TS: time.Now(), State: MsgStateReceive,
+		File: &FileMeta{Name: "report.pdf", Size: 8, State: FileStateOffered},
+	}
+	if _, err := f.chat.SaveMessage(msg, false); err != nil {
+		t.Fatal(err)
+	}
+	if f.startReceiving(msg) {
+		t.Fatal("对方离线时不应开始接收")
+	}
+	for i := 0; i < 2; i++ {
+		if err := session.Frame(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !session.HasText("对方不在线，无法接收文件") {
+		t.Fatal("缺少「对方不在线，无法接收文件」toast")
+	}
+}
+
+// 回归：对端取消传输走真实入口 HandleFileCancel，同样只出 toast 不写顶部错误条。
+func TestHandleFileCancelUsesToastNotErrorBar(t *testing.T) {
+	f, session := openChatPage(t, "你好")
+	if !session.HasText("小林") {
+		t.Skip("无头渲染不可用")
+	}
+	msg := Message{
+		ID: "file-cancel-2", ConvID: f.activeConv, From: "peer-node", FromNick: "小林", To: "self-node",
+		Kind: MsgKindFile, TS: time.Now(), State: MsgStateReceive,
+		File: &FileMeta{Name: "a.txt", Size: 3, State: FileStateReceiving},
+	}
+	if _, err := f.chat.SaveMessage(msg, false); err != nil {
+		t.Fatal(err)
+	}
+	f.reloadChat()
+	f.HandleFileCancel("peer-node", msg.ID, "canceled")
+	for i := 0; i < 2; i++ {
+		if err := session.Frame(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !session.HasText("对方取消了文件传输") {
+		t.Fatal("缺少取消传输 toast")
 	}
 }

@@ -66,7 +66,7 @@ func (f *Feature) pickLanPortGroup() {
 	}
 	cfg, offset, ok := choosePortGroup(f.cfg, f.cfg.H5.Enabled, ignore)
 	if !ok {
-		f.errText = f.deps.I18n.T("lanchat.portsUnavailable")
+		f.toastError(f.deps.I18n.T("lanchat.portsUnavailable"))
 		f.invalidate()
 		return
 	}
@@ -81,7 +81,7 @@ func (f *Feature) pickLanPortGroup() {
 func (f *Feature) pickH5Port() {
 	port, offset, ok := chooseH5Port(f.cfg)
 	if !ok {
-		f.errText = f.deps.I18n.T("lanchat.portsUnavailable")
+		f.toastError(f.deps.I18n.T("lanchat.portsUnavailable"))
 		f.invalidate()
 		return
 	}

@@ -523,7 +523,7 @@ func (f *Feature) reloadChat() {
 	}
 	conversations, err := f.chat.Conversations()
 	if err != nil {
-		f.errText = err.Error()
+		f.toastError(err.Error())
 		return
 	}
 	// 设备互联关闭时不展示文件传输助手会话；联系人里的固定入口会提示先开启。
@@ -577,7 +577,7 @@ func (f *Feature) reloadChat() {
 	}
 	messages, err := f.chat.Messages(f.activeConv, 300)
 	if err != nil {
-		f.errText = err.Error()
+		f.toastError(err.Error())
 		return
 	}
 	f.messages = messages
@@ -694,7 +694,7 @@ func (f *Feature) startConversation(peerID string) {
 			Kind:  ConvKindDirect,
 			Title: title,
 		}); err != nil {
-			f.errText = err.Error()
+			f.toastError(err.Error())
 		}
 	}
 	_ = f.chat.UnhideConversation(f.activeConv)
@@ -736,7 +736,7 @@ func (f *Feature) sendChat() {
 		return
 	}
 	if len([]rune(text)) > 8000 {
-		f.errText = f.deps.I18n.T("lanchat.chat.tooLong")
+		f.toastError(f.deps.I18n.T("lanchat.chat.tooLong"))
 		f.invalidate()
 		return
 	}
@@ -790,14 +790,14 @@ func (f *Feature) sendMessageKind(kind, text string, clearInput bool) bool {
 // 落库顺序都一致），而不是再抄一份分支。
 func (f *Feature) deliverMessage(msg Message) bool {
 	if f.chat == nil {
-		f.errText = f.deps.I18n.T("lanchat.chat.dbUnavailable")
+		f.toastError(f.deps.I18n.T("lanchat.chat.dbUnavailable"))
 		f.invalidate()
 		return false
 	}
 	// 设备会话（文件传输助手）不过网络，只在本机落库并推给已配对手机。
 	if strings.HasPrefix(msg.ConvID, "m:") {
 		if _, err := f.chat.SaveMessage(msg, false); err != nil {
-			f.errText = err.Error()
+			f.toastError(err.Error())
 			f.invalidate()
 			return false
 		}
@@ -805,19 +805,19 @@ func (f *Feature) deliverMessage(msg Message) bool {
 	}
 	engine := f.currentEngine()
 	if engine == nil {
-		f.errText = f.deps.I18n.T("lanchat.chat.disabled")
+		f.toastError(f.deps.I18n.T("lanchat.chat.disabled"))
 		f.invalidate()
 		return false
 	}
 	if groupID := GroupIDFromConv(msg.ConvID); groupID != "" {
 		group, ok, err := f.chat.Group(groupID)
 		if err != nil || !ok {
-			f.errText = f.deps.I18n.T("lanchat.chat.badConversation")
+			f.toastError(f.deps.I18n.T("lanchat.chat.badConversation"))
 			f.invalidate()
 			return false
 		}
 		if _, err := f.chat.SaveMessage(msg, false); err != nil {
-			f.errText = err.Error()
+			f.toastError(err.Error())
 			f.invalidate()
 			return false
 		}
@@ -830,14 +830,14 @@ func (f *Feature) deliverMessage(msg Message) bool {
 	}
 	peerID := DirectPeerID(msg.ConvID, f.ident.NodeID)
 	if peerID == "" {
-		f.errText = f.deps.I18n.T("lanchat.chat.badConversation")
+		f.toastError(f.deps.I18n.T("lanchat.chat.badConversation"))
 		f.invalidate()
 		return false
 	}
 	msg.To = peerID
 	msg.ToNick = f.peerNick(peerID)
 	if _, err := f.chat.SaveMessage(msg, false); err != nil {
-		f.errText = err.Error()
+		f.toastError(err.Error())
 		f.invalidate()
 		return false
 	}
@@ -876,7 +876,7 @@ func (f *Feature) revokeMessage(msg Message) {
 	}
 	revoked, changed, err := f.chat.RevokeMessage(msg.ID)
 	if err != nil {
-		f.errText = err.Error()
+		f.toastError(err.Error())
 		f.invalidate()
 		return
 	}
@@ -1033,7 +1033,7 @@ func (f *Feature) createGroup() {
 	}
 	name := strings.TrimSpace(f.groupName)
 	if name == "" {
-		f.errText = f.deps.I18n.T("lanchat.group.nameRequired")
+		f.toastError(f.deps.I18n.T("lanchat.group.nameRequired"))
 		f.invalidate()
 		return
 	}
@@ -1056,7 +1056,7 @@ func (f *Feature) createGroup() {
 		Rev:       now.UnixMilli(),
 	}
 	if err := f.applyGroup(group, true); err != nil {
-		f.errText = err.Error()
+		f.toastError(err.Error())
 		f.invalidate()
 		return
 	}
@@ -1100,7 +1100,7 @@ func (f *Feature) inviteMembers() {
 	group.Rev = time.Now().UnixMilli()
 	group.UpdatedAt = time.Now()
 	if err := f.applyGroup(group, true); err != nil {
-		f.errText = err.Error()
+		f.toastError(err.Error())
 		f.invalidate()
 		return
 	}
@@ -1125,7 +1125,7 @@ func (f *Feature) leaveGroup() {
 	group.Rev = time.Now().UnixMilli()
 	group.UpdatedAt = time.Now()
 	if err := f.applyGroup(group, true); err != nil {
-		f.errText = err.Error()
+		f.toastError(err.Error())
 		f.invalidate()
 		return
 	}
@@ -1441,13 +1441,13 @@ func (f *Feature) joinPublicGroup(group Group) {
 		return
 	}
 	if f.currentEngine() == nil {
-		f.errText = f.deps.I18n.T("lanchat.chat.disabled")
+		f.toastError(f.deps.I18n.T("lanchat.chat.disabled"))
 		f.invalidate()
 		return
 	}
 	group.Members = append(group.Members, f.ident.NodeID)
 	if !f.submitGroupOp(group, GroupOpJoin, Group{}) {
-		f.errText = f.groupErr
+		f.toastError(f.groupErr)
 		f.groupErr = ""
 		return
 	}
@@ -1588,7 +1588,7 @@ func (f *Feature) copyMessage(msg Message) {
 		return
 	}
 	if err := clip.SetClipboardText(text); err != nil {
-		f.errText = f.deps.I18n.Tf("lanchat.copyFailed", "err", err.Error())
+		f.toastError(f.deps.I18n.Tf("lanchat.copyFailed", "err", err.Error()))
 	} else {
 		f.toaster.Show(f.deps.I18n.T("lanchat.message.copied"), "", ui.ToastSuccess)
 	}
@@ -1626,7 +1626,7 @@ func (f *Feature) favoriteMessage(msg Message) {
 	}
 	content := "## " + title + "\n\n- 发送人：" + sender + "\n- 时间：" + msg.TS.Local().Format("2006-01-02 15:04:05") + "\n\n" + body + "\n"
 	if err := handoff.Send("notes", handoff.Payload{Kind: "markdown", Title: title, Text: content}); err != nil {
-		f.errText = f.deps.I18n.T("lanchat.favoriteFailed") + ": " + err.Error()
+		f.toastError(f.deps.I18n.T("lanchat.favoriteFailed") + ": " + err.Error())
 		f.invalidate()
 		return
 	}

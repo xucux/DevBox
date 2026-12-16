@@ -240,7 +240,7 @@ func TestFileTransferManualAndAutoAccept(t *testing.T) {
 					name string
 					f    *Feature
 				}{{"A", featureA}, {"B", featureB}} {
-					t.Logf("[%s] errText=%q", side.name, side.f.errText)
+					t.Logf("[%s] toasts=%d", side.name, side.f.toaster.Len())
 					convs, err := side.f.chat.Conversations()
 					if err != nil {
 						t.Logf("[%s] Conversations err=%v", side.name, err)

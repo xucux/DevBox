@@ -294,7 +294,7 @@ func (f *Feature) sendDoodle() {
 		return
 	}
 	if len(f.doodleStrokes) == 0 {
-		f.errText = f.deps.I18n.T("lanchat.doodle.empty")
+		f.toastError(f.deps.I18n.T("lanchat.doodle.empty"))
 		f.invalidate()
 		return
 	}
@@ -312,7 +312,7 @@ func (f *Feature) sendDoodle() {
 		if err != nil {
 			f.post(func() {
 				f.doodleSending = false
-				f.errText = err.Error()
+				f.toastError(err.Error())
 				f.invalidate()
 			})
 			return
@@ -321,7 +321,7 @@ func (f *Feature) sendDoodle() {
 		f.post(func() {
 			f.doodleSending = false
 			if err != nil {
-				f.errText = err.Error()
+				f.toastError(err.Error())
 				f.invalidate()
 				return
 			}

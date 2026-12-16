@@ -16,7 +16,6 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
-	"github.com/vivaui/viva/ui/alert"
 	"github.com/vivaui/viva/ui/imagepreview"
 
 	"github.com/xucux/devbox/internal/core"
@@ -100,9 +99,7 @@ type Feature struct {
 	manualInput    string
 	autoAcceptText string
 	imageAutoText  string
-	errText        string
 	noticeText     string
-	notice         *alert.Alert
 	toaster        ui.Toaster
 
 	// 资料自动保存：记录已落盘的基准值，用于判断「已保存」提示是否还成立。
@@ -155,10 +152,10 @@ type Feature struct {
 	// openDirectPeer 是群聊里点了对方头像、待下一帧开头切换的私聊对象。
 	// 头像热点在消息列表声明过程中求值：当场 startConversation 会经 reloadChat
 	// 换掉 f.messages，同一遍剩余行仍按旧行数声明，越界 panic。
-	openDirectPeer   string
-	convList         ui.ListState
-	convAvatars      map[string]string
-	msgList          ui.ListState
+	openDirectPeer string
+	convList       ui.ListState
+	convAvatars    map[string]string
+	msgList        ui.ListState
 	// input 用 ui.Field 而不是 string：只有拿到 Field 的 Editor 才能读到光标位置，
 	// @ 候选要按光标前的内容判断、并且精确替换掉「@查询串」这一段。
 	// 注意 Editor.Caret 是 rune 下标、字符串切片是字节下标，换算见 mention.go 的 byteIndex。
@@ -353,7 +350,6 @@ type Feature struct {
 func New(d Deps) *Feature {
 	return &Feature{
 		deps:             d,
-		notice:           alert.New(),
 		incoming:         map[string]*incomingTransfer{},
 		outgoing:         map[string]*outgoingTransfer{},
 		fileProgress:     map[string]int64{},
@@ -551,7 +547,6 @@ func (f *Feature) View(c ui.C) {
 		f.openDirectPeer = ""
 		f.startConversation(peer)
 	}
-	f.errorBar(c)
 
 	f.chatNavigation(c)
 	if f.tab != tabContacts {
@@ -608,14 +603,23 @@ func (f *Feature) bootstrap() {
 	f.loaded = true
 	root := f.deps.Paths.Root
 
+	// 启动阶段只提示第一条错误，避免一次弹出多条互相覆盖；全部改走自动消失的 toast。
+	reported := false
+	reportFirst := func(text string) {
+		if reported {
+			return
+		}
+		reported = true
+		f.toastError(text)
+	}
 	cfg, cfgErr := LoadConfig(root)
 	if cfgErr != nil {
-		f.errText = cfgErr.Error()
+		reportFirst(cfgErr.Error())
 	}
 
 	ident, identErr := loadIdentity(root)
-	if identErr != nil && f.errText == "" {
-		f.errText = identErr.Error()
+	if identErr != nil {
+		reportFirst(identErr.Error())
 	}
 	f.ident = ident
 
@@ -636,8 +640,8 @@ func (f *Feature) bootstrap() {
 	f.applyTransferSettings()
 
 	profile, profileErr := loadProfile(root)
-	if profileErr != nil && f.errText == "" {
-		f.errText = profileErr.Error()
+	if profileErr != nil {
+		reportFirst(profileErr.Error())
 	}
 	f.profile = profile
 
@@ -653,8 +657,8 @@ func (f *Feature) bootstrap() {
 		}
 	}
 
-	if dbErr := f.ensureSchema(); dbErr != nil && f.errText == "" {
-		f.errText = f.deps.I18n.Tf("lanchat.dbUnavailable", "err", dbErr.Error())
+	if dbErr := f.ensureSchema(); dbErr != nil {
+		reportFirst(f.deps.I18n.Tf("lanchat.dbUnavailable", "err", dbErr.Error()))
 	}
 	if f.deps.DB != nil {
 		f.chat = NewChatStore(f.deps.DB, ident.NodeID)
@@ -662,8 +666,8 @@ func (f *Feature) bootstrap() {
 	}
 
 	if identErr == nil {
-		if err := f.persist(); err != nil && f.errText == "" {
-			f.errText = f.deps.I18n.Tf("lanchat.saveFailed", "err", err.Error())
+		if err := f.persist(); err != nil {
+			reportFirst(f.deps.I18n.Tf("lanchat.saveFailed", "err", err.Error()))
 		}
 	}
 	if f.cfg.Enabled && identErr == nil {
@@ -749,23 +753,22 @@ func (f *Feature) scheduleProfileSave() {
 }
 
 // applyAndSave 把界面上的改动写盘；parseAuto 为真时先校验自动接收阈值。
-func (f *Feature) applyAndSave(parseAuto bool) {
+// 返回是否保存成功：校验失败/落盘失败都会弹出 toast 并保留旧配置。
+func (f *Feature) applyAndSave(parseAuto bool) bool {
 	// 签名必须「标准 emoji 开头」：不合法就整单不落盘（配置是一整份 JSON，
 	// 没法只保存昵称而不保存签名）。提示直接指出怎么改。
 	f.cfg.Signature = normalizeSignature(f.cfg.Signature)
 	if issue := signatureIssue(f.cfg.Signature); issue != "" {
 		f.sigErr = f.deps.I18n.T(issue)
-		f.errText = f.sigErr
-		f.invalidate()
-		return
+		f.toastError(f.sigErr)
+		return false
 	}
 	f.sigErr = ""
 	if parseAuto {
 		value, err := strconv.Atoi(strings.TrimSpace(f.autoAcceptText))
 		if err != nil || value < 0 || value > 4096 {
-			f.errText = f.deps.I18n.T("lanchat.autoAcceptInvalid")
-			f.invalidate()
-			return
+			f.toastError(f.deps.I18n.T("lanchat.autoAcceptInvalid"))
+			return false
 		}
 		f.cfg.AutoAcceptMB = value
 
@@ -776,29 +779,28 @@ func (f *Feature) applyAndSave(parseAuto bool) {
 		} else {
 			imageValue, imageErr := strconv.Atoi(imageText)
 			if imageErr != nil || imageValue < 1 || imageValue > 64 {
-				f.errText = f.deps.I18n.T("lanchat.imageAutoInvalid")
-				f.invalidate()
-				return
+				f.toastError(f.deps.I18n.T("lanchat.imageAutoInvalid"))
+				return false
 			}
 			f.cfg.AutoAcceptImageMB = imageValue
 		}
 		f.imageAutoText = strconv.Itoa(f.cfg.AutoAcceptImageMB)
 	}
 	if err := f.persist(); err != nil {
-		f.errText = f.deps.I18n.Tf("lanchat.saveFailed", "err", err.Error())
-	} else {
-		f.errText = ""
-		f.noticeText = f.deps.I18n.T("lanchat.saved")
-		f.nick.Store(f.cfg.Nickname)
-		f.visibility.Store(f.cfg.Visibility)
-		f.soundAlert.Store(f.cfg.SoundAlert)
-		f.publishMute()
-		f.h5PortText = strconv.Itoa(f.cfg.H5.Port)
-		f.applyTransferSettings()
-		f.syncEngine()
-		f.restartH5IfNeeded()
+		f.toastError(f.deps.I18n.Tf("lanchat.saveFailed", "err", err.Error()))
+		return false
 	}
+	f.noticeText = f.deps.I18n.T("lanchat.saved")
+	f.nick.Store(f.cfg.Nickname)
+	f.visibility.Store(f.cfg.Visibility)
+	f.soundAlert.Store(f.cfg.SoundAlert)
+	f.publishMute()
+	f.h5PortText = strconv.Itoa(f.cfg.H5.Port)
+	f.applyTransferSettings()
+	f.syncEngine()
+	f.restartH5IfNeeded()
 	f.invalidate()
+	return true
 }
 
 // syncEngine 把资料与手动地址同步给正在运行的引擎。
@@ -843,7 +845,7 @@ func (f *Feature) startEngine() {
 	f.setEngine(engine)
 	if err := engine.Start(); err != nil {
 		f.setEngine(nil)
-		f.errText = f.deps.I18n.Tf("lanchat.startFailed", "err", err.Error())
+		f.toastError(f.deps.I18n.Tf("lanchat.startFailed", "err", err.Error()))
 	}
 }
 
@@ -2497,7 +2499,7 @@ func (f *Feature) savePendingImage(att pendingAttachment) {
 		if errors.Is(err, app.ErrCanceled) {
 			return
 		}
-		f.errText = i18n.Tf("lanchat.pending.saveFailed", "err", err.Error())
+		f.toastError(i18n.Tf("lanchat.pending.saveFailed", "err", err.Error()))
 		f.invalidate()
 		return
 	}
@@ -2506,7 +2508,7 @@ func (f *Feature) savePendingImage(att pendingAttachment) {
 		err = os.WriteFile(target, data, 0o644)
 	}
 	if err != nil {
-		f.errText = i18n.Tf("lanchat.pending.saveFailed", "err", err.Error())
+		f.toastError(i18n.Tf("lanchat.pending.saveFailed", "err", err.Error()))
 		f.invalidate()
 		return
 	}
@@ -2691,7 +2693,7 @@ func (f *Feature) linkConfirmDialog(c ui.C) {
 			// 想收藏一个网址，不必为了复制它去开浏览器。
 			if ui.Button(c, i18n.T("lanchat.link.copy")).Ghost().Clicked() {
 				if err := app.SetClipboardText(f.linkURL); err != nil {
-					f.errText = i18n.Tf("lanchat.copyFailed", "err", err.Error())
+					f.toastError(i18n.Tf("lanchat.copyFailed", "err", err.Error()))
 				}
 				f.linkOpen = false
 				f.toaster.Show(i18n.T("lanchat.message.copied"), "", ui.ToastSuccess)
@@ -2700,7 +2702,7 @@ func (f *Feature) linkConfirmDialog(c ui.C) {
 				target := f.linkURL
 				f.linkOpen = false
 				if err := app.OpenURL(target); err != nil {
-					f.errText = i18n.Tf("lanchat.link.failed", "err", err.Error())
+					f.toastError(i18n.Tf("lanchat.link.failed", "err", err.Error()))
 				}
 				f.invalidate()
 			}
@@ -2743,7 +2745,7 @@ func (f *Feature) loadConvFiles() {
 	}
 	files, err := f.chat.Files(f.filesConv, 500)
 	if err != nil {
-		f.errText = err.Error()
+		f.toastError(err.Error())
 		f.convFiles = nil
 		return
 	}
@@ -2878,14 +2880,14 @@ func (f *Feature) revealFile(path string) {
 		cmd = exec.Command("xdg-open", filepath.Dir(path))
 	}
 	if err := cmd.Start(); err != nil {
-		f.errText = f.deps.I18n.T("lanchat.files.openFailed")
+		f.toastError(f.deps.I18n.T("lanchat.files.openFailed"))
 		f.invalidate()
 	}
 }
 
 func (f *Feature) copyFilePath(path string) {
 	if err := clip.SetClipboardText(path); err != nil {
-		f.errText = f.deps.I18n.T("lanchat.files.copyFailed")
+		f.toastError(f.deps.I18n.T("lanchat.files.copyFailed"))
 		f.invalidate()
 		return
 	}
@@ -2903,9 +2905,9 @@ func (f *Feature) copyImageContent(path string) {
 		data, err := encodeImageFilePNG(path)
 		f.post(func() {
 			if err != nil {
-				f.errText = f.deps.I18n.Tf("lanchat.files.copyImageFailed", "err", err.Error())
+				f.toastError(f.deps.I18n.Tf("lanchat.files.copyImageFailed", "err", err.Error()))
 			} else if err := clip.SetClipboardImagePNG(data); err != nil {
-				f.errText = f.deps.I18n.Tf("lanchat.files.copyImageFailed", "err", err.Error())
+				f.toastError(f.deps.I18n.Tf("lanchat.files.copyImageFailed", "err", err.Error()))
 			} else {
 				f.noticeText = f.deps.I18n.T("lanchat.files.imageCopied")
 			}
@@ -3237,7 +3239,7 @@ func (f *Feature) assistantUnread() int {
 // openAssistant 打开文件传输助手；设备互联未开启时只提示不进入。
 func (f *Feature) openAssistant() {
 	if !f.cfg.H5.Enabled {
-		f.errText = f.deps.I18n.T("lanchat.h5.needEnable")
+		f.toastError(f.deps.I18n.T("lanchat.h5.needEnable"))
 		f.invalidate()
 		return
 	}
@@ -3329,7 +3331,7 @@ func (f *Feature) statusSection(c ui.C) {
 		before := f.cfg.Enabled
 		// Checkbox 绑定的值要等 Clicked/Changed 被第一次读取时才写回（Viva CheckboxBase 文档），
 		// 先读 Clicked 再比较，否则这一帧读到的永远是旧值：开关勾了既不起引擎也不落盘。
-		// 顺序也要「先写盘、后启停」：applyAndSave 成功会清空 errText，反过来会把启动失败原因抹掉。
+		// 顺序也要「先写盘、后启停」：先保存配置，再按保存后的开关状态启停引擎。
 		if ui.Checkbox(c, &f.cfg.Enabled, i18n.T("lanchat.enable")).Clicked() && f.cfg.Enabled != before {
 			f.applyAndSave(false)
 			if f.cfg.Enabled {
@@ -3515,13 +3517,13 @@ func (f *Feature) addManual() {
 		return
 	}
 	if _, err := parseManualSeed(addr, f.cfg.UDPPort); err != nil {
-		f.errText = f.deps.I18n.T("lanchat.manualInvalid")
+		f.toastError(f.deps.I18n.T("lanchat.manualInvalid"))
 		f.invalidate()
 		return
 	}
 	for _, existing := range f.cfg.ManualPeers {
 		if existing == addr {
-			f.errText = f.deps.I18n.T("lanchat.manualDuplicate")
+			f.toastError(f.deps.I18n.T("lanchat.manualDuplicate"))
 			f.invalidate()
 			return
 		}
@@ -3634,7 +3636,7 @@ func (f *Feature) h5Section(c ui.C) {
 func (f *Feature) applyH5Settings() {
 	port, err := strconv.Atoi(strings.TrimSpace(f.h5PortText))
 	if err != nil || port <= 0 || port > 65535 {
-		f.errText = f.deps.I18n.T("lanchat.h5.portInvalid")
+		f.toastError(f.deps.I18n.T("lanchat.h5.portInvalid"))
 		f.invalidate()
 		return
 	}
@@ -4349,20 +4351,20 @@ func dash(value string) string {
 	return value
 }
 
-// errorBar 展示最近一次错误，关闭后清空。
-func (f *Feature) errorBar(c ui.C) {
-	if f.errText == "" {
+// toastMessage 用自动消失的 toast 提示操作结果或错误（替代原顶部常驻 errorBar）。
+// 需在窗口线程调用（事件回调 / f.post / View 声明期间）；空文案直接忽略。
+func (f *Feature) toastMessage(text string, kind ui.ToastKind) {
+	text = strings.TrimSpace(text)
+	if text == "" {
 		return
 	}
-	f.notice.Reopen()
-	f.notice.View(c, alert.Spec{
-		Status:      ui.StatusDanger,
-		Description: f.errText,
-		Closable:    true,
-	}).FillWidth().PadX(kit.PagePad).PadTop(kit.PagePad)
-	if f.notice.Closed() {
-		f.errText = ""
-	}
+	f.toaster.Show(text, "", kind)
+	f.invalidate()
+}
+
+// toastError 是操作失败/校验错误的默认提示（红色 Error toast）。
+func (f *Feature) toastError(text string) {
+	f.toastMessage(text, ui.ToastError)
 }
 
 func (f *Feature) invalidate() {

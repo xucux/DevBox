@@ -69,7 +69,7 @@ func (f *Feature) runSearch() {
 	from, to := f.searchRangeBounds()
 	results, err := f.chat.SearchMessages(f.searchConv, f.searchQuery, from, to, searchResultLimit)
 	if err != nil {
-		f.errText = err.Error()
+		f.toastError(err.Error())
 		f.searchResults = nil
 		return
 	}
@@ -258,7 +258,7 @@ func (f *Feature) clearSearchRange() {
 	from, to := f.searchRangeBounds()
 	deleted, err := f.chat.DeleteMessages(f.searchConv, from, to)
 	if err != nil {
-		f.errText = err.Error()
+		f.toastError(err.Error())
 		f.searchNotice = ""
 		f.invalidate()
 		return

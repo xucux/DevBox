@@ -29,7 +29,7 @@ func (f *Feature) addPending(item preparedFile, image, temp bool) {
 		if temp && strings.TrimSpace(item.Path) != "" {
 			_ = os.Remove(item.Path)
 		}
-		f.errText = f.deps.I18n.Tf("lanchat.paste.tooMany", "max", strconv.Itoa(maxChatPickFiles))
+		f.toastError(f.deps.I18n.Tf("lanchat.paste.tooMany", "max", strconv.Itoa(maxChatPickFiles)))
 		f.invalidate()
 		return
 	}
@@ -71,7 +71,7 @@ func (f *Feature) sendPendingAttachments(withReply bool) {
 	}
 	// 网络不可用时保留附件：不然点一次发送，附件就凭空消失了。
 	if !strings.HasPrefix(f.activeConv, "m:") && f.currentEngine() == nil {
-		f.errText = f.deps.I18n.T("lanchat.chat.disabled")
+		f.toastError(f.deps.I18n.T("lanchat.chat.disabled"))
 		f.invalidate()
 		return
 	}

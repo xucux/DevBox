@@ -10,7 +10,7 @@ import (
 func (f *Feature) openScanDialog() {
 	engine := f.currentEngine()
 	if engine == nil {
-		f.errText = f.deps.I18n.T("lanchat.chat.disabled")
+		f.toastError(f.deps.I18n.T("lanchat.chat.disabled"))
 		f.invalidate()
 		return
 	}

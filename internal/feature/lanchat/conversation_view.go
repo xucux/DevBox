@@ -196,7 +196,7 @@ func (f *Feature) deleteConversation(convID string) {
 		return
 	}
 	if err := f.chat.HideConversation(convID); err != nil {
-		f.errText = err.Error()
+		f.toastError(err.Error())
 		f.invalidate()
 		return
 	}
@@ -226,7 +226,7 @@ func (f *Feature) clearRecentConversations() {
 		return
 	}
 	if err := f.chat.ClearConversations(); err != nil {
-		f.errText = err.Error()
+		f.toastError(err.Error())
 		f.invalidate()
 		return
 	}

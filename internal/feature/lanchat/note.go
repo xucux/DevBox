@@ -64,7 +64,7 @@ func (f *Feature) openNotePicker() {
 	}
 	refs, err := f.deps.Notes.ListNotes()
 	if err != nil {
-		f.errText = err.Error()
+		f.toastError(err.Error())
 		f.invalidate()
 		return
 	}
@@ -328,7 +328,7 @@ func (f *Feature) saveNoteToMine(note NoteMeta) {
 	}
 	err := handoff.Send("notes", handoff.Payload{Kind: "markdown", Title: title, Text: note.Body})
 	if err != nil {
-		f.errText = f.deps.I18n.Tf("lanchat.note.saveFailed", "err", err.Error())
+		f.toastError(f.deps.I18n.Tf("lanchat.note.saveFailed", "err", err.Error()))
 		f.invalidate()
 		return
 	}

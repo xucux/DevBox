@@ -161,8 +161,7 @@ func (f *Feature) pickAndSendFile(c ui.C, imagesOnly bool, burnSecs int) {
 				item, prepareErr := prepareOutgoingFile(path, f.tmpDir(), imagesOnly)
 				if prepareErr != nil {
 					f.post(func() {
-						f.errText = prepareErr.Error()
-						f.invalidate()
+						f.toastMessage(prepareErr.Error(), ui.ToastError)
 					})
 					return
 				}
@@ -242,7 +241,7 @@ func (f *Feature) sendPreparedFileWithReply(prepared preparedFile, image bool, b
 	// 设备会话只保存在本机，手机通过 H5 下载。
 	if strings.HasPrefix(f.activeConv, "m:") {
 		if _, err := f.chat.SaveMessage(msg, false); err != nil {
-			f.errText = err.Error()
+			f.toastError(err.Error())
 			f.invalidate()
 			return
 		}
@@ -257,7 +256,7 @@ func (f *Feature) sendPreparedFileWithReply(prepared preparedFile, image bool, b
 
 	engine := f.currentEngine()
 	if engine == nil {
-		f.errText = f.deps.I18n.T("lanchat.chat.disabled")
+		f.toastError(f.deps.I18n.T("lanchat.chat.disabled"))
 		f.invalidate()
 		return
 	}
@@ -266,12 +265,12 @@ func (f *Feature) sendPreparedFileWithReply(prepared preparedFile, image bool, b
 	if groupID := GroupIDFromConv(f.activeConv); groupID != "" {
 		group, ok, err := f.chat.Group(groupID)
 		if err != nil || !ok {
-			f.errText = f.deps.I18n.T("lanchat.chat.badConversation")
+			f.toastError(f.deps.I18n.T("lanchat.chat.badConversation"))
 			f.invalidate()
 			return
 		}
 		if _, err := f.chat.SaveMessage(msg, false); err != nil {
-			f.errText = err.Error()
+			f.toastError(err.Error())
 			f.invalidate()
 			return
 		}
@@ -282,7 +281,7 @@ func (f *Feature) sendPreparedFileWithReply(prepared preparedFile, image bool, b
 	} else {
 		peerID := DirectPeerID(f.activeConv, self)
 		if peerID == "" {
-			f.errText = f.deps.I18n.T("lanchat.chat.badConversation")
+			f.toastError(f.deps.I18n.T("lanchat.chat.badConversation"))
 			f.invalidate()
 			return
 		}
@@ -291,7 +290,7 @@ func (f *Feature) sendPreparedFileWithReply(prepared preparedFile, image bool, b
 		wire.To = peerID
 		wire.ToNick = msg.ToNick
 		if _, err := f.chat.SaveMessage(msg, false); err != nil {
-			f.errText = err.Error()
+			f.toastError(err.Error())
 			f.invalidate()
 			return
 		}
@@ -377,8 +376,7 @@ func (f *Feature) startReceiving(msg Message) bool {
 	incoming, err := f.beginIncoming(msg)
 	if err != nil {
 		f.post(func() {
-			f.errText = err.Error()
-			f.invalidate()
+			f.toastMessage(err.Error(), ui.ToastError)
 		})
 		return false
 	}
@@ -390,9 +388,9 @@ func (f *Feature) startReceiving(msg Message) bool {
 		}
 		f.transferMu.Unlock()
 		_ = incoming.file.Close()
+		// 对方中途下线/断连是操作结果，不该在页面顶部挂一条常驻错误条。
 		f.post(func() {
-			f.errText = f.deps.I18n.T("lanchat.file.unavailable")
-			f.invalidate()
+			f.toastMessage(f.deps.I18n.T("lanchat.file.unavailable"), ui.ToastWarning)
 		})
 		return false
 	}
@@ -786,7 +784,7 @@ func (f *Feature) markFileState(msgID, state, errText string) {
 		if state == FileStateFailed || state == FileStateRejected {
 			f.clearFileProgress(msgID)
 			// 传输取消/拒绝是后台事件，用会自动消失的 toast 提示；
-			// 之前把对端 reason（"canceled"）填进全局 errText，会让顶部错误条一直挂着。
+			// 之前把对端 reason（"canceled"）填进全局错误条，会一直挂着不消失。
 			if text, kind, ok := f.fileTransferToast(state, errText); ok {
 				f.toaster.Show(text, "", kind)
 			}

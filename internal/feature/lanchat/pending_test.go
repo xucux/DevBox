@@ -28,8 +28,8 @@ func TestSendChatKeepsPendingWhenEngineMissing(t *testing.T) {
 	if len(f.pending) != 1 {
 		t.Fatalf("网络不可用时不该丢掉待发送附件，pending = %d", len(f.pending))
 	}
-	if f.errText == "" {
-		t.Fatal("应提示先在设置里开启局域网聊天")
+	if f.toaster.Len() == 0 {
+		t.Fatal("应弹出 toast 提示先在设置里开启局域网聊天")
 	}
 }
 
@@ -50,8 +50,8 @@ func TestSendChatIgnoresEmptyInput(t *testing.T) {
 
 	f.sendChat()
 
-	if f.errText != "" {
-		t.Fatalf("空输入不该报错：%q", f.errText)
+	if f.toaster.Len() != 0 {
+		t.Fatal("空输入不该弹出错误 toast")
 	}
 	messages, err := store.Messages(convID, 10)
 	if err != nil || len(messages) != 0 {

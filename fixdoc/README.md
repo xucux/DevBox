@@ -26,4 +26,6 @@
 | 2026-12-16 | [交叉架构构建时产物版本自检失败](./2026-12-16-交叉架构构建版本自检失败.md) | scripts/build.sh、scripts/build.ps1 的 `-version` 自检补上宿主架构比较 |
 | 2026-12-16 | [本地备份历史同秒排序](./2026-12-16-本地备份历史同秒排序.md) | internal/feature/backup `listLocalBackups` 同 ModTime 按文件名后缀序号倒排 |
 | 2026-12-16 | [群聊点头像私聊闪退](./2026-12-16-群聊点头像私聊闪退.md) | internal/feature/lanchat 消息列表帧内快照、头像点击延后到帧首切换私聊 |
+| 2026-12-16 | [文件传输错误仍挂在聊天顶部错误条](./2026-12-16-文件传输错误改为toast.md) | internal/feature/lanchat 文件接收离线/预处理/取消失败改走 toast，不写 errText |
+| 2026-12-16 | [聊天顶部 errorBar 常驻错误全部替换为 toast](./2026-12-16-聊天错误提示全部改toast.md) | internal/feature/lanchat 移除 errorBar/errText，全部错误提示统一走 toast，applyAndSave 返回 bool |
 | 2026-12-16 | [macOS 命令面板快捷键测试](./2026-12-16-macOS命令面板快捷键测试.md) | internal/shell 测试改用 `ui.Primary`（mac 为 ⌘K） |
