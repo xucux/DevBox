@@ -25,6 +25,10 @@ type Deps struct {
 	Invalidate func()
 	// DB 是 data.db（bbolt）：目前只给 cURL 历史用，可为 nil（测试或库打不开）。
 	DB *store.DB
+	// Pinned 报告某工具当前是否固定在标题栏；TogglePin 切换固定状态。
+	// 由装配层经外壳注入；任一为 nil 时（测试）卡片不提供固定菜单。
+	Pinned    func(id string) bool
+	TogglePin func(id string)
 }
 
 // Feature 是工具箱页。字段只在窗口线程读写；工具自己的状态都留在本结构里，
@@ -96,6 +100,34 @@ func (f *Feature) ID() string { return "tools" }
 
 // Title 返回页面标题（已按当前语言）。
 func (f *Feature) Title() string { return f.deps.I18n.T("nav.tools") }
+
+// ToolEntries 实现 kit.Toolbox：向外壳提供全部工具的目录（文案按当前语言解析）。
+func (f *Feature) ToolEntries() []kit.ToolEntry {
+	i18n := f.deps.I18n
+	out := make([]kit.ToolEntry, 0, len(toolCatalog))
+	for _, t := range toolCatalog {
+		out = append(out, kit.ToolEntry{
+			ID:    string(t.id),
+			Title: i18n.T(t.titleKey),
+			Desc:  i18n.T(t.descKey),
+			Group: i18n.T(groupTitleKey(t.group)),
+			Icon:  t.icon,
+		})
+	}
+	return out
+}
+
+// OpenTool 实现 kit.Toolbox：按稳定 ID 直达工具页；未知 ID 返回 false 且不改当前页。
+func (f *Feature) OpenTool(id string) bool {
+	for _, t := range toolCatalog {
+		if string(t.id) == id {
+			f.active = t.id
+			f.invalidate()
+			return true
+		}
+	}
+	return false
+}
 
 // TopBar 隐藏外壳顶栏：工具箱首页自带卡片标题。
 func (f *Feature) TopBar() kit.TopBar { return kit.TopBar{Hidden: true} }
@@ -213,6 +245,20 @@ func (f *Feature) toolCard(c ui.C, t toolInfo) {
 		Focus(ui.Look{}.Ring(1, theme.Ring)).Pressed(ui.Look{}.Background(theme.Secondary)).Transition()
 	if card.Clicked() {
 		f.active = t.id
+	}
+	// 右键卡片固定/取消固定到标题栏；装配层没注入回调（测试）时不出这一项。
+	if f.deps.Pinned != nil && f.deps.TogglePin != nil {
+		id := string(t.id)
+		pinned := f.deps.Pinned(id)
+		ui.ContextMenu(c, card, func(menu *ui.MenuItems) {
+			key := "tools.pin"
+			if pinned {
+				key = "tools.unpin"
+			}
+			if menu.Item(f.deps.I18n.T(key)).Icon(kit.IconActionPin).Clicked() {
+				f.deps.TogglePin(id)
+			}
+		})
 	}
 	card.Children(func() {
 		toolIcon(c, t.icon)

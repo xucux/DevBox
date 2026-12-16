@@ -264,10 +264,21 @@ func Boot(o Options) error {
 
 	// 工具箱以 "tools.base64" 作为剪贴板「带入」的接收方注册（D-14）；
 	// 带入后直接进入编码工具箱的 Base64 标签并完成编码。
+	// 标题栏固定状态属于外壳，先留函数变量、sh 建好后再赋值（与 togglePanel 同套路）。
+	var titlebarToolPinned func(string) bool
+	var toggleTitlebarTool func(string)
 	toolsFeature := tools.New(tools.Deps{
 		I18n:       i18n,
 		Invalidate: func() { invalidator.Invalidate() },
 		DB:         db,
+		Pinned: func(id string) bool {
+			return titlebarToolPinned != nil && titlebarToolPinned(id)
+		},
+		TogglePin: func(id string) {
+			if toggleTitlebarTool != nil {
+				toggleTitlebarTool(id)
+			}
+		},
 	})
 	views["tools"] = toolsFeature
 	handoff.RegisterNamed("tools", toolsFeature, "tools.base64")
@@ -544,6 +555,13 @@ func Boot(o Options) error {
 			}
 			return 0
 		},
+		TitlebarTools: o.Config.UI.TitlebarTools,
+		OnTitlebarTools: func(ids []string) {
+			o.Config.UI.TitlebarTools = core.NormalizeTitlebarTools(ids)
+			if err := core.Save(o.Paths, o.Config); err != nil && o.Logger != nil {
+				o.Logger.Warn("保存标题栏工具失败", "err", err)
+			}
+		},
 		Clipboard: o.Config.Clipboard,
 		OnClipboard: func(cfg core.ClipboardConfig) {
 			o.Config.Clipboard = cfg
@@ -564,6 +582,8 @@ func Boot(o Options) error {
 		},
 	})
 
+	titlebarToolPinned = sh.IsTitlebarToolPinned
+	toggleTitlebarTool = sh.ToggleTitlebarTool
 	handoff.SetNavigate(sh.Activate)
 	openTranslateMain = func() {
 		if win == nil {

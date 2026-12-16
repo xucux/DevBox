@@ -21,6 +21,7 @@ type settingsTab int
 const (
 	tabAppearance settingsTab = iota // 外观：配色 + 明暗
 	tabGeneral                       // 通用：开机自启等
+	tabTitlebar                      // 标题栏：固定到标题栏的工具清单
 	tabClipboard                     // 剪贴板：记录开关、保留条数、忽略应用、敏感过滤
 	tabLanguage                      // 语言
 	tabUpdate                        // 更新：检查、beta 通道与安装
@@ -35,6 +36,7 @@ var settingsTabs = []struct {
 }{
 	{tabAppearance, "settings.tab.appearance", kit.IconToolPalette},
 	{tabGeneral, "settings.tab.general", kit.IconNavSettings},
+	{tabTitlebar, "settings.tab.titlebar", kit.IconNavTools},
 	{tabClipboard, "settings.tab.clipboard", kit.IconNavClipboard},
 	{tabLanguage, "settings.tab.language", kit.IconNavNet},
 	{tabUpdate, "settings.tab.update", kit.IconActionUpdate},
@@ -135,6 +137,8 @@ func (s *Shell) settingsBody(c ui.C) {
 				switch s.settingsTab {
 				case tabGeneral:
 					s.generalPane(c)
+				case tabTitlebar:
+					s.titlebarPane(c)
 				case tabClipboard:
 					s.clipboardPane(c)
 				case tabLanguage:

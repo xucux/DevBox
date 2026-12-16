@@ -113,6 +113,8 @@ func (s *Shell) titlebar(c ui.C) {
 	i18n := s.deps.I18n
 	theme := c.Theme()
 	leading, trailing := c.TitlebarInsets()
+	var toolAnchor ui.Box
+	var hasToolMenu bool
 	ui.Row(c).FillWidth().Height(TitlebarHeight).Items(ui.Center).Background(kit.SidebarSurface(s.themeID, s.Dark())).
 		PadRight(trailing + 6).Children(func() {
 		ui.Row(c).Width(max(navWidth, leading+146)).FillHeight().PadLeft(max(leading+4, 16)).PadRight(8).
@@ -136,6 +138,8 @@ func (s *Shell) titlebar(c ui.C) {
 				ui.Text(c, i18n.T(s.current().TitleKey)).FontSize(13).Bold()
 			}
 		})
+		// 固定到标题栏的工具图标 + 「工具箱」下拉菜单（锚点 Box 在同一帧声明菜单）。
+		toolAnchor, hasToolMenu = s.titlebarToolButtons(c)
 		// 有可用更新时，顶栏出现更新按钮（带绿点），点开更新弹窗。
 		s.updateTitlebarButton(c)
 		// 迷你便签：与托盘菜单「迷你便签」、全局快捷键 Ctrl+Alt+N 是同一条通路
@@ -163,6 +167,10 @@ func (s *Shell) titlebar(c ui.C) {
 			s.OpenSettings()
 		}
 	})
+	// 菜单声明在标题栏 Row 之外、同一帧内：下拉浮层压在标题栏与内容之上。
+	if hasToolMenu {
+		s.toolsMenu(c, toolAnchor)
+	}
 }
 
 // header 是内容区顶栏：只有功能页实现了 kit.TopBarProvider 才画，且内容全部由它决定。

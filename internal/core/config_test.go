@@ -524,3 +524,26 @@ func TestAIBotPolicyValuesSurviveNormalize(t *testing.T) {
 		t.Fatalf("上下文超过 500 应夹到 500，实际 %d", second.ContextTurns)
 	}
 }
+
+// 标题栏固定工具有序去重、去空白；空结果写成 nil，JSON 不输出空数组。
+func TestNormalizeTitlebarTools(t *testing.T) {
+	got := NormalizeTitlebarTools([]string{" json ", "", "  ", "json", "calc", "calc", "portcheck"})
+	want := []string{"json", "calc", "portcheck"}
+	if len(got) != len(want) {
+		t.Fatalf("归一化结果 = %v，想要 %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("第 %d 项 = %q，想要 %q", i, got[i], want[i])
+		}
+	}
+	if NormalizeTitlebarTools([]string{"", "  "}) != nil {
+		t.Fatal("空清单应归一化为 nil")
+	}
+	cfg := Default()
+	cfg.UI.TitlebarTools = []string{"json", " json ", "calc"}
+	applyDefaults(cfg)
+	if len(cfg.UI.TitlebarTools) != 2 || cfg.UI.TitlebarTools[0] != "json" || cfg.UI.TitlebarTools[1] != "calc" {
+		t.Fatalf("applyDefaults 未归一化标题栏工具：%v", cfg.UI.TitlebarTools)
+	}
+}

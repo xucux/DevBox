@@ -80,6 +80,10 @@ type Deps struct {
 	// ToggleMiniPanel 显示/收起迷你便签面板；为 nil 时标题栏不画该按钮
 	// （测试或平台建不出面板窗口时）。由 app.Boot 注入，外壳只管点击。
 	ToggleMiniPanel func()
+	// TitlebarTools 是固定到标题栏的工具 ID 初始值（来自配置，顺序即显示顺序）。
+	TitlebarTools []string
+	// OnTitlebarTools 在用户增删/重排固定工具后回调，用于落盘。可为 nil（测试）。
+	OnTitlebarTools func([]string)
 	// Elevated 表示当前进程已经是管理员；为真时不再显示「以管理员身份重启」。
 	Elevated bool
 	// RelaunchElevated 请求以管理员身份重启（内部弹系统确认框并异步拉起副本）；
@@ -187,6 +191,12 @@ type Shell struct {
 
 	// shown 是上一次声明内容区时激活的页面 ID，用于触发 OnShow/OnHide。
 	shown string
+
+	// 标题栏工具快捷入口：固定清单、工具目录缓存、下拉菜单开关与命令面板。
+	titlebarTools []string
+	toolEntries   []kit.ToolEntry
+	toolsMenuOpen bool
+	palette       toolPalette
 }
 
 // New 构建外壳，默认选中第一个导航项。
@@ -205,6 +215,8 @@ func New(d Deps) *Shell {
 		active:         items()[0].ID,
 	}
 	s.ignoreText = strings.Join(s.clip.IgnoreApps, ", ")
+	s.toolEntries = s.loadToolEntries()
+	s.titlebarTools = s.normalizePinned(d.TitlebarTools)
 	s.initUpdateProxy(d.UpdateProxy)
 	s.updateSource = core.NormalizeUpdateSource(d.UpdateSource)
 	if mirror, err := core.NormalizeUpdateMirror(d.UpdateMirror); err == nil {
@@ -267,6 +279,7 @@ func (s *Shell) View(c ui.C) {
 		s.app = ui.Application(c)
 	}
 	ui.Column(c).Fill().Children(func() {
+		s.paletteShortcut(c)
 		s.titlebar(c)
 		ui.Divider(c)
 		ui.Row(c).Grow(1).FillWidth().FillHeight().Children(func() {
@@ -288,6 +301,8 @@ func (s *Shell) View(c ui.C) {
 	s.versionDetail(c)
 	// 更新弹窗：顶栏更新图标或通知 Toast 的「查看」打开。
 	s.updateDialog(c)
+	// 命令面板压在设置与更新弹窗之上：快捷键随时唤起，选择后直达工具。
+	s.paletteModal(c)
 	// 自绘文件选择器再叠一层，任何功能都能调用 kit.OpenFilePicker。
 	kit.FilePickerModal(c)
 	// 图片选择器是独立组件，只列图片；两弹窗各自维护开关，同一时刻只会开一个。
@@ -365,6 +380,7 @@ func (s *Shell) setLang(lang kit.Lang) {
 		return
 	}
 	s.deps.I18n.SetLang(lang)
+	s.refreshToolCatalog()
 	s.notify()
 }
 

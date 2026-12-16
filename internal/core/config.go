@@ -966,6 +966,27 @@ type UIConfig struct {
 	Mode             string          `json:"mode"` // light | dark | system
 	SidebarCollapsed bool            `json:"sidebarCollapsed"`
 	MiniPanel        MiniPanelConfig `json:"miniPanel"`
+	// TitlebarTools 是固定到标题栏的工具箱工具 ID，顺序即显示顺序。
+	// 未知 ID 与数量上限由外壳对照工具目录过滤（core 不认识 feature）。
+	TitlebarTools []string `json:"titlebarTools,omitempty"`
+}
+
+// NormalizeTitlebarTools 去空白、去空项、保序去重；不校验 ID 是否真实存在。
+func NormalizeTitlebarTools(ids []string) []string {
+	out := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // MiniPanelConfig 是迷你便签面板的尺寸、位置与透明度（D-06：记忆上次位置）。
@@ -1110,6 +1131,7 @@ func applyDefaults(cfg *Config) {
 		cfg.UI.MiniPanel = def.UI.MiniPanel
 	}
 	cfg.UI.MiniPanel = cfg.UI.MiniPanel.WithDefaults()
+	cfg.UI.TitlebarTools = NormalizeTitlebarTools(cfg.UI.TitlebarTools)
 	cfg.Clipboard = cfg.Clipboard.WithDefaults()
 	cfg.Env = cfg.Env.WithDefaults()
 	cfg.Manual = cfg.Manual.WithDefaults()
