@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.2.2",
+      "date": "2026-12-16",
+      "title": "标题栏工具快捷入口与群主转让",
+      "title_en": "Title-bar tool shortcuts and group owner transfer",
+      "notes": "## 本次更新\n\n### 工具箱 · 标题栏快捷入口\n\n- 常用工具可固定到标题栏：在工具箱卡片右键「固定」，标题栏即出现对应图标，点击直达工具；再次右键可取消固定。\n- 标题栏新增工具箱下拉菜单，按分组浏览全部工具，可直接切换固定状态或进入工具箱管理。\n- 设置弹窗新增「标题栏」分类，可对固定工具排序、移除与添加；失效或重复的工具会自动清理。\n\n### 工具箱 · 命令面板\n\n- 新增 `Ctrl/⌘ + K` 命令面板：输入关键字快速搜索并打开任意工具，不用先回到工具箱首页。\n\n### 局域网聊天\n\n- 新增群主转让：群主可以把群主身份交给群内成员，两步确认后生效，并校验客户端版本以免对方无法识别；转让后群公告、成员管理等权限随新群主，群里会收到系统提示。\n\n### 优化\n\n- 补齐上述功能的中英文文案与图标。",
+      "notes_en": "## What's new\n\n### Toolbox · title-bar shortcuts\n\n- Pin frequently used tools to the title bar: right-click a tool card and choose Pin to add its icon, then click the icon to open the tool; right-click again to unpin.\n- A toolbox dropdown in the title bar lists every tool by group, with pin toggles and a shortcut into the toolbox.\n- Settings gains a Title bar section for reordering, removing, and adding pinned tools; stale or duplicate entries are cleaned up automatically.\n\n### Toolbox · command palette\n\n- A `Ctrl/⌘ + K` command palette searches and opens any tool directly, without returning to the toolbox home first.\n\n### LAN chat\n\n- Group owner transfer: the owner can hand ownership to a group member, confirmed in two steps with a client version check so the recipient can understand it; announcements and member management permissions follow the new owner, and the group shows a system hint.\n\n### Improved\n\n- Added Chinese/English copy and icons for the above."
+    },
+    {
       "version": "0.2.1",
       "date": "2026-12-16",
       "title": "本地备份、会话隐藏与双架构发行包",
