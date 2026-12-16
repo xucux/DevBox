@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.2.3",
+      "date": "2026-12-16",
+      "title": "修复群聊点头像切换私聊时闪退",
+      "title_en": "Fixed a crash when opening a direct chat from a group avatar",
+      "notes": "## 本次更新\n\n### 修复\n\n- 修复群聊里点击成员头像切换私聊时可能直接闪退的问题：消息较多、且点击的不是最末一条时最容易触发。\n- 现在点击头像会在下一帧整体切换到私聊，不再出现「消息列表还按旧会话渲染」的错位；对之前删除过会话的好友同样能正常进入并恢复会话。\n\n### 优化\n\n- 消息列表改为按帧内快照渲染并加越界保护，与之前「右键删除会话」的修复统一处理方式，同类问题不会再冒出来。",
+      "notes_en": "## What's new\n\n### Fixed\n\n- Fixed a crash when clicking a member avatar in a group chat to open a direct chat; it was most likely with many messages and when the clicked avatar was not the last one.\n- The avatar click now switches the whole page in the next frame, so the message list never renders with the previous conversation's rows; friends whose conversation was previously deleted also open and restore correctly.\n\n### Improved\n\n- The message list now renders from a per-frame snapshot with bounds checks, matching the earlier delete-conversation fix so this class of bug stays fixed."
+    },
+    {
       "version": "0.2.2",
       "date": "2026-12-16",
       "title": "标题栏工具快捷入口与群主转让",
