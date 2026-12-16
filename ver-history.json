@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.2.4",
+      "date": "2026-12-16",
+      "title": "GIF 动图发送与统一 Toast 错误提示",
+      "title_en": "GIF messages and unified toast errors",
+      "notes": "## 本次更新\n\n### 局域网聊天 · GIF 动图\n\n- 支持发送 GIF：不再转码成静态 JPEG，原文件原样发出，对方看到的就是会动的图。\n- 聊天气泡与图片预览弹窗都按帧循环播放动图，并做了帧合成与缓存，滚动时不重复解码。\n\n### 体验 · 错误提示\n\n- 全模块的错误提示从顶部常驻错误条统一改为自动消失的 Toast：AI 助手、备份、剪贴板、环境变量、Git、速查手册、网络、进程、便签、工具箱、局域网聊天等。\n- 提示不再需要手动关闭，也不会一直占着内容区顶部；错误状态仍在内部保留，用于禁用按钮、重试等操作判断。\n- 局域网聊天保存设置时会返回成功与否，失败原因交给 Toast 展示，不再依赖页面上的错误文字。\n\n### 优化\n\n- 补齐 GIF 相关数据结构、单元测试与文档说明。",
+      "notes_en": "## What's new\n\n### LAN chat · GIFs\n\n- GIF sending is supported: images are no longer transcoded into static JPEGs, so the original file is delivered and stays animated on the other side.\n- Chat bubbles and the image preview play GIFs frame by frame with frame composition and caching, so scrolling does not decode repeatedly.\n\n### Experience · error messages\n\n- Module-level errors moved from a persistent bar at the top to self-dismissing toasts across the AI assistant, backup, clipboard, environment variables, Git, cheat sheet, network, processes, sticky notes, toolbox, and LAN chat.\n- Errors no longer need a manual close and no longer occupy the top of the content area; the error state is still tracked internally for disabling buttons and retry decisions.\n- Saving LAN chat settings now reports success, and failures surface through a toast instead of on-page error text.\n\n### Improved\n\n- Added the GIF data structures, unit tests, and documentation."
+    },
+    {
       "version": "0.2.3",
       "date": "2026-12-16",
       "title": "修复群聊点头像切换私聊时闪退",
