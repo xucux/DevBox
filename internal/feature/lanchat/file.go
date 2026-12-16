@@ -80,12 +80,24 @@ func (f *Feature) displayImageBitmap(msg Message) *gfx.Bitmap {
 	return f.thumbBitmap(msg)
 }
 
+// displayImageFrame 返回图片气泡此刻应显示的帧：GIF 动图按画布时钟逐帧推进，
+// 其余情况（非 GIF、未下载、解码失败）退回静态位图。
+func (f *Feature) displayImageFrame(c ui.C, msg Message) *gfx.Bitmap {
+	if c != nil {
+		if bitmap := f.gifImageFrame(c.Canvas(), "bubble:"+msg.ID, msg, gifBubbleMaxDim, c.Canvas().Now()); bitmap != nil {
+			return bitmap
+		}
+	}
+	return f.displayImageBitmap(msg)
+}
+
 func (f *Feature) openImagePreview(msg Message) {
 	bitmap := f.displayImageBitmap(msg)
 	if bitmap == nil {
 		return
 	}
 	f.previewBMP = bitmap
+	f.previewMsg = msg
 	f.imagePreview.Open()
 	f.invalidate()
 }
@@ -95,13 +107,19 @@ func (f *Feature) imagePreviewModal(c ui.C) {
 	if f.previewBMP == nil || !f.imagePreview.IsOpen() {
 		return
 	}
+	bitmap := f.previewBMP
+	if f.previewMsg.ID != "" {
+		if frame := f.gifImageFrame(c.Canvas(), "preview:"+f.previewMsg.ID, f.previewMsg, gifPreviewMaxDim, c.Canvas().Now()); frame != nil {
+			bitmap = frame
+		}
+	}
 	bounds := c.Bounds()
 	width := min(float32(900), bounds.Width-120)
 	height := min(float32(620), bounds.Height-150)
 	width = max(width, 320)
 	height = max(height, 240)
 	f.imagePreview.View(c, imagepreview.Spec{
-		Bitmap: *f.previewBMP,
+		Bitmap: *bitmap,
 		Title:  f.deps.I18n.T("lanchat.image.previewTitle"),
 		Width:  width,
 		Height: height,
@@ -113,7 +131,11 @@ func (f *Feature) imagePreviewModal(c ui.C) {
 		},
 	})
 	if !f.imagePreview.IsOpen() {
+		if f.previewMsg.ID != "" {
+			delete(f.gifCache, "preview:"+f.previewMsg.ID)
+		}
 		f.previewBMP = nil
+		f.previewMsg = Message{}
 	}
 }
 
@@ -905,7 +927,7 @@ func (f *Feature) fileContent(c ui.C, msg Message, own bool) {
 			// 自己发的消息不遮：本机本来就有原图，遮住等于自己都看不了。
 			f.burnCover(c, msg)
 		default:
-			if bitmap := f.displayImageBitmap(msg); bitmap != nil {
+			if bitmap := f.displayImageFrame(c, msg); bitmap != nil {
 				width, height := fitSize(bitmap.Width, bitmap.Height, imageBubbleMaxWidth, imageBubbleMaxHeight)
 				cc := c.Key("lanchat.image." + msg.ID)
 				box := ui.Column(cc).MaxWidth(imageBubbleMaxWidth).Hit(ui.ID(cc), file.Name)

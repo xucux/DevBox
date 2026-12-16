@@ -227,6 +227,8 @@ func (f *Feature) burnDestroy(msgID string) {
 	}
 	delete(f.localImageCache, msgID)
 	delete(f.thumbCache, msgID)
+	delete(f.gifCache, "bubble:"+msgID)
+	delete(f.gifCache, "preview:"+msgID)
 	f.reloadChat()
 	f.invalidate()
 }

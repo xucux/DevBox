@@ -30,3 +30,4 @@
 | 2026-12-16 | [聊天顶部 errorBar 常驻错误全部替换为 toast](./2026-12-16-聊天错误提示全部改toast.md) | internal/feature/lanchat 移除 errorBar/errText，全部错误提示统一走 toast，applyAndSave 返回 bool |
 | 2026-12-16 | [其他模块顶部 errorBar 统一改为 toast](./2026-12-16-其他模块错误条统一改toast.md) | aichat/backup/clipboard/env/git/manual/net/power/process/recommend/sticky/tools/mcp 移除 alert 错误条，新增 kit.DrainErrorToast/ToasterOnce |
 | 2026-12-16 | [macOS 命令面板快捷键测试](./2026-12-16-macOS命令面板快捷键测试.md) | internal/shell 测试改用 `ui.Primary`（mac 为 ⌘K） |
+| 2026-12-16 | [发送与预览图片不支持 GIF 动图](./2026-12-16-发送与预览图片不支持GIF动图.md) | internal/feature/lanchat 发送图片保留 GIF、气泡与预览逐帧播放动图 |

@@ -281,7 +281,11 @@ type Feature struct {
 
 	imagePreview    *imagepreview.Preview
 	previewBMP      *gfx.Bitmap
+	previewMsg      Message // 当前预览的图片消息；GIF 动图逐帧取它的画面
 	localImageCache map[string]localImageEntry
+	// gifCache 缓存解码好的 GIF 动图（键为 bubble:<id> / preview:<id>）；只在窗口线程读写。
+	gifCache map[string]gifCacheEntry
+	gifSeq   int
 
 	// 阅后即焚：burnPending 记录「用户已点开、等下载完成」，burnTimers 是每条消息的销毁计时。
 	// 两个 map 都由 burnMu 保护（计时器回调在后台线程）。
@@ -363,6 +367,7 @@ func New(d Deps) *Feature {
 
 		imagePreview:    imagepreview.New(),
 		localImageCache: map[string]localImageEntry{},
+		gifCache:        map[string]gifCacheEntry{},
 		burnPending:     map[string]bool{},
 		burnTimers:      map[string]*time.Timer{},
 		emojiCache:      map[string]*gfx.Bitmap{},

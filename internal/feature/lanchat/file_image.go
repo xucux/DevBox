@@ -91,7 +91,10 @@ func prepareImage(path, tmpDir, name string) (preparedFile, error) {
 	// 报「打开文件失败」，整条图片链路退回普通文件——尺寸、缩略图全丢。
 	out := preparedFile{Path: path, Width: width, Height: height, Name: name}
 	out.Temp = false
-	if len(raw) > imageCompressSize || max(width, height) > imageCompressDim {
+	// GIF 原样发送：重编码成 JPEG 会把动图压成一张静态图。
+	// 缩略图仍取首帧，供待发送条和未下载时的占位使用。
+	preserve := format == "gif"
+	if !preserve && (len(raw) > imageCompressSize || max(width, height) > imageCompressDim) {
 		scaled := fitImage(img, imageCompressDim)
 		encoded := encodeJPEG(scaled, 82)
 		if len(encoded) > 0 {
@@ -114,7 +117,9 @@ func prepareImage(path, tmpDir, name string) (preparedFile, error) {
 	out.SHA256 = hash
 	out.Size = size
 	out.MIME = mimeForPath(out.Path)
-	if out.MIME == "" {
+	if preserve {
+		out.MIME = "image/gif"
+	} else if out.MIME == "" {
 		if format == "jpeg" || format == "jpg" {
 			out.MIME = "image/jpeg"
 		} else {
