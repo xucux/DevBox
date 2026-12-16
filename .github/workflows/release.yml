@@ -2,6 +2,7 @@ name: release
 
 # 三平台双架构出包（Windows amd64/arm64 setup+zip、Linux amd64/arm64 tar.gz/deb/rpm、
 # macOS arm64/amd64 zip+dmg）→ 发 GitHub Release → 生成并上传 latest.json（+ Ed25519 签名）。
+# Release 正文与 feed 的发布说明同源，都读 ver-history.json 对应版本的 notes / notes_en。
 # feed 只收录 8 个更新资产（zip / setup.exe / tar.gz），deb / rpm / dmg 作为分发件一并上传但不进 feed。
 #
 # 正式版：push 形如 v0.2.1 的 tag（prerelease=false，占住 releases/latest 别名）
@@ -101,6 +102,15 @@ jobs:
             echo "viva.toml 是 $toml，tag 的版本号（去掉 -pre）是 $version：先改版本再打 tag" >&2; exit 1; }
           test "$version" = "$src" || {
             echo "main.go 是 $src，tag 的版本号（去掉 -pre）是 $version：先改版本再打 tag" >&2; exit 1; }
+
+          # Release 正文与更新 feed 的说明都来自 ver-history.json：缺记录或 notes 为空就提前拦，
+          # 别等三平台编完 40 分钟才在 feed job 失败。
+          jq -e --arg v "$version" \
+            '[.versions[] | select(.version == $v) | .notes | select(type == "string" and length > 0)] | length > 0' \
+            ver-history.json >/dev/null || {
+            echo "ver-history.json 里没有 $version 的 notes；先在 versions 最前面补一条再发版" >&2
+            exit 1
+          }
 
           {
             echo "version=$version"
@@ -421,6 +431,14 @@ jobs:
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      - name: 生成 Release 正文（来自 ver-history.json）
+        run: |
+          set -euo pipefail
+          go run ./tools/releasebody -history ver-history.json -version "$VER" -out release-body.md
+          test -s release-body.md
+          echo "Release 正文 $(wc -c < release-body.md) 字节，来自 ver-history.json 的 $VER"
+          head -n 3 release-body.md
+
       - name: 创建或取回 Release
         run: |
           set -euo pipefail
@@ -440,11 +458,12 @@ jobs:
               echo "远端没有 $TAG，无法创建 Release（CI 无权建新 tag）；先 git push origin $TAG" >&2
               exit 1
             fi
+            # 正文用 ver-history.json 的发布说明（@file 由 gh api 读入），不用 GitHub 自动生成的 Full Changelog。
             rel=$(gh api --method POST "repos/${GITHUB_REPOSITORY}/releases" \
               -f tag_name="$TAG" \
               -f target_commitish="$GITHUB_SHA" \
               -f name="DevBox $TAG" \
-              -F generate_release_notes=true \
+              -F body=@release-body.md \
               -F prerelease="$PRE")
             echo "新建 Release：$rel"
           fi
@@ -454,9 +473,11 @@ jobs:
             ''|null) echo "拿不到 release id，gh 输出：$rel" >&2; exit 1 ;;
           esac
 
-          # 预发布标记必须与通道一致（beta 抢到 releases/latest 会把稳定用户升上测试版）
+          # 预发布标记必须与通道一致（beta 抢到 releases/latest 会把稳定用户升上测试版）；
+          # 正文也每次按 ver-history.json 重写，重跑或补文案都能收敛到最新说明。
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${rid}" \
-            -F prerelease="$PRE" -F draft=false >/dev/null
+            -F prerelease="$PRE" -F draft=false \
+            -F body=@release-body.md >/dev/null
           echo "release id=$rid  prerelease=$PRE"
           # 回读也按 id 走：刚创建的 release 按 tag 名查询有秒级索引延迟（404），别回查 tag。
           gh api "repos/${GITHUB_REPOSITORY}/releases/${rid}" \
