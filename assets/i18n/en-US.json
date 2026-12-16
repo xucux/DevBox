@@ -1416,6 +1416,7 @@
   "lanchat.burn.countdown": "Burns in {n}s",
   "lanchat.system.join": "{name} joined the group",
   "lanchat.system.joinSelf": "You joined the group",
+  "lanchat.system.transferOwner": "{name} is now the group owner",
   "lanchat.emoji.tab.recent": "Recent",
   "lanchat.emoji.tab.char": "Kaomoji",
   "lanchat.emoji.tab.emoji": "Emoji",
@@ -1541,6 +1542,12 @@
   "lanchat.notifyMentioned": "Someone mentioned you",
   "lanchat.group.remove": "Remove member",
   "lanchat.group.removeConfirm": "Confirm remove",
+  "lanchat.group.transfer": "Transfer ownership",
+  "lanchat.group.transferConfirm": "Confirm transfer",
+  "lanchat.group.transferHint": "You will stay in the group as a regular member. Only the new owner can edit group settings, remove members, and disband the group.",
+  "lanchat.group.transferDone": "Group ownership transferred",
+  "lanchat.group.transferBlockedUnknown": "Cannot confirm the server version, so ownership cannot be transferred right now.",
+  "lanchat.group.transferBlockedOld": "The server ({name}) is older than {version} and does not support ownership transfer. Please upgrade first.",
   "lanchat.group.inviteSection": "Invite new members",
   "lanchat.group.announcement": "Announcement",
   "lanchat.group.announcementPlaceholder": "Shown at the top of the group chat",
@@ -2317,5 +2324,9 @@
   "lanchat.group.opNoResponse": "The group owner did not respond; the change may not have applied.",
   "lanchat.group.opRejected": "The group owner rejected this change.",
   "lanchat.group.opNoGroup": "This group no longer exists (maybe disbanded).",
-  "lanchat.group.opNotMember": "You are no longer a member of this group."
+  "lanchat.group.opNotMember": "You are no longer a member of this group.",
+  "lanchat.group.transferNotOwner": "Only the group owner can transfer ownership.",
+  "lanchat.group.transferTargetNotMember": "Ownership can only be transferred to a group member.",
+  "lanchat.group.transferToSelf": "You cannot transfer ownership to yourself.",
+  "lanchat.group.transferDisbanded": "The group is disbanded; ownership cannot be transferred."
 }

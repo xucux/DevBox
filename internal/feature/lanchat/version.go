@@ -12,6 +12,21 @@ import (
 // 否则用户看到的是「点了邀请，什么都没发生」——最难排查的那类故障（计划 §8 风险 4）。
 const botGroupMinVersion = "0.1.17"
 
+// groupTransferMinVersion 是「认识群主转让 op」的最低版本。
+//
+// 旧版本主节点不认识 transfer，会把这次操作当未知 op 拒绝；所以发起前先
+// 确认主节点版本（见 view.go transferGroupGate），避免「点了转让却没生效」。
+// 与机器人 op 不同，转让的发起方是群主本人，只看主节点版本即可。
+const groupTransferMinVersion = "0.2.2"
+
+// groupTransferSupported 报告某个节点的版本能否处理群主转让群操作。
+func groupTransferSupported(appVersion string) bool {
+	if strings.TrimSpace(appVersion) == "" {
+		return false
+	}
+	return compareAppVersion(appVersion, groupTransferMinVersion) >= 0
+}
+
 // parseAppVersion 把 "0.1.17" / "v0.1.17" / "0.1.17-beta.1" 解析成三段数字。
 //
 // 解析失败返回 nil：调用方一律按「版本太旧」处理（宁可多提示一次，也别静默失败）。

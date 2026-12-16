@@ -256,6 +256,7 @@ type Feature struct {
 	groupDraftAnn   string
 	groupErr        string
 	kickConfirm     string
+	transferConfirm string
 	disbandConfirm  bool
 
 	// 群公告：折叠状态按群记在内存，详情弹窗钉在打开时的会话上。
@@ -1310,6 +1311,7 @@ func (f *Feature) openGroupDialog(convID string, members bool) {
 	f.groupDraftAnn = group.Announcement
 	f.groupErr = ""
 	f.kickConfirm = ""
+	f.transferConfirm = ""
 	f.disbandConfirm = false
 	f.invitePicks = map[string]bool{}
 	// 打开成员/设置弹窗也是「看到了这个群」，顺手对齐机器人快照。
@@ -1375,6 +1377,11 @@ func (f *Feature) groupMembersDialog(c ui.C) {
 		func() {
 			ui.Column(c).Fill().Gap(8).Children(func() {
 				ui.Text(c, f.groupMemberCount(group)).FontSize(10).Muted()
+				if owner {
+					if gate := f.transferGroupGate(); !gate.ok {
+						ui.Text(c, f.transferGateMessage(gate)).FontSize(9).Color(c.Theme().Danger)
+					}
+				}
 				ui.Scroll(c).Grow(1).FillWidth().Scrollbars().Children(func() {
 					ui.Column(c).FillWidth().Gap(2).Children(func() {
 						for _, member := range group.Members {
@@ -1388,12 +1395,19 @@ func (f *Feature) groupMembersDialog(c ui.C) {
 				})
 				ui.Divider(c)
 				f.groupInviteSection(c, group)
+				if f.transferConfirm != "" {
+					ui.Text(c, i18n.T("lanchat.group.transferHint")).FontSize(10).Muted()
+				}
 				if f.groupErr != "" {
 					ui.Text(c, f.groupErr).FontSize(10).Color(c.Theme().Danger)
 				}
 			})
 		},
 		nil)
+	if !f.membersOpen {
+		f.kickConfirm = ""
+		f.transferConfirm = ""
+	}
 }
 
 func (f *Feature) groupMemberRow(c ui.C, group Group, member string, owner bool) {
@@ -1416,6 +1430,18 @@ func (f *Feature) groupMemberRow(c ui.C, group Group, member string, owner bool)
 			ui.Text(cc, status).FontSize(9).Muted()
 		})
 		if owner && member != f.ident.NodeID {
+			if f.transferConfirm == member {
+				confirmLabel := i18n.T("lanchat.group.transferConfirm")
+				if chatIconButton(cc, kit.IconActionCheck, confirmLabel).
+					DestructiveOutline().Clicked() {
+					f.transferGroupOwner(member)
+				}
+				if chatIconButton(cc, kit.IconActionClose, i18n.T("common.cancel")).Clicked() {
+					f.transferConfirm = ""
+					f.invalidate()
+				}
+				return
+			}
 			if f.kickConfirm == member {
 				if chatIconButton(cc, kit.IconActionCheck, i18n.T("lanchat.group.removeConfirm")).
 					DestructiveOutline().Clicked() {
@@ -1427,10 +1453,24 @@ func (f *Feature) groupMemberRow(c ui.C, group Group, member string, owner bool)
 				}
 				return
 			}
+			transferLabel := i18n.T("lanchat.group.transfer")
+			transferGate := f.transferGroupGate()
+			transferBtn := ui.Button(cc, transferLabel).Icon(kit.IconActionSwap).
+				Ghost().Small().IconOnly().Tooltip(transferLabel).Disabled(!transferGate.ok)
+			if !transferGate.ok {
+				transferBtn = transferBtn.Tooltip(f.transferGateMessage(transferGate))
+			}
+			if transferBtn.Clicked() {
+				f.kickConfirm = ""
+				f.transferConfirm = member
+				f.groupErr = ""
+				f.invalidate()
+			}
 			removeLabel := i18n.T("lanchat.group.remove")
 			if ui.Button(cc, removeLabel).Icon(kit.IconActionLogout).
 				DestructiveOutline().IconOnly().Tooltip(removeLabel).Clicked() {
 				f.kickConfirm = member
+				f.transferConfirm = ""
 				f.invalidate()
 			}
 		}
@@ -1572,8 +1612,8 @@ func (f *Feature) groupBotSection(c ui.C, group Group) {
 	}
 }
 
-// botGateResult 是机器人操作门槛的判定结果。
-type botGateResult struct {
+// groupGateResult 是群操作（机器人/群主转让）门槛的判定结果。
+type groupGateResult struct {
 	ok      bool
 	label   string // 主节点的展示名（含版本），用于「版本太旧」提示
 	unknown bool   // 没有可用主节点连接：文案单独说，不套「版本低于 X」句式
@@ -1585,27 +1625,64 @@ type botGateResult struct {
 // （版本号没注入时（如单测）也不该把功能误锁）。群主是别人时必须读到它的版本，
 // 没有可用连接就按「无法确认」处理——连不上就发不出去，硬发只会让用户
 // 等一个不会来的结果。
-func (f *Feature) botGroupGate(group Group) botGateResult {
+func (f *Feature) botGroupGate(group Group) groupGateResult {
 	if group.Owner == "" || group.Owner == f.ident.NodeID {
-		return botGateResult{ok: true}
+		return groupGateResult{ok: true}
 	}
 	engine := f.currentEngine()
 	if engine == nil {
-		return botGateResult{unknown: true}
+		return groupGateResult{unknown: true}
 	}
 	snap := engine.Snapshot()
 	if !snap.Running {
-		return botGateResult{unknown: true}
+		return groupGateResult{unknown: true}
 	}
 	if snap.Leader == "" || snap.Leader == f.ident.NodeID {
 		// 群主不在线、但本机暂时被选为主节点：仍然确认不了对方的版本。
-		return botGateResult{unknown: true}
+		return groupGateResult{unknown: true}
 	}
 	label := f.memberLabel(snap.Leader)
 	if version := strings.TrimSpace(snap.LeaderVersion); version != "" {
 		label += " · v" + version
 	}
-	return botGateResult{ok: botGroupSupported(snap.LeaderVersion), label: label}
+	return groupGateResult{ok: botGroupSupported(snap.LeaderVersion), label: label}
+}
+
+// transferGroupGate 判断群主转让能不能生效：主节点必须认识 transfer 群操作。
+//
+// 与机器人操作不同，转让的发起方就是群主本人，所以不看群主版本、只看实际
+// 盖章的主节点：本机是主节点时直接放行（跑的就是当前代码，不需要靠版本号
+// 自证，单测/未注入版本号时也不该把功能误锁）；主节点是别人时必须读到它的
+// 版本，读不到按「无法确认」处理。
+func (f *Feature) transferGroupGate() groupGateResult {
+	engine := f.currentEngine()
+	if engine == nil {
+		return groupGateResult{unknown: true}
+	}
+	snap := engine.Snapshot()
+	if !snap.Running {
+		return groupGateResult{unknown: true}
+	}
+	if snap.Leader == f.ident.NodeID {
+		return groupGateResult{ok: true}
+	}
+	if snap.Leader == "" {
+		return groupGateResult{unknown: true}
+	}
+	label := f.memberLabel(snap.Leader)
+	if version := strings.TrimSpace(snap.LeaderVersion); version != "" {
+		label += " · v" + version
+	}
+	return groupGateResult{ok: groupTransferSupported(snap.LeaderVersion), label: label}
+}
+
+// transferGateMessage 把转让门槛结果翻成人话，用于禁用时的提示与点击兜底。
+func (f *Feature) transferGateMessage(gate groupGateResult) string {
+	i18n := f.deps.I18n
+	if gate.unknown {
+		return i18n.T("lanchat.group.transferBlockedUnknown")
+	}
+	return i18n.Tf("lanchat.group.transferBlockedOld", "name", gate.label, "version", groupTransferMinVersion)
 }
 
 // myBots 返回本机创建的机器人（配置在 AI 助手 › 机器人页）。

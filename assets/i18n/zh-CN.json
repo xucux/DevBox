@@ -1416,6 +1416,7 @@
   "lanchat.burn.countdown": "{n} 秒后销毁",
   "lanchat.system.join": "{name} 加入了群聊",
   "lanchat.system.joinSelf": "你加入了群聊",
+  "lanchat.system.transferOwner": "群主已转让给 {name}",
   "lanchat.emoji.tab.recent": "最近",
   "lanchat.emoji.tab.char": "颜文字",
   "lanchat.emoji.tab.emoji": "表情",
@@ -1541,6 +1542,12 @@
   "lanchat.notifyMentioned": "有人@你",
   "lanchat.group.remove": "移出群聊",
   "lanchat.group.removeConfirm": "确认移出",
+  "lanchat.group.transfer": "转让群主",
+  "lanchat.group.transferConfirm": "确认转让",
+  "lanchat.group.transferHint": "转让后你仍是普通成员，只有新群主能修改群设置、移出成员和解散群聊。",
+  "lanchat.group.transferDone": "群主已转让",
+  "lanchat.group.transferBlockedUnknown": "无法确认主节点版本，暂不能转让群主。",
+  "lanchat.group.transferBlockedOld": "主节点（{name}）版本低于 {version}，不支持群主转让，请先升级。",
   "lanchat.group.inviteSection": "邀请新成员",
   "lanchat.group.announcement": "群公告",
   "lanchat.group.announcementPlaceholder": "填写群公告，成员在群聊顶部可见",
@@ -2317,5 +2324,9 @@
   "lanchat.group.opNoResponse": "群主没有响应，操作可能未生效。",
   "lanchat.group.opRejected": "群主拒绝了这次操作。",
   "lanchat.group.opNoGroup": "这个群已不存在（可能已解散）。",
-  "lanchat.group.opNotMember": "你已不是这个群的成员。"
+  "lanchat.group.opNotMember": "你已不是这个群的成员。",
+  "lanchat.group.transferNotOwner": "只有群主可以转让群主。",
+  "lanchat.group.transferTargetNotMember": "只能把群主转让给本群成员。",
+  "lanchat.group.transferToSelf": "不能把群主转让给自己。",
+  "lanchat.group.transferDisbanded": "群聊已解散，无法转让群主。"
 }

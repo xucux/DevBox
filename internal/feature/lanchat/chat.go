@@ -187,6 +187,23 @@ func (f *Feature) HandleGroupOp(op groupOpMsg) Group {
 				group.Owner = group.Members[0]
 			}
 		}
+	case GroupOpTransfer:
+		// 群主把群主转让给指定成员：目标写在 Group.Owner 里（与其它 op 复用
+		// payload 的同一套路）。机器人不在 Members 里，天然不在可转让范围内。
+		if !exists || group.Disbanded {
+			return Group{}
+		}
+		target := strings.TrimSpace(op.Group.Owner)
+		if target == "" || target == op.Actor || !group.HasMember(target) {
+			return Group{}
+		}
+		// 本机同时是主节点时，发起方会先把本机副本乐观改成新群主再进这里，
+		// 此时 op.Actor（原群主）看起来已不是群主。允许「群主已经是目标」这一态
+		// 继续：它幂等且不构成越权（普通成员最多把群主写成当前群主，等于没改）。
+		if !group.IsOwner(op.Actor) && !(group.Owner == target && group.HasMember(op.Actor)) {
+			return Group{}
+		}
+		group.Owner = target
 	case GroupOpRename:
 		if !exists || !group.IsOwner(op.Actor) {
 			return Group{}
@@ -336,9 +353,15 @@ func (f *Feature) HandleGroupState(group Group) {
 	if f.chat == nil || group.ID == "" {
 		return
 	}
+	previous, hadPrevious, _ := f.chat.Group(group.ID)
 	if err := f.applyGroup(group, true); err != nil {
 		f.logWarn("应用群资料", err)
 		return
+	}
+	// 群主变更（转让）：给其他在线成员也补一条系统提示。发起方本机的乐观
+	// 副本已经是新群主，不会在这里命中，由操作成功回执里播报一次。
+	if hadPrevious && previous.Owner != group.Owner && !group.Disbanded {
+		f.announceOwnerTransfer(group.ID, previous.Owner, group.Owner)
 	}
 	f.post(f.reloadChat)
 }
@@ -385,6 +408,41 @@ func (f *Feature) announceJoin(groupID, nodeID string) {
 		}
 		msg := Message{
 			ID:     "sys-join-" + groupID + "-" + nodeID,
+			ConvID: GroupConvID(groupID),
+			From:   systemSender,
+			Kind:   MsgKindSystem,
+			Text:   text,
+			TS:     time.Now(),
+			State:  MsgStateReceive,
+		}
+		if _, err := f.chat.SaveMessage(msg, false); err != nil {
+			f.logWarn("写入群系统消息", err)
+			return
+		}
+		f.reloadChat()
+		f.invalidate()
+	})
+}
+
+// announceOwnerTransfer 写一条「群主已转让」的居中系统消息。
+//
+// 发起方在操作成功回执里播报一次，其他在线成员在收到权威群资料时按群主
+// 变化播报；离线成员后续只同步群资料，不补发这条提示。
+//
+// ID 不复用「群 ID + 新群主」的确定式：群主可以反复在两人之间转来转去，
+// 确定式 ID 会让第二次转让的提示被消息去重吞掉；本消息只落本机、不进
+// 同步日志，各节点各自生成不同的 ID 不会互相影响。
+func (f *Feature) announceOwnerTransfer(groupID, oldOwner, newOwner string) {
+	if newOwner == "" || oldOwner == newOwner {
+		return
+	}
+	f.post(func() {
+		if f.chat == nil {
+			return
+		}
+		text := f.deps.I18n.Tf("lanchat.system.transferOwner", "name", f.memberLabel(newOwner))
+		msg := Message{
+			ID:     "sys-transfer-" + groupID + "-" + strconv.FormatInt(time.Now().UnixNano(), 36),
 			ConvID: GroupConvID(groupID),
 			From:   systemSender,
 			Kind:   MsgKindSystem,
@@ -1125,6 +1183,22 @@ func (f *Feature) submitGroupOp(group Group, op string, payload Group) bool {
 // onGroupOpResult 处理主节点的群操作回执（在窗口线程执行）。
 func (f *Feature) onGroupOpResult(groupID, op string, before Group, hadBefore, ok bool, reason string) {
 	if ok {
+		if op == GroupOpTransfer {
+			oldOwner := ""
+			if hadBefore {
+				oldOwner = before.Owner
+			}
+			// 发起方的乐观副本已经是新群主，HandleGroupState 不会再播报，
+			// 所以这条系统提示由成功回执补上（每个节点只播一次）。
+			if f.chat != nil {
+				if current, exists, err := f.chat.Group(groupID); err == nil && exists && current.Owner != oldOwner {
+					f.announceOwnerTransfer(groupID, oldOwner, current.Owner)
+				}
+			}
+			f.toaster.Show(f.deps.I18n.T("lanchat.group.transferDone"), "", ui.ToastSuccess)
+			f.reloadChat()
+			f.invalidate()
+		}
 		return
 	}
 	// 回滚本机的乐观改动：主节点没认，本机就不该保留这份资料。
@@ -1205,6 +1279,25 @@ func (f *Feature) GroupOpRejectReason(op groupOpMsg) string {
 		return i18n.T("lanchat.group.opNoGroup")
 	}
 	switch op.Op {
+	case GroupOpTransfer:
+		if !group.HasMember(op.Actor) {
+			return i18n.T("lanchat.group.opNotMember")
+		}
+		if group.Disbanded {
+			return i18n.T("lanchat.group.transferDisbanded")
+		}
+		target := strings.TrimSpace(op.Group.Owner)
+		// 与 HandleGroupOp 同一判定：本机乐观副本已把群主改成目标时，原群主
+		// 看起来已不是群主，不能因此误报「只有群主可以转让」。
+		if !group.IsOwner(op.Actor) && group.Owner != target {
+			return i18n.T("lanchat.group.transferNotOwner")
+		}
+		if target == "" || !group.HasMember(target) {
+			return i18n.T("lanchat.group.transferTargetNotMember")
+		}
+		if target == op.Actor {
+			return i18n.T("lanchat.group.transferToSelf")
+		}
 	case GroupOpInviteBot:
 		if !group.HasMember(op.Actor) {
 			return i18n.T("lanchat.group.opNotMember")
@@ -1248,6 +1341,29 @@ func (f *Feature) GroupOpRejectReason(op groupOpMsg) string {
 		}
 	}
 	return i18n.T("lanchat.group.opRejected")
+}
+
+// transferGroupOwner 群主把群主转让给另一名成员。
+//
+// 权限在两头都查：这里只允许群主本人发起，主节点 HandleGroupOp 再校验一次；
+// 先乐观把本机副本的 Owner 改成目标（界面立刻换徽标），失败时由
+// onGroupOpResult 用旧资料回滚并提示原因。
+func (f *Feature) transferGroupOwner(nodeID string) {
+	group, ok := f.groupForConv(f.groupDialogConv)
+	if !ok || group.Disbanded || !group.IsOwner(f.ident.NodeID) ||
+		nodeID == "" || nodeID == f.ident.NodeID || !group.HasMember(nodeID) {
+		return
+	}
+	// 主节点必须认识 transfer op：旧主节点会直接拒绝，提前拦住并说明原因。
+	if gate := f.transferGroupGate(); !gate.ok {
+		f.groupErr = f.transferGateMessage(gate)
+		f.transferConfirm = ""
+		f.invalidate()
+		return
+	}
+	group.Owner = nodeID
+	f.transferConfirm = ""
+	f.submitGroupOp(group, GroupOpTransfer, Group{Owner: nodeID})
 }
 
 // renameGroup 群主修改群名称。

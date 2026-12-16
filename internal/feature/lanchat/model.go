@@ -190,6 +190,7 @@ const (
 	GroupOpAnnounce   = "announce"
 	GroupOpKick       = "kick"
 	GroupOpDisband    = "disband"
+	GroupOpTransfer   = "transfer"
 	GroupOpVisibility = "visibility"
 	GroupOpAvatar     = "avatar"
 	// 机器人成员相关：只能由创建者邀请自己的机器人，群主或创建者可移除（计划 §4.5）。
