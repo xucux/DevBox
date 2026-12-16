@@ -1,6 +1,7 @@
 package lanchat
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -288,5 +289,149 @@ func TestNoteBubbleOpensFullView(t *testing.T) {
 	}
 	if !feature.note.viewOpen || feature.note.viewID != "note-1" {
 		t.Fatalf("全文弹窗没打开: open=%v id=%q", feature.note.viewOpen, feature.note.viewID)
+	}
+}
+
+// groupAvatarPage 起一个群聊页：对方连发多条消息（列表虚拟化只声明可见几行），
+// 每行头像都是「点击开私聊」热点。hiddenDirect 为真时先把同一位好友的直聊会话
+// 标成已删除（隐藏），用来验证从头像重新进入时能恢复。
+func groupAvatarPage(t *testing.T, hiddenDirect bool) (*Feature, *headless.Session) {
+	t.Helper()
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	db, err := corestore.Open(filepath.Join(root, "lanchat.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	feature := New(Deps{I18n: i18n, Paths: core.Paths{Root: root}, DB: db})
+	feature.loaded = true
+	feature.ident = Identity{NodeID: "self-node", MachineID: "machine"}
+	feature.cfg = DefaultConfig()
+	feature.cfg.Nickname = "本机"
+	feature.chat = NewChatStore(db, "self-node")
+
+	directID := DirectConvID("self-node", "peer-node")
+	if hiddenDirect {
+		if err := feature.chat.EnsureConversation(Conversation{ID: directID, Kind: ConvKindDirect, Title: "小林"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := feature.chat.SaveMessage(Message{
+			ID: "dm1", ConvID: directID, From: "peer-node", FromNick: "小林",
+			Kind: MsgKindText, Text: "私聊旧消息", TS: time.Now().Add(-time.Hour), State: MsgStateReceive,
+		}, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := feature.chat.HideConversation(directID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	group := Group{ID: "g1", Name: "临时群", Owner: "self-node", Members: []string{"self-node", "peer-node"}}
+	if err := feature.chat.SaveGroup(group); err != nil {
+		t.Fatal(err)
+	}
+	convID := GroupConvID("g1")
+	base := time.Now().Add(-time.Hour)
+	for i := 0; i < 20; i++ {
+		if _, err := feature.chat.SaveMessage(Message{
+			ID: fmt.Sprintf("gm%d", i), ConvID: convID, From: "peer-node", FromNick: "小林",
+			Kind: MsgKindText, Text: fmt.Sprintf("群里说一句 %d", i),
+			TS: base.Add(time.Duration(i) * time.Minute), State: MsgStateReceive,
+		}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	feature.activeConv = convID
+	feature.tab = tabChat
+	feature.reloadChat()
+	feature.msgList.ScrollToEnd()
+
+	theme := kit.Build(kit.ThemeDeepSeek, false)
+	page := ui.NewPage(ui.PageConfig{View: feature.View, Theme: &theme})
+	cfg := ui.Configure(page, app.Config{Title: "lanchat-group-avatar", Width: 1120, Height: 720})
+	session, err := headless.Open(cfg, nil, headless.Options{Scale: 1})
+	if err != nil {
+		t.Skipf("无头会话不可用: %v", err)
+	}
+	t.Cleanup(session.Close)
+	if err := session.Wait(300 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := session.Frame(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return feature, session
+}
+
+// clickTopAvatar 点击屏幕内最靠上的一个头像热点（它后面还有若干行同遍声明）。
+func clickTopAvatar(t *testing.T, feature *Feature, session *headless.Session) {
+	t.Helper()
+	label := feature.deps.I18n.Tf("lanchat.chat.directTo", "name", "小林")
+	var (
+		found      bool
+		bestX      float32
+		bestY      float32
+		avatarHits int
+	)
+	for _, hit := range session.Snapshot().Hits {
+		if hit.Role != gfx.RoleButton || hit.Label != label {
+			continue
+		}
+		avatarHits++
+		cx, cy := hit.Bounds.X+hit.Bounds.Width/2, hit.Bounds.Y+hit.Bounds.Height/2
+		if !found || cy < bestY {
+			bestX, bestY, found = cx, cy, true
+		}
+	}
+	if !found || avatarHits < 3 {
+		t.Skipf("可见头像热点不足（找到 %d 个），无从验证同遍多行声明", avatarHits)
+	}
+	if err := session.Click(bestX, bestY); err != nil {
+		t.Fatal(err)
+	}
+	// 点击在下一帧开头切换会话。
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestGroupAvatarClickManyRowsOpensDirect 复现并回归「群聊点头像闪退」：
+// 修复前点击屏幕内非末行的头像会在同一遍列表声明里 reloadChat 换掉 f.messages，
+// 后续行按旧下标取 pending 越界 panic。这里群里有 20 条消息，点击最上面的头像，
+// 应正常进入与好友的私聊。
+func TestGroupAvatarClickManyRowsOpensDirect(t *testing.T) {
+	feature, session := groupAvatarPage(t, false)
+	clickTopAvatar(t, feature, session)
+	want := DirectConvID("self-node", "peer-node")
+	if feature.activeConv != want {
+		t.Fatalf("点头像后 activeConv = %q，想要 %q", feature.activeConv, want)
+	}
+}
+
+// TestGroupAvatarClickReopensHiddenDirect 验证「会话已删除」的好友也能从头像进入：
+// 直聊会话隐藏后点头像应恢复可见并重新出现在最近会话列表。
+func TestGroupAvatarClickReopensHiddenDirect(t *testing.T) {
+	feature, session := groupAvatarPage(t, true)
+	clickTopAvatar(t, feature, session)
+	want := DirectConvID("self-node", "peer-node")
+	if feature.activeConv != want {
+		t.Fatalf("点头像后 activeConv = %q，想要 %q", feature.activeConv, want)
+	}
+	found := false
+	for _, conv := range feature.conversations {
+		if conv.ID == want {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("重新进入后隐藏的直聊会话没有回到最近会话列表")
 	}
 }

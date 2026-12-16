@@ -45,7 +45,7 @@ func TestRenderRevoked(t *testing.T) {
 				Children(func() {
 					var anchor ui.Box
 					ui.List(c, &feature.msgList, len(feature.messages), func(row ui.ListRow) {
-						feature.messageRow(row, &anchor)
+						feature.messageRow(row, feature.messages, &anchor)
 					}).Grow(1).FillWidth()
 				})
 		},

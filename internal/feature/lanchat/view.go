@@ -152,6 +152,10 @@ type Feature struct {
 	allConversations []Conversation
 	messages         []Message
 	activeConv       string
+	// openDirectPeer 是群聊里点了对方头像、待下一帧开头切换的私聊对象。
+	// 头像热点在消息列表声明过程中求值：当场 startConversation 会经 reloadChat
+	// 换掉 f.messages，同一遍剩余行仍按旧行数声明，越界 panic。
+	openDirectPeer   string
 	convList         ui.ListState
 	convAvatars      map[string]string
 	msgList          ui.ListState
@@ -541,6 +545,12 @@ func (f *Feature) View(c ui.C) {
 	if f.application == nil {
 		f.application = ui.Application(c)
 	}
+	// 上一帧点中的头像在整页声明前切换私聊：列表按新会话重新声明，避免
+	// 「行数按旧会话、正文读新会话」的错位（fixdoc/2026-12-16-群聊点头像私聊闪退.md）。
+	if peer := f.openDirectPeer; peer != "" {
+		f.openDirectPeer = ""
+		f.startConversation(peer)
+	}
 	f.errorBar(c)
 
 	f.chatNavigation(c)
@@ -914,18 +924,26 @@ func (f *Feature) messageList(c ui.C) {
 	// 思考占位追加在真实消息之后（同一张列表里虚拟化）：滚动、贴底跟随
 	// 与普通消息行为一致。占位不是消息，不落库不同步，生成结束即消失。
 	pending := f.botPendingFor(f.activeConv)
+	// 帧内快照：列表行回调在同一遍声明中触发，点击/菜单若改了 f.messages，
+	// 仍按快照渲染剩余行并做越界保护（同类问题见 conversationList）。
+	msgs := f.messages
 	// Scrollbars 是悬停式滚动条：平时隐藏，指针浮上来或视图滚动时才出现。
 	// Follow(true) 让新消息只在「本来就贴底」时自动跟随：手动翻历史时
 	// 用户的位置优先，不被新消息拽回底部；滚回底部后恢复跟随。
 	// 注意：TextSelectionArea 不能包在 ui.List 外面——列表的行是在列表自己的
 	// Draw 回调里声明的（虚拟化），绘制时已经不在容器的选择区内，文本收集不到。
 	// 所以选择区放在每个气泡里面，见 bubble()。
-	list := ui.List(c, &f.msgList, len(f.messages)+len(pending), func(row ui.ListRow) {
-		if row.Index < len(f.messages) {
-			f.messageRow(row, &menuAnchor)
+	list := ui.List(c, &f.msgList, len(msgs)+len(pending), func(row ui.ListRow) {
+		if row.Index < 0 {
 			return
 		}
-		f.botPendingRow(row, pending[row.Index-len(f.messages)])
+		if row.Index < len(msgs) {
+			f.messageRow(row, msgs, &menuAnchor)
+			return
+		}
+		if i := row.Index - len(msgs); i < len(pending) {
+			f.botPendingRow(row, pending[i])
+		}
 	}).Grow(1).FillWidth().Scrollbars().Follow(true)
 	// 祝福动画画在消息区之上（不吃指针、不参与布局）：动画按消息列表的矩形
 	// 取中心，而列表的矩形要等布局完成才量得到——DrawOver 拿到的 d.Rect
@@ -2036,15 +2054,15 @@ func messageTimeLabel(previous, current, now time.Time) string {
 	return current.Format("15:04")
 }
 
-func (f *Feature) messageRow(row ui.ListRow, menuAnchor *ui.Box) {
-	if row.Index < 0 || row.Index >= len(f.messages) {
+func (f *Feature) messageRow(row ui.ListRow, msgs []Message, menuAnchor *ui.Box) {
+	if row.Index < 0 || row.Index >= len(msgs) {
 		return
 	}
-	msg := f.messages[row.Index]
+	msg := msgs[row.Index]
 	var previous time.Time
 	gap := float32(10)
 	if row.Index > 0 {
-		prev := &f.messages[row.Index-1]
+		prev := &msgs[row.Index-1]
 		previous = prev.TS
 		if prev.From == msg.From {
 			gap = 4
@@ -2108,7 +2126,8 @@ func (f *Feature) messageAvatar(c ui.C, nodeID, name string) {
 		clicked := avatar.Clicked()
 		avatar.Children(func() { f.avatarBadge(cc, nodeID, name, size) })
 		if clicked {
-			f.startConversation(nodeID)
+			f.openDirectPeer = nodeID
+			f.invalidate()
 		}
 		return
 	}

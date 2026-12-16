@@ -25,4 +25,5 @@
 | 2026-12-16 | [删除会话连带删除聊天记录](./2026-12-16-删除会话连带删除聊天记录.md) | internal/feature/lanchat 会话删除改隐藏保留记录、重新进入/新消息恢复、H5 列表过滤 |
 | 2026-12-16 | [交叉架构构建时产物版本自检失败](./2026-12-16-交叉架构构建版本自检失败.md) | scripts/build.sh、scripts/build.ps1 的 `-version` 自检补上宿主架构比较 |
 | 2026-12-16 | [本地备份历史同秒排序](./2026-12-16-本地备份历史同秒排序.md) | internal/feature/backup `listLocalBackups` 同 ModTime 按文件名后缀序号倒排 |
+| 2026-12-16 | [群聊点头像私聊闪退](./2026-12-16-群聊点头像私聊闪退.md) | internal/feature/lanchat 消息列表帧内快照、头像点击延后到帧首切换私聊 |
 | 2026-12-16 | [macOS 命令面板快捷键测试](./2026-12-16-macOS命令面板快捷键测试.md) | internal/shell 测试改用 `ui.Primary`（mac 为 ⌘K） |

@@ -58,7 +58,7 @@ func TestMessageBubbleLayout(t *testing.T) {
 		Theme: &theme,
 		View: func(c ui.C) {
 			ui.List(c, &f.msgList, len(f.messages), func(row ui.ListRow) {
-				f.messageRow(row, nil)
+				f.messageRow(row, f.messages, nil)
 			}).Fill()
 		},
 	})

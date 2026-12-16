@@ -96,7 +96,7 @@ func TestRenderBubbles(t *testing.T) {
 				ui.Column(c).FillWidth().FillHeight().Pad(16).Background(c.Theme().Background).
 					Children(func() {
 						ui.List(c, &feature.msgList, len(feature.messages), func(row ui.ListRow) {
-							feature.messageRow(row, nil)
+							feature.messageRow(row, feature.messages, nil)
 						}).Grow(1).FillWidth()
 					})
 			},
