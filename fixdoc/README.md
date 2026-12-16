@@ -24,3 +24,5 @@
 | 2026-12-15 | [笔记导出仍弹系统原生保存对话框](./2026-12-15-笔记导出改用内置保存选择器.md) | internal/kit 新增内置保存选择器；internal/feature/notes 导出改走内置选择器 |
 | 2026-12-16 | [删除会话连带删除聊天记录](./2026-12-16-删除会话连带删除聊天记录.md) | internal/feature/lanchat 会话删除改隐藏保留记录、重新进入/新消息恢复、H5 列表过滤 |
 | 2026-12-16 | [交叉架构构建时产物版本自检失败](./2026-12-16-交叉架构构建版本自检失败.md) | scripts/build.sh、scripts/build.ps1 的 `-version` 自检补上宿主架构比较 |
+| 2026-12-16 | [本地备份历史同秒排序](./2026-12-16-本地备份历史同秒排序.md) | internal/feature/backup `listLocalBackups` 同 ModTime 按文件名后缀序号倒排 |
+| 2026-12-16 | [macOS 命令面板快捷键测试](./2026-12-16-macOS命令面板快捷键测试.md) | internal/shell 测试改用 `ui.Primary`（mac 为 ⌘K） |

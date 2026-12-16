@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -121,7 +122,32 @@ func listLocalBackups(dir string) ([]LocalFile, error) {
 		if !out[i].ModTime.Equal(out[j].ModTime) {
 			return out[i].ModTime.After(out[j].ModTime)
 		}
-		return out[i].Name > out[j].Name
+		return localBackupNameNewer(out[i].Name, out[j].Name)
 	})
 	return out, nil
+}
+
+// localBackupNameNewer 在修改时间完全相同时决定先后：同一秒创建多个备份时，
+// devbox-时间-1.zip 比 devbox-时间.zip 新、-2 比 -1 新；不同时间戳按文件名倒序兜底。
+//
+// 不能直接拿整个文件名倒序比较：'-'(45) < '.'(46)，无后缀的旧包反而排在新包前面。
+func localBackupNameNewer(a, b string) bool {
+	baseA, seqA := splitLocalBackupName(a)
+	baseB, seqB := splitLocalBackupName(b)
+	if baseA != baseB {
+		return baseA > baseB
+	}
+	return seqA > seqB
+}
+
+// splitLocalBackupName 拆出时间戳主名与同秒后缀序号（无后缀为 0）。
+func splitLocalBackupName(name string) (base string, seq int) {
+	trimmed := strings.TrimSuffix(name, filepath.Ext(name))
+	const baseLen = len("devbox-20060102-150405")
+	if len(trimmed) > baseLen+1 && trimmed[baseLen] == '-' {
+		if n, err := strconv.Atoi(trimmed[baseLen+1:]); err == nil && n >= 0 {
+			return trimmed[:baseLen], n
+		}
+	}
+	return trimmed, 0
 }

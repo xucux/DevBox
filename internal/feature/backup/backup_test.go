@@ -319,3 +319,40 @@ func TestWebDAVClient(t *testing.T) {
 		t.Fatalf("download = %q", buf.String())
 	}
 }
+
+// 同修改时间的备份（同一秒连续创建）按名称里的同秒序号倒排：-2 新于 -1，-1 新于无后缀。
+func TestListLocalBackupsTieBreaksSameSecondNames(t *testing.T) {
+	dir := t.TempDir()
+	when := time.Date(2026, 12, 16, 8, 7, 1, 0, time.UTC)
+	names := []string{
+		"devbox-20261216-080701.zip",
+		"devbox-20261216-080701-2.zip",
+		"devbox-20261216-080701-1.zip",
+	}
+	for _, name := range names {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("zip"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := listLocalBackups(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"devbox-20261216-080701-2.zip",
+		"devbox-20261216-080701-1.zip",
+		"devbox-20261216-080701.zip",
+	}
+	if len(files) != len(want) {
+		t.Fatalf("备份数 = %d，想要 %d", len(files), len(want))
+	}
+	for i := range want {
+		if files[i].Name != want[i] {
+			t.Fatalf("第 %d 项 = %q，想要 %q（全部：%v）", i, files[i].Name, want[i], files)
+		}
+	}
+}

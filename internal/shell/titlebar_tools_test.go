@@ -220,7 +220,7 @@ func TestCommandPaletteOpensTool(t *testing.T) {
 	box := newFakeToolbox()
 	sh, d, _ := openWithTools(t, nil, box)
 
-	if handled, err := d.ShortcutChord(gfx.ModifierControl, 'k'); err != nil || !handled {
+	if handled, err := d.ShortcutChord(ui.Primary, 'k'); err != nil || !handled {
 		t.Fatalf("Ctrl+K 未被处理：handled=%v err=%v", handled, err)
 	}
 	if !shows(d, "命令面板") {
@@ -243,7 +243,7 @@ func TestCommandPaletteOpensTool(t *testing.T) {
 	}
 
 	// 再次打开：直接用鼠标点结果行也能直达（单击即可）。
-	if handled, err := d.ShortcutChord(gfx.ModifierControl, 'k'); err != nil || !handled {
+	if handled, err := d.ShortcutChord(ui.Primary, 'k'); err != nil || !handled {
 		t.Fatalf("第二次 Ctrl+K 未被处理：handled=%v err=%v", handled, err)
 	}
 	click(t, d, "Tool D")
