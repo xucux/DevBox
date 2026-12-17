@@ -42,6 +42,13 @@ type Message struct {
 	Reasoning string `json:"reasoning,omitempty"`
 	// Calls 是这一条回复里发生过的工具调用（按发生顺序），界面上画成调用卡。
 	Calls []ToolActivity `json:"calls,omitempty"`
+	// Usage 是这条回复的 token 用量；老会话没有该字段时按空显示。
+	Usage *aiagent.TokenUsage `json:"usage,omitempty"`
+	// Model 是生成这条回复的模型 ID（显示在用量行括号里）。
+	Model string `json:"model,omitempty"`
+	// ErrorCode / ErrorBody 是供应商返回非 2xx 时的状态码与响应体，供错误卡展示。
+	ErrorCode string `json:"errorCode,omitempty"`
+	ErrorBody string `json:"errorBody,omitempty"`
 	// Error 表示这条助手消息是一次失败；Stopped 表示用户中途停止。
 	Error   bool      `json:"error,omitempty"`
 	Stopped bool      `json:"stopped,omitempty"`

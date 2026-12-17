@@ -312,13 +312,20 @@ const (
 	AIChatModeSSE  = "sse"
 )
 
-// AI 供应商的协议族。i-code 的 providerType 种类更多，导入时未知类型统一落到 custom，
-// 原始值保留在 ICodeRaw 里，导出时合并回去。
+// AI 供应商的协议族。三类协议与 i-code 同名：OpenAI Chat Completions / OpenAI Responses / Anthropic Messages。
+// 旧配置里的 openai、custom、openai-compatible、azure 等值由 NormalizeAIProtocol 归一到 Chat Completions。
 const (
-	AIProtocolOpenAI    = "openai"
-	AIProtocolAnthropic = "anthropic"
-	AIProtocolCustom    = "custom"
+	AIProtocolOpenAIChat      = "openai-chat-completion"
+	AIProtocolOpenAIResponses = "openai-responses"
+	AIProtocolAnthropic       = "anthropic"
+
+	// 兼容旧引用（旧配置值 / 旧代码里的常量名）；语义都等于 OpenAI Chat Completions。
+	AIProtocolOpenAI = AIProtocolOpenAIChat
+	AIProtocolCustom = AIProtocolOpenAIChat
 )
+
+// DefaultThinkingEffortOptions 是模型未声明力度选项时的默认档位。
+var DefaultThinkingEffortOptions = []string{"low", "medium", "high", "none"}
 
 // DefaultTranslatePrompt 是快速翻译的默认提示词；{target} 与 {text} 由调用方替换。
 const DefaultTranslatePrompt = "把下面的内容翻译成{target}，只输出译文，不要解释：\n{text}"
@@ -369,13 +376,89 @@ type AIProvider struct {
 
 // AIModel 是供应商下的一个模型。
 type AIModel struct {
-	ID          string  `json:"id"`
-	Name        string  `json:"name,omitempty"`
-	ContextMax  int     `json:"contextMax,omitempty"`
-	OutputMax   int     `json:"outputMax,omitempty"`
-	Stream      bool    `json:"stream"`
+	ID         string         `json:"id"`
+	Name       string         `json:"name,omitempty"`
+	ContextMax int            `json:"contextMax,omitempty"`
+	OutputMax  int            `json:"outputMax,omitempty"`
+	Stream     bool           `json:"stream"`
+	PricePer1M float64        `json:"pricePer1m,omitempty"`
+	Thinking   *ModelThinking `json:"thinking,omitempty"`
+	// Temperature 仅为兼容旧配置保留：不再读取、不进请求、界面不展示。
 	Temperature float64 `json:"temperature,omitempty"`
-	PricePer1M  float64 `json:"pricePer1m,omitempty"`
+}
+
+// ModelThinking 是模型的思考配置（模型弹窗里以 JSON 编辑，直接落在 config.json 的模型上）。
+//
+//	{"type":"enabled","effort":"high","thinkingEffortOptions":["low","medium","high"],"budgetTokens":8192}
+//
+// Type：
+//   - enabled：支持思考，聊天默认开启，默认力度取 Effort；
+//   - disabled：支持思考，聊天默认关闭，用户可手动开启；
+//   - unsupported：不支持思考，聊天浮层隐藏开关与力度；
+//   - 模型没有 Thinking（nil）视为「未声明」，聊天页允许手动开启并回退默认选项。
+type ModelThinking struct {
+	Type          string   `json:"type"`
+	Effort        string   `json:"effort,omitempty"`
+	BudgetTokens  int      `json:"budgetTokens,omitempty"`
+	EffortOptions []string `json:"thinkingEffortOptions,omitempty"`
+	Summary       string   `json:"summary,omitempty"`
+}
+
+// WithDefaults 归一化思考配置：type 只允许三种枚举，力度选项去空去重，预算夹到 Anthropic 下限。
+func (m *ModelThinking) WithDefaults() *ModelThinking {
+	if m == nil {
+		return nil
+	}
+	out := *m
+	switch strings.ToLower(strings.TrimSpace(out.Type)) {
+	case "enabled":
+		out.Type = "enabled"
+	case "unsupported":
+		out.Type = "unsupported"
+	default:
+		out.Type = "disabled"
+	}
+	out.Effort = strings.TrimSpace(out.Effort)
+	out.Summary = strings.ToLower(strings.TrimSpace(out.Summary))
+	switch out.Summary {
+	case "auto", "concise", "detailed", "none":
+	default:
+		out.Summary = ""
+	}
+	if out.BudgetTokens < 0 {
+		out.BudgetTokens = 0
+	}
+	if out.BudgetTokens > 0 && out.BudgetTokens < 1024 {
+		out.BudgetTokens = 1024
+	}
+	out.EffortOptions = uniqueNonEmpty(out.EffortOptions, 8)
+	return &out
+}
+
+// SupportsThinking 报告这个模型是否允许开启思考：nil（未声明）允许手动开，unsupported 禁止。
+func (m *ModelThinking) SupportsThinking() bool {
+	return m == nil || m.Type != "unsupported"
+}
+
+// DefaultEnabled 报告思考是否默认开启。
+func (m *ModelThinking) DefaultEnabled() bool {
+	return m != nil && m.Type == "enabled"
+}
+
+// Options 返回浮层里展示的力度选项（不含首位的「默认」）；未声明时回退默认列表。
+func (m *ModelThinking) Options() []string {
+	if m != nil && len(m.EffortOptions) > 0 {
+		return append([]string(nil), m.EffortOptions...)
+	}
+	return append([]string(nil), DefaultThinkingEffortOptions...)
+}
+
+// DefaultEffort 返回模型配置的默认力度；没有配置或为默认关时返回空串。
+func (m *ModelThinking) DefaultEffort() string {
+	if m == nil || m.Type != "enabled" {
+		return ""
+	}
+	return strings.TrimSpace(m.Effort)
 }
 
 // WithDefaults 归一化供应商：补齐标识、协议与排序，模型去空去重。
@@ -423,6 +506,7 @@ func (p AIProvider) WithDefaults(index int) AIProvider {
 		if m.Temperature < 0 || m.Temperature > 2 {
 			m.Temperature = 0
 		}
+		m.Thinking = m.Thinking.WithDefaults()
 		models = append(models, m)
 	}
 	p.Models = models
@@ -430,14 +514,29 @@ func (p AIProvider) WithDefaults(index int) AIProvider {
 }
 
 // NormalizeAIProtocol 把外部类型归一化成三种协议族。
+//
+// 旧值（openai / openai-compatible / azure / custom）与未知值都落到 openai-chat-completion：
+// 这是兼容面最广的协议；openai-responses 与 anthropic 需精确匹配别名。
 func NormalizeAIProtocol(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case AIProtocolOpenAI, "openai-compatible", "azure-openai", "azure":
-		return AIProtocolOpenAI
-	case AIProtocolAnthropic, "claude":
+	case "openai-responses", "responses":
+		return AIProtocolOpenAIResponses
+	case "anthropic", "claude":
 		return AIProtocolAnthropic
+	case "openai-chat-completion", "openai", "openai-compatible", "azure-openai", "azure", "custom":
+		return AIProtocolOpenAIChat
 	}
-	return AIProtocolCustom
+	return AIProtocolOpenAIChat
+}
+
+// KnownAIProtocol 报告原始协议字符串是否是已知写法（用于 i-code 导入时给未知协议警告）。
+func KnownAIProtocol(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "openai-chat-completion", "openai", "openai-compatible", "azure-openai", "azure", "custom",
+		"openai-responses", "responses", "anthropic", "claude":
+		return true
+	}
+	return false
 }
 
 // WithDefaults 补齐调用偏好并归一化供应商清单。

@@ -179,6 +179,10 @@ func cloneMessages(messages []Message) []Message {
 		if len(msg.Calls) > 0 {
 			out[idx].Calls = append([]ToolActivity(nil), msg.Calls...)
 		}
+		if msg.Usage != nil {
+			u := *msg.Usage
+			out[idx].Usage = &u
+		}
 	}
 	return out
 }

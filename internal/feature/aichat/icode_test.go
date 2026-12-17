@@ -127,8 +127,8 @@ func TestBuildImportUnsupportedAuth(t *testing.T) {
 	if !hasWarning(pv.Warnings, warnUnsupportedAuth) {
 		t.Fatalf("应提示认证方式不支持: %+v", pv.Warnings)
 	}
-	if pv.Provider.Type != core.AIProtocolCustom {
-		t.Fatalf("未知协议应落到 custom: %q", pv.Provider.Type)
+	if pv.Provider.Type != core.AIProtocolOpenAIChat {
+		t.Fatalf("未知协议应落到 OpenAI Chat Completions: %q", pv.Provider.Type)
 	}
 	if !hasWarning(pv.Warnings, warnUnknownType) {
 		t.Fatalf("应提示未知协议: %+v", pv.Warnings)

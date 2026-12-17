@@ -30,9 +30,6 @@ func (f *Feature) chatTools(p core.AIProvider) (aiagent.Toolset, aiagent.ToolExe
 	if cfg == nil || cfg.AIChat.MCPDisabled || f.deps.Catalog == nil {
 		return aiagent.Toolset{}, nil
 	}
-	if p.Type != core.AIProtocolOpenAI && p.Type != core.AIProtocolAnthropic {
-		return aiagent.Toolset{}, nil
-	}
 	set := aiagent.BuildToolset(cfg.MCP.Servers, f.deps.Catalog)
 	set = set.Filter(cfg.AIChat.ToolPick)
 	if set.Len() == 0 {

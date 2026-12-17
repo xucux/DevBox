@@ -219,7 +219,7 @@ func (f *Feature) remoteModelRow(c ui.C, m core.AIModel) {
 // addPickedModels 把勾选的远端模型合并进草稿。
 //
 // 用 MergeModels 而不是直接 append：它保留本地已有模型的元信息（用户调过的
-// ContextMax/Temperature 不能被冲掉），也不会删掉远端没返回的本地模型。
+// ContextMax / Thinking 不能被冲掉），也不会删掉远端没返回的本地模型。
 func (f *Feature) addPickedModels() {
 	picked := f.pickedRemoteModels()
 	if len(picked) == 0 {

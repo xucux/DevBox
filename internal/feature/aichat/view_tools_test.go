@@ -70,7 +70,7 @@ func TestToolPickKeyedByServerID(t *testing.T) {
 	}
 }
 
-// 关闭 MCP 或供应商是 custom 时不该带工具——这两种情况界面都会给提示。
+// 关闭 MCP 时不该带工具；三种协议都允许带工具（旧 custom 已归一为 Chat Completions）。
 func TestChatToolsGates(t *testing.T) {
 	catalog := catalogWithTools(t, "mcp_1", []mcpkit.Tool{{Name: "read"}})
 	i18n, err := kit.NewI18n(kit.LangZH)
@@ -85,8 +85,11 @@ func TestChatToolsGates(t *testing.T) {
 	if set, exec := feature.chatTools(openai); set.Len() != 1 || exec == nil {
 		t.Fatalf("默认应带工具：%+v %v", set.Tools, exec)
 	}
-	if _, exec := feature.chatTools(core.AIProvider{Type: core.AIProtocolCustom, BaseURL: "http://x"}); exec != nil {
-		t.Fatal("custom 协议不该带执行器")
+	for _, typ := range []string{core.AIProtocolOpenAIResponses, core.AIProtocolAnthropic} {
+		provider := core.AIProvider{Type: typ, BaseURL: "http://x"}
+		if set, exec := feature.chatTools(provider); set.Len() != 1 || exec == nil {
+			t.Fatalf("%s 应支持工具：%+v %v", typ, set.Tools, exec)
+		}
 	}
 	cfg.AIChat.MCPDisabled = true
 	if set, exec := feature.chatTools(openai); set.Len() != 0 || exec != nil {

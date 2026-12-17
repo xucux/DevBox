@@ -41,12 +41,13 @@ type icodeModel struct {
 		DisplayName string `json:"displayName"`
 	} `json:"gatewayModel"`
 	ModelConfig struct {
-		Name             string   `json:"name"`
-		MaxInputTokens   *int     `json:"maxInputTokens"`
-		MaxOutputTokens  *int     `json:"maxOutputTokens"`
-		PricePer1MTokens *float64 `json:"pricePer1mTokens"`
-		Stream           *bool    `json:"stream"`
-		Temperature      *float64 `json:"temperature"`
+		Name             string              `json:"name"`
+		MaxInputTokens   *int                `json:"maxInputTokens"`
+		MaxOutputTokens  *int                `json:"maxOutputTokens"`
+		PricePer1MTokens *float64            `json:"pricePer1mTokens"`
+		Stream           *bool               `json:"stream"`
+		ThinkingJSON     *string             `json:"thinkingJson"`
+		Thinking         *core.ModelThinking `json:"thinking"`
 	} `json:"modelConfig"`
 }
 
@@ -139,7 +140,7 @@ func buildImport(text string, existing []core.AIProvider) (*ImportPreview, error
 	if originalType == "" {
 		originalType = protocol
 	}
-	if protocol == core.AIProtocolCustom && originalType != "" && originalType != core.AIProtocolCustom {
+	if !core.KnownAIProtocol(originalType) {
 		warnings = append(warnings, Warning{Code: warnUnknownType, Detail: originalType})
 	}
 
@@ -190,8 +191,13 @@ func buildImport(text string, existing []core.AIProvider) (*ImportPreview, error
 		if em.ModelConfig.Stream != nil {
 			model.Stream = *em.ModelConfig.Stream
 		}
-		if em.ModelConfig.Temperature != nil {
-			model.Temperature = *em.ModelConfig.Temperature
+		// 思考配置：优先 thinkingJson 字符串，其次 thinking 对象；解析失败按未声明处理。
+		if em.ModelConfig.ThinkingJSON != nil && strings.TrimSpace(*em.ModelConfig.ThinkingJSON) != "" {
+			if parsed, err := parseThinkingJSON(*em.ModelConfig.ThinkingJSON); err == nil {
+				model.Thinking = parsed
+			}
+		} else if em.ModelConfig.Thinking != nil {
+			model.Thinking = em.ModelConfig.Thinking.WithDefaults()
 		}
 		models = append(models, model)
 	}
@@ -492,8 +498,17 @@ func mergeModels(rawModels any, models []core.AIModel) []any {
 		if m.PricePer1M > 0 {
 			conf["pricePer1mTokens"] = m.PricePer1M
 		}
-		if m.Temperature > 0 {
-			conf["temperature"] = m.Temperature
+		// 导出不再携带温度；思考配置按 i-code 的 thinkingJson / thinking 字段写回。
+		delete(conf, "temperature")
+		if m.Thinking != nil {
+			compact, err := json.Marshal(m.Thinking)
+			if err == nil {
+				conf["thinkingJson"] = string(compact)
+			}
+			conf["thinking"] = m.Thinking
+		} else {
+			delete(conf, "thinkingJson")
+			delete(conf, "thinking")
 		}
 		entry["modelConfig"] = conf
 		out = append(out, entry)

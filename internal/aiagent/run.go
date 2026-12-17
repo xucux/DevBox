@@ -44,11 +44,14 @@ type RunRequest struct {
 	Model    string
 	Messages []ChatMessage
 	// System 是系统提示词（机器人的人设）；位置差异由协议层处理。
-	System      string
-	Toolset     Toolset
-	Temperature float64
-	Stream      bool
-	MaxTokens   int
+	System    string
+	Toolset   Toolset
+	Stream    bool
+	MaxTokens int
+	// 思考参数：由调用方按模型思考配置解析后传入（空 / 0 表示不注入）。
+	ReasoningEffort  string
+	ThinkingBudget   int
+	ReasoningSummary string
 	// MaxRounds 是「模型→工具」循环上限；0 表示用默认 6。
 	MaxRounds int
 	// Confirm 为 nil 表示自动执行；返回 false 表示这一轮拒绝（结果回填「用户拒绝」）。
@@ -86,6 +89,8 @@ type RunResult struct {
 	// Rounds 是实际发起的模型轮数（1 = 没调工具）。
 	Rounds int
 	Calls  []CallRecord
+	// Usage 是整轮（可能多轮工具）累计的 token 用量。
+	Usage TokenUsage
 	// Exceeded 表示达到了工具轮数上限而被截断。
 	Exceeded bool
 }
@@ -113,15 +118,17 @@ func Run(ctx context.Context, client *http.Client, req RunRequest) (RunResult, e
 			req.Hooks.OnRound(round)
 		}
 		turn, err := runTurn(ctx, client, ChatRequest{
-			Provider:    req.Provider,
-			APIKey:      req.APIKey,
-			Model:       req.Model,
-			Messages:    messages,
-			System:      req.System,
-			Temperature: req.Temperature,
-			Stream:      req.Stream,
-			MaxTokens:   req.MaxTokens,
-			Tools:       defs,
+			Provider:         req.Provider,
+			APIKey:           req.APIKey,
+			Model:            req.Model,
+			Messages:         messages,
+			System:           req.System,
+			Stream:           req.Stream,
+			MaxTokens:        req.MaxTokens,
+			ReasoningEffort:  req.ReasoningEffort,
+			ThinkingBudget:   req.ThinkingBudget,
+			ReasoningSummary: req.ReasoningSummary,
+			Tools:            defs,
 		}, TurnHooks{OnDelta: req.Hooks.OnText, OnReasoning: req.Hooks.OnReasoning})
 		if err != nil {
 			return result, err
@@ -129,6 +136,11 @@ func Run(ctx context.Context, client *http.Client, req RunRequest) (RunResult, e
 		result.Rounds++
 		result.Text = joinText(result.Text, turn.Text)
 		result.Reasoning = joinText(result.Reasoning, turn.Reasoning)
+		result.Usage = TokenUsage{
+			PromptTokens:     result.Usage.PromptTokens + turn.Usage.PromptTokens,
+			CompletionTokens: result.Usage.CompletionTokens + turn.Usage.CompletionTokens,
+			TotalTokens:      result.Usage.TotalTokens + turn.Usage.TotalTokens,
+		}.normalize()
 		if len(turn.ToolCalls) == 0 {
 			return result, nil
 		}

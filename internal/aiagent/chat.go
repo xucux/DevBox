@@ -42,12 +42,68 @@ type ChatRequest struct {
 	Messages []ChatMessage
 	// System 是系统提示词。两家位置不同：OpenAI 是 messages[0]，Anthropic 是顶层 system 字段，
 	// 混在 messages 里发给 Anthropic 会被当成普通 user 内容（模型不会当它是约束）。
-	System      string
-	Temperature float64
-	Stream      bool
-	MaxTokens   int
-	// Tools 非空时请求会带上 tools 与 tool_choice:auto；custom 协议一律不带（很多网关会 400）。
+	System    string
+	Stream    bool
+	MaxTokens int
+	// ReasoningEffort 是本轮思考力度；空串表示不注入任何力度字段（Chat/Responses）。
+	// 取值不限于 low/medium/high/none，自定义字符串原样下发。
+	ReasoningEffort string
+	// ThinkingBudget 仅 Anthropic 用：>0 时注入 thinking.budget_tokens；
+	// 为 0 时按 ReasoningEffort 走固定映射（minimal 1024 / low 2048 / medium 4096 / high 8192）。
+	ThinkingBudget int
+	// ReasoningSummary 仅 Responses 用：reasoning.summary；空则 "auto"。
+	ReasoningSummary string
+	// Tools 非空时请求会带上 tools 与 tool_choice:auto；Tools 为空则不带。
 	Tools []ToolDef
+}
+
+// TokenUsage 是一次回复的 token 用量（三种协议统一后的字段）。
+type TokenUsage struct {
+	PromptTokens     int `json:"promptTokens,omitempty"`
+	CompletionTokens int `json:"completionTokens,omitempty"`
+	TotalTokens      int `json:"totalTokens,omitempty"`
+}
+
+// IsZero 报告是否完全没拿到用量。
+func (u TokenUsage) IsZero() bool {
+	return u.PromptTokens == 0 && u.CompletionTokens == 0 && u.TotalTokens == 0
+}
+
+// normalize 补齐合计：有些协议只给输入 / 输出。
+func (u TokenUsage) normalize() TokenUsage {
+	if u.TotalTokens == 0 && (u.PromptTokens > 0 || u.CompletionTokens > 0) {
+		u.TotalTokens = u.PromptTokens + u.CompletionTokens
+	}
+	return u
+}
+
+// merge 把新一轮的用量累加到已有值上（同一字段只覆盖非零）。
+func (u *TokenUsage) merge(next TokenUsage) {
+	if next.PromptTokens > 0 {
+		u.PromptTokens = next.PromptTokens
+	}
+	if next.CompletionTokens > 0 {
+		u.CompletionTokens = next.CompletionTokens
+	}
+	if next.TotalTokens > 0 {
+		u.TotalTokens = next.TotalTokens
+	}
+}
+
+// HTTPError 是供应商返回的非 2xx 错误：界面用状态码与响应体渲染错误卡。
+type HTTPError struct {
+	StatusCode int
+	Status     string
+	Body       string
+	Message    string
+}
+
+func (e *HTTPError) Error() string {
+	message := e.Message
+	if message == "" {
+		message = e.Status
+	}
+	return fmt.Sprintf("%s: %s", e.Status, message)
 }
 
 // Turn 是模型的一次完整回复（可能是纯文本，也可能带着要调用的工具）。
@@ -57,6 +113,7 @@ type Turn struct {
 	// 它只给界面展示，**永远不拼进 Text**：群聊机器人只用 Text，才不会把推理发进群里。
 	Reasoning string
 	ToolCalls []ToolCall
+	Usage     TokenUsage
 }
 
 // TurnHooks 是流式过程中的回调；都在调用方 goroutine 上执行。
@@ -88,6 +145,17 @@ func TestConnection(ctx context.Context, client *http.Client, p core.AIProvider,
 	return err
 }
 
+// DefaultThinkingRequest 从模型思考配置解析「默认本轮思考参数」。
+//
+// 用于没有思考面板的调用方（机器人、测试等）：enabled 才注入；disabled / unsupported 不注入。
+func DefaultThinkingRequest(m core.AIModel) (effort string, budget int, summary string) {
+	t := m.Thinking
+	if t == nil || t.Type != "enabled" {
+		return "", 0, ""
+	}
+	return strings.TrimSpace(t.Effort), t.BudgetTokens, t.Summary
+}
+
 // runTurn 发一次请求并解析回复（含工具调用）。
 func runTurn(ctx context.Context, client *http.Client, req ChatRequest, hooks TurnHooks) (Turn, error) {
 	if strings.TrimSpace(req.Provider.BaseURL) == "" {
@@ -101,20 +169,57 @@ func runTurn(ctx context.Context, client *http.Client, req ChatRequest, hooks Tu
 	}
 
 	payload := buildPayload(req)
-	rawBody, err := json.Marshal(payload)
+	endpoint := chatEndpoint(req.Provider)
+	resp, err := postPayload(ctx, client, endpoint, req, payload)
 	if err != nil {
-		return Turn{}, fmt.Errorf("序列化请求失败: %w", err)
+		return Turn{}, err
+	}
+	// 部分兼容网关不认 stream_options：仅对 Chat 协议的 400 自动去掉重试一次。
+	if req.Stream && req.Provider.Type == core.AIProtocolOpenAIChat && resp.StatusCode == http.StatusBadRequest {
+		herr := parseHTTPError(resp)
+		if retryableStreamOptions(herr) {
+			delete(payload, "stream_options")
+			resp, err = postPayload(ctx, client, endpoint, req, payload)
+			if err != nil {
+				return Turn{}, err
+			}
+		} else {
+			return Turn{}, herr
+		}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return Turn{}, parseHTTPError(resp)
 	}
 
-	endpoint := chatEndpoint(req.Provider)
+	switch req.Provider.Type {
+	case core.AIProtocolOpenAIResponses:
+		if req.Stream {
+			return readStream(resp.Body, req.Provider.Type, hooks)
+		}
+		return readResponsesOnce(resp.Body)
+	default:
+		if req.Stream {
+			return readStream(resp.Body, req.Provider.Type, hooks)
+		}
+		return readOnce(resp.Body, req.Provider.Type)
+	}
+}
+
+// postPayload 序列化并发出一次 POST 请求。
+func postPayload(ctx context.Context, client *http.Client, endpoint string, req ChatRequest, payload map[string]any) (*http.Response, error) {
+	rawBody, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("序列化请求失败: %w", err)
+	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(rawBody))
 	if err != nil {
-		return Turn{}, fmt.Errorf("创建请求失败: %w", err)
+		return nil, fmt.Errorf("创建请求失败: %w", err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "text/event-stream")
 	if req.Provider.Type == core.AIProtocolAnthropic {
-		httpReq.Header.Set("anthropic-version", "2023-06-01")
+		httpReq.Header.Set("anthropic-version", anthropicVersion)
 	}
 	applyAuth(httpReq, req.Provider, req.APIKey)
 	for k, v := range req.Provider.Headers {
@@ -122,20 +227,23 @@ func runTurn(ctx context.Context, client *http.Client, req ChatRequest, hooks Tu
 			httpReq.Header.Set(k, v)
 		}
 	}
-
 	resp, err := client.Do(httpReq)
 	if err != nil {
-		return Turn{}, fmt.Errorf("网络请求失败: %w", err)
+		return nil, fmt.Errorf("网络请求失败: %w", err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return Turn{}, responseError(resp)
-	}
+	return resp, nil
+}
 
-	if req.Stream {
-		return readStream(resp.Body, req.Provider.Type, hooks)
+// retryableStreamOptions 报告这个 400 是否是因为网关不认 stream_options。
+func retryableStreamOptions(herr *HTTPError) bool {
+	if herr == nil || herr.StatusCode != http.StatusBadRequest {
+		return false
 	}
-	return readOnce(resp.Body, req.Provider.Type)
+	text := strings.ToLower(herr.Message + " " + herr.Body)
+	return strings.Contains(text, "stream_options") ||
+		strings.Contains(text, "unrecognized request argument") ||
+		strings.Contains(text, "unknown field") ||
+		strings.Contains(text, "extra inputs")
 }
 
 // chatEndpoint 拼接对话接口地址。
@@ -145,11 +253,21 @@ func runTurn(ctx context.Context, client *http.Client, req ChatRequest, hooks Tu
 func chatEndpoint(p core.AIProvider) string {
 	base := strings.TrimRight(strings.TrimSpace(p.BaseURL), "/")
 	path := "/chat/completions"
-	if p.Type == core.AIProtocolAnthropic {
+	switch p.Type {
+	case core.AIProtocolAnthropic:
 		path = "/messages"
+	case core.AIProtocolOpenAIResponses:
+		path = "/responses"
 	}
 	if strings.HasSuffix(base, path) {
 		return base
+	}
+	// 用户把另一种协议的完整端点粘进来时，替换掉最后那段端点路径。
+	for _, suffix := range []string{"/chat/completions", "/messages", "/responses"} {
+		if strings.HasSuffix(base, suffix) {
+			base = strings.TrimSuffix(base, suffix)
+			break
+		}
 	}
 	if !p.UseRawBaseURL && !strings.HasSuffix(base, "/v1") {
 		base += "/v1"
@@ -170,16 +288,20 @@ func applyAuth(req *http.Request, p core.AIProvider, key string) {
 	req.Header.Set("Authorization", "Bearer "+key)
 }
 
-// toolsSupported 报告这个协议族能不能带 tools。
-//
-// custom 不给：自建网关往往直接把未知字段拒掉；而模型看到工具却拿不到正确回填格式时，
-// 表现是「开始胡说八道」，比不带工具更难排查。
+// toolsSupported 报告这个协议族能不能带 tools（三种协议都支持）。
 func toolsSupported(p core.AIProvider) bool {
-	return p.Type == core.AIProtocolOpenAI || p.Type == core.AIProtocolAnthropic
+	switch p.Type {
+	case core.AIProtocolOpenAIChat, core.AIProtocolOpenAIResponses, core.AIProtocolAnthropic:
+		return true
+	}
+	return false
 }
 
 // buildPayload 组装请求体；供应商附加 body 最后合并，允许覆盖默认字段。
 func buildPayload(req ChatRequest) map[string]any {
+	if req.Provider.Type == core.AIProtocolOpenAIResponses {
+		return buildResponsesPayload(req)
+	}
 	var messages any
 	if req.Provider.Type == core.AIProtocolAnthropic {
 		messages = anthropicMessages(req.Messages)
@@ -194,9 +316,6 @@ func buildPayload(req ChatRequest) map[string]any {
 		"messages": messages,
 		"stream":   req.Stream,
 	}
-	if req.Temperature > 0 {
-		payload["temperature"] = req.Temperature
-	}
 	if req.Provider.Type == core.AIProtocolAnthropic {
 		if system := strings.TrimSpace(req.System); system != "" {
 			payload["system"] = system
@@ -205,9 +324,25 @@ func buildPayload(req ChatRequest) map[string]any {
 		if maxTokens <= 0 {
 			maxTokens = 4096
 		}
+		if budget := anthropicThinkingBudget(req); budget > 0 {
+			payload["thinking"] = map[string]any{"type": "enabled", "budget_tokens": budget}
+			// Anthropic 要求 max_tokens 大于 budget_tokens，否则直接 400。
+			if maxTokens <= budget {
+				maxTokens = budget + 1024
+			}
+		}
 		payload["max_tokens"] = maxTokens
-	} else if req.MaxTokens > 0 {
-		payload["max_tokens"] = req.MaxTokens
+	} else {
+		if req.MaxTokens > 0 {
+			payload["max_tokens"] = req.MaxTokens
+		}
+		if effort := strings.TrimSpace(req.ReasoningEffort); effort != "" {
+			payload["reasoning_effort"] = effort
+		}
+		if req.Stream {
+			// 流式用量在最后一帧的 usage 里；有的网关不认这个字段，runTurn 遇 400 会去掉重试。
+			payload["stream_options"] = map[string]any{"include_usage": true}
+		}
 	}
 	if len(req.Tools) > 0 && toolsSupported(req.Provider) {
 		if req.Provider.Type == core.AIProtocolAnthropic {
@@ -223,6 +358,34 @@ func buildPayload(req ChatRequest) map[string]any {
 		}
 	}
 	return payload
+}
+
+// anthropicThinkingBudget 计算本轮 Anthropic 的 thinking.budget_tokens；0 表示不注入 thinking。
+func anthropicThinkingBudget(req ChatRequest) int {
+	effort := strings.ToLower(strings.TrimSpace(req.ReasoningEffort))
+	if effort == "none" || effort == "off" || effort == "disabled" {
+		return 0
+	}
+	if req.ThinkingBudget > 0 {
+		if req.ThinkingBudget < 1024 {
+			return 1024
+		}
+		return req.ThinkingBudget
+	}
+	switch effort {
+	case "":
+		return 0
+	case "minimal":
+		return 1024
+	case "low":
+		return 2048
+	case "medium":
+		return 4096
+	case "high":
+		return 8192
+	default:
+		return 8192
+	}
 }
 
 // openAIMessages 是最直白的一一映射：工具结果就是一条 role=tool 的消息。
@@ -364,8 +527,13 @@ func schemaObject(raw json.RawMessage) any {
 	return value
 }
 
-// responseError 把非 2xx 响应转成带服务端原文的错误。
+// responseError 把非 2xx 响应转成带服务端原文的错误（保留结构化字段供界面画错误卡）。
 func responseError(resp *http.Response) error {
+	return parseHTTPError(resp)
+}
+
+// parseHTTPError 读取响应体并解析 error.message；Body 截断到 4KB 供错误卡显示。
+func parseHTTPError(resp *http.Response) *HTTPError {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	text := strings.TrimSpace(string(raw))
 	message := text
@@ -380,7 +548,11 @@ func responseError(resp *http.Response) error {
 	if message == "" {
 		message = resp.Status
 	}
-	return fmt.Errorf("%s: %s", resp.Status, message)
+	body := text
+	if runes := []rune(body); len(runes) > 4096 {
+		body = string(runes[:4096]) + "…"
+	}
+	return &HTTPError{StatusCode: resp.StatusCode, Status: resp.Status, Body: body, Message: message}
 }
 
 // readOnce 解析非流式响应。
@@ -399,6 +571,10 @@ func readOnce(body io.Reader, protocol string) (Turn, error) {
 				Name     string          `json:"name"`
 				Input    json.RawMessage `json:"input"`
 			} `json:"content"`
+			Usage struct {
+				InputTokens  int `json:"input_tokens"`
+				OutputTokens int `json:"output_tokens"`
+			} `json:"usage"`
 			Error *struct {
 				Message string `json:"message"`
 			} `json:"error"`
@@ -427,6 +603,11 @@ func readOnce(body io.Reader, protocol string) (Turn, error) {
 		}
 		turn.Text = text.String()
 		turn.Reasoning = thinking.String()
+		turn.Usage = TokenUsage{
+			PromptTokens:     chunk.Usage.InputTokens,
+			CompletionTokens: chunk.Usage.OutputTokens,
+			TotalTokens:      chunk.Usage.InputTokens + chunk.Usage.OutputTokens,
+		}.normalize()
 		// 协议字段之外，正文里也可能内联 <think…>…</think…>。
 		turn.Text, turn.Reasoning = splitInlineThink(turn.Text, turn.Reasoning)
 		return turn, nil
@@ -448,6 +629,11 @@ func readOnce(body io.Reader, protocol string) (Turn, error) {
 			} `json:"message"`
 			Text string `json:"text"`
 		} `json:"choices"`
+		Usage *struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+			TotalTokens      int `json:"total_tokens"`
+		} `json:"usage"`
 		Error *struct {
 			Message string `json:"message"`
 		} `json:"error"`
@@ -470,6 +656,13 @@ func readOnce(body io.Reader, protocol string) (Turn, error) {
 	turn.Reasoning = rawText(choice.Message.ReasoningContent)
 	if turn.Reasoning == "" {
 		turn.Reasoning = rawText(choice.Message.Reasoning)
+	}
+	if chunk.Usage != nil {
+		turn.Usage = TokenUsage{
+			PromptTokens:     chunk.Usage.PromptTokens,
+			CompletionTokens: chunk.Usage.CompletionTokens,
+			TotalTokens:      chunk.Usage.TotalTokens,
+		}.normalize()
 	}
 	// 协议字段之外，正文里也可能内联 <think…>…</think…>。
 	turn.Text, turn.Reasoning = splitInlineThink(turn.Text, turn.Reasoning)
@@ -560,6 +753,7 @@ type streamState struct {
 	think   inlineThink
 	order   []int
 	byIndex map[int]*flowCall
+	usage   TokenUsage
 }
 
 // flowCall 是一个正在累积的工具调用。
@@ -617,7 +811,7 @@ func (s *streamState) slot(index int) *flowCall {
 // turn 汇总成一次完整回复；参数为空的调用补 {}，避免下游把空串当坏 JSON。
 func (s *streamState) turn() Turn {
 	restText, restThink := s.think.Finish()
-	out := Turn{Text: s.text.String() + restText, Reasoning: s.reason.String() + restThink}
+	out := Turn{Text: s.text.String() + restText, Reasoning: s.reason.String() + restThink, Usage: s.usage.normalize()}
 	sort.Ints(s.order)
 	for _, index := range s.order {
 		call := s.byIndex[index]
@@ -630,6 +824,11 @@ func (s *streamState) turn() Turn {
 	return out
 }
 
+// setUsage 记录流式里拿到的用量（合并：message_start 给输入，message_delta 给输出）。
+func (s *streamState) setUsage(usage TokenUsage) {
+	s.usage.merge(usage)
+}
+
 // handleStreamEvent 处理一个 SSE 事件。
 func handleStreamEvent(payload, event string, state *streamState) error {
 	payload = strings.TrimSpace(payload)
@@ -639,13 +838,17 @@ func handleStreamEvent(payload, event string, state *streamState) error {
 	if payload == "[DONE]" {
 		return errStreamDone
 	}
-	if state.protocol == core.AIProtocolAnthropic {
+	switch state.protocol {
+	case core.AIProtocolAnthropic:
 		return handleAnthropicEvent(payload, state)
+	case core.AIProtocolOpenAIResponses:
+		return handleResponsesEvent(payload, event, state)
+	default:
+		return handleOpenAIEvent(payload, state)
 	}
-	return handleOpenAIEvent(payload, state)
 }
 
-// handleAnthropicEvent 处理 content_block_start / content_block_delta。
+// handleAnthropicEvent 处理 content_block_start / content_block_delta / message_delta。
 func handleAnthropicEvent(payload string, state *streamState) error {
 	var chunk struct {
 		Type         string `json:"type"`
@@ -661,6 +864,16 @@ func handleAnthropicEvent(payload string, state *streamState) error {
 			Thinking    string `json:"thinking"`
 			PartialJSON string `json:"partial_json"`
 		} `json:"delta"`
+		Message struct {
+			Usage struct {
+				InputTokens  int `json:"input_tokens"`
+				OutputTokens int `json:"output_tokens"`
+			} `json:"usage"`
+		} `json:"message"`
+		Usage *struct {
+			InputTokens  int `json:"input_tokens"`
+			OutputTokens int `json:"output_tokens"`
+		} `json:"usage"`
 		Error *struct {
 			Message string `json:"message"`
 		} `json:"error"`
@@ -672,6 +885,11 @@ func handleAnthropicEvent(payload string, state *streamState) error {
 		return fmt.Errorf("%s", chunk.Error.Message)
 	}
 	switch chunk.Type {
+	case "message_start":
+		state.setUsage(TokenUsage{
+			PromptTokens:     chunk.Message.Usage.InputTokens,
+			CompletionTokens: chunk.Message.Usage.OutputTokens,
+		})
 	case "content_block_start":
 		if chunk.ContentBlock.Type == "tool_use" {
 			slot := state.slot(chunk.Index)
@@ -692,6 +910,13 @@ func handleAnthropicEvent(payload string, state *streamState) error {
 		default:
 			// 老版本没有 delta.type，正文直接在 delta.text 里。
 			state.addText(chunk.Delta.Text)
+		}
+	case "message_delta":
+		if chunk.Usage != nil {
+			state.setUsage(TokenUsage{
+				PromptTokens:     chunk.Usage.InputTokens,
+				CompletionTokens: chunk.Usage.OutputTokens,
+			})
 		}
 	}
 	return nil
@@ -718,6 +943,11 @@ func handleOpenAIEvent(payload string, state *streamState) error {
 				} `json:"tool_calls"`
 			} `json:"delta"`
 		} `json:"choices"`
+		Usage *struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+			TotalTokens      int `json:"total_tokens"`
+		} `json:"usage"`
 		Error *struct {
 			Message string `json:"message"`
 		} `json:"error"`
@@ -728,6 +958,13 @@ func handleOpenAIEvent(payload string, state *streamState) error {
 	}
 	if chunk.Error != nil && chunk.Error.Message != "" {
 		return fmt.Errorf("%s", chunk.Error.Message)
+	}
+	if chunk.Usage != nil {
+		state.setUsage(TokenUsage{
+			PromptTokens:     chunk.Usage.PromptTokens,
+			CompletionTokens: chunk.Usage.CompletionTokens,
+			TotalTokens:      chunk.Usage.TotalTokens,
+		})
 	}
 	if len(chunk.Choices) == 0 {
 		return nil

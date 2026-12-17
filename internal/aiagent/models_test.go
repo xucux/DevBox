@@ -99,13 +99,14 @@ func TestListModelsAnthropic(t *testing.T) {
 	}
 }
 
-// custom 协议直接拒绝：自建网关的模型清单格式千差万别，猜错只会更难解释。
-func TestListModelsCustomRejected(t *testing.T) {
+// 旧的 custom 值已归一为 OpenAI Chat Completions，三种协议都允许拉取模型；
+// 只有 Base URL 为空时才直接报错。
+func TestListModelsRequiresBaseURL(t *testing.T) {
 	_, err := ListModels(context.Background(), nil, core.AIProvider{
-		Type: core.AIProtocolCustom, BaseURL: "https://x",
+		Type: core.AIProtocolCustom, BaseURL: "",
 	}, "k")
-	if err == nil || !strings.Contains(err.Error(), "不支持") {
-		t.Fatalf("custom 应被拒绝，实际 %v", err)
+	if err == nil || !strings.Contains(err.Error(), "Base URL") {
+		t.Fatalf("空 Base URL 应被拒绝，实际 %v", err)
 	}
 }
 

@@ -39,12 +39,11 @@ func TestChatOpenAINonStream(t *testing.T) {
 	defer server.Close()
 
 	got, err := Chat(context.Background(), server.Client(), ChatRequest{
-		Provider:    openaiProvider(server.URL),
-		APIKey:      "sk-1",
-		Model:       "m1",
-		Messages:    []ChatMessage{{Role: "user", Content: "hi"}},
-		Temperature: 0.7,
-		Stream:      false,
+		Provider: openaiProvider(server.URL),
+		APIKey:   "sk-1",
+		Model:    "m1",
+		Messages: []ChatMessage{{Role: "user", Content: "hi"}},
+		Stream:   false,
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -60,6 +59,9 @@ func TestChatOpenAINonStream(t *testing.T) {
 	}
 	if gotBody["model"] != "m1" || gotBody["stream"] != false || gotBody["top_p"] != 0.9 {
 		t.Fatalf("请求体不对: %+v", gotBody)
+	}
+	if _, ok := gotBody["temperature"]; ok {
+		t.Fatalf("请求体不该再携带 temperature: %+v", gotBody)
 	}
 }
 

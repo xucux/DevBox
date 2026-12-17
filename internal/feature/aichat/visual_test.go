@@ -201,8 +201,10 @@ func TestRenderAIChatPages(t *testing.T) {
 	if err := session.Wait(200 * time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
-	if !session.HasText("机器人详情") || !session.HasText("什么时候回复") {
-		t.Fatal("机器人页未渲染")
+	for _, text := range []string{"基本信息", "本地试聊", "保存"} {
+		if !session.HasText(text) {
+			t.Fatalf("机器人页缺少：%s", text)
+		}
 	}
 	if img, err := session.Image(); err == nil {
 		if file, err := os.Create(filepath.Join(dir, "aichat-bots.png")); err == nil {

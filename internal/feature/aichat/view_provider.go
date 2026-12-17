@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -79,17 +80,17 @@ func (f *Feature) providerRow(row ui.ListRow) {
 	if cfg == nil || row.Index < 0 || row.Index >= len(cfg.AIChat.Providers) {
 		return
 	}
-	p := cfg.AIChat.Providers[row.Index]
-	theme := row.C.Theme()
-	row.Element.PadX(10).PadY(8).Gap(8).Items(ui.Center)
-	if p.ID == f.selID {
-		row.Element.Background(theme.Secondary)
-	}
-	row.Element.Children(func() {
-		ui.Column(row.C).Grow(1).Gap(2).Children(func() {
-			ui.Text(row.C, p.Name).FontSize(12).Bold().Ellipsis()
-			ui.Text(row.C, p.Type+" · "+shortURL(p.BaseURL)).FontSize(10).Muted().Ellipsis()
-		})
+		p := cfg.AIChat.Providers[row.Index]
+		theme := row.C.Theme()
+		row.Element.PadX(10).PadY(8).Gap(8).Items(ui.Center)
+		if p.ID == f.selID {
+			row.Element.Background(theme.Secondary)
+		}
+		row.Element.Children(func() {
+			ui.Column(row.C).Grow(1).Gap(2).Children(func() {
+				ui.Text(row.C, p.Name).FontSize(12).Bold().Ellipsis()
+				ui.Text(row.C, protocolLabel(p.Type)+" · "+shortURL(p.BaseURL)).FontSize(10).Muted().Ellipsis()
+			})
 		if !p.Enabled {
 			ui.Badge(row.C, i18n.T("aichat.provider.disabled"))
 		} else if f.keyChecked[p.ID] && !f.keyState[p.ID] {
@@ -142,16 +143,10 @@ func (f *Feature) providerDetail(c ui.C) {
 				ui.Text(c, i18n.T("aichat.provider.slugHint")).FontSize(10).Muted()
 
 				ui.Text(c, i18n.T("aichat.provider.type")).FontSize(11).Muted()
-				types := []string{core.AIProtocolOpenAI, core.AIProtocolAnthropic, core.AIProtocolCustom}
-				ui.Choice(c, &f.form.Type, types, func(t string) string {
-					switch t {
-					case core.AIProtocolOpenAI:
-						return "OpenAI"
-					case core.AIProtocolAnthropic:
-						return "Anthropic"
-					}
-					return i18n.T("aichat.provider.type.custom")
-				}).FillWidth()
+				f.protocolChooser(c)
+				if preview := protocolEndpointPreview(f.form.Type, f.form.BaseURL, f.form.RawURL); preview != "" {
+					ui.Text(c, i18n.Tf("aichat.provider.endpointPreview", "url", preview)).FontSize(10).Muted().Ellipsis()
+				}
 
 				ui.Text(c, i18n.T("aichat.provider.baseURL")).FontSize(11).Muted()
 				ui.TextField(c, &f.form.BaseURL, i18n.T("aichat.provider.baseURL"), i18n.T("aichat.provider.baseURLHint"))
@@ -225,14 +220,9 @@ func (f *Feature) modelSection(c ui.C) {
 		ui.Text(c, i18n.T("aichat.provider.models")).FontSize(12).Bold()
 		ui.Text(c, fmt.Sprintf("%d", len(f.form.Models))).FontSize(10).Muted()
 		ui.Spacer(c).Grow(1)
-		// 拉取只对 OpenAI / Anthropic 两族开放：custom 网关的模型清单格式千差万别。
-		fetchable := f.form.Type == core.AIProtocolOpenAI || f.form.Type == core.AIProtocolAnthropic
+		// 三种协议都走 GET /models，统一开放拉取。
 		fetchLabel := i18n.T("aichat.provider.fetchModels")
-		fetch := ui.Button(c, fetchLabel).Outline().Small().Loading(f.remoteBusy).Disabled(!fetchable)
-		if !fetchable {
-			fetch = fetch.Tooltip(i18n.T("aichat.provider.fetchCustom"))
-		}
-		if fetch.Clicked() {
+		if ui.Button(c, fetchLabel).Outline().Small().Loading(f.remoteBusy).Clicked() {
 			f.fetchModels()
 		}
 		if ui.Button(c, i18n.T("aichat.provider.addModel")).Small().Clicked() {
@@ -255,7 +245,12 @@ func (f *Feature) modelSection(c ui.C) {
 		row.Element.PadX(8).PadY(6).Gap(8).Items(ui.Center)
 		row.Element.Children(func() {
 			ui.Column(row.C).Grow(1).Gap(2).Children(func() {
-				ui.Text(row.C, chooseName(m.Name, m.ID)).FontSize(12).Ellipsis()
+				ui.Row(row.C).Gap(6).Items(ui.Center).Children(func() {
+					ui.Text(row.C, chooseName(m.Name, m.ID)).FontSize(12).Ellipsis()
+					if badge := thinkingBadge(m, i18n); badge != "" {
+						ui.Badge(row.C, badge).Secondary()
+					}
+				})
 				ui.Text(row.C, modelMeta(m)).FontSize(10).Muted().Ellipsis()
 			})
 			if ui.Button(row.C, i18n.T("aichat.provider.editModel")).Ghost().Small().Clicked() {
@@ -359,7 +354,7 @@ func (f *Feature) addProvider() {
 		ID:        newID("p"),
 		Slug:      slug,
 		Name:      f.deps.I18n.T("aichat.provider.newName"),
-		Type:      core.AIProtocolCustom,
+		Type:      core.AIProtocolOpenAIChat,
 		KeyRef:    slug,
 		Enabled:   true,
 		SortOrder: len(cfg.AIChat.Providers),
@@ -549,12 +544,13 @@ func (f *Feature) openModelDialog(idx int) {
 	if idx >= 0 && idx < len(f.form.Models) {
 		m := f.form.Models[idx]
 		f.modelForm = modelForm{
-			ID:          m.ID,
-			Name:        m.Name,
-			Context:     intText(m.ContextMax),
-			Output:      intText(m.OutputMax),
-			Stream:      m.Stream,
-			Temperature: floatText(m.Temperature),
+			ID:           m.ID,
+			Name:         m.Name,
+			Context:      intText(m.ContextMax),
+			Output:       intText(m.OutputMax),
+			Stream:       m.Stream,
+			ThinkingJSON: thinkingJSONText(m.Thinking),
+			ThinkingErr:  "",
 		}
 		return
 	}
@@ -579,13 +575,20 @@ func (f *Feature) commitModel() {
 		f.failText(f.deps.I18n.T("aichat.model.idRequired"))
 		return
 	}
+	thinking, err := parseThinkingJSON(form.ThinkingJSON)
+	if err != nil {
+		f.modelForm.ThinkingErr = f.deps.I18n.Tf("aichat.model.thinking.invalid", "err", err.Error())
+		f.invalidate()
+		return
+	}
+	f.modelForm.ThinkingErr = ""
 	model := core.AIModel{
-		ID:          id,
-		Name:        strings.TrimSpace(form.Name),
-		ContextMax:  parsePositive(form.Context),
-		OutputMax:   parsePositive(form.Output),
-		Stream:      form.Stream,
-		Temperature: parseTemperature(form.Temperature),
+		ID:         id,
+		Name:       strings.TrimSpace(form.Name),
+		ContextMax: parsePositive(form.Context),
+		OutputMax:  parsePositive(form.Output),
+		Stream:     form.Stream,
+		Thinking:   thinking,
 	}
 	if f.modelEdit && f.modelIndex >= 0 && f.modelIndex < len(f.form.Models) {
 		for i, existing := range f.form.Models {
@@ -645,6 +648,83 @@ func (f *Feature) deleteProvider(id string) {
 	f.invalidate()
 }
 
+// protocolChooser 是三张单选卡片：OpenAI Chat / OpenAI Responses / Anthropic Messages。
+func (f *Feature) protocolChooser(c ui.C) {
+	i18n := f.deps.I18n
+	theme := c.Theme()
+	types := []string{core.AIProtocolOpenAIChat, core.AIProtocolOpenAIResponses, core.AIProtocolAnthropic}
+	ui.Row(c).FillWidth().Gap(8).Items(ui.Start).Children(func() {
+		for i, typ := range types {
+			cc := c.KeyInt(3100 + i)
+			active := f.form.Type == typ
+			card := ui.Column(cc).Grow(1).Gap(3).Pad(9).Radius(9).Background(theme.Card).
+				Border(1, theme.Border).
+				Hit(ui.ID(cc), protocolLabel(typ)).
+				Hover(ui.Look{}.Background(theme.Hover))
+			if active {
+				card = card.Border(1, theme.Primary).Background(theme.Secondary)
+			}
+			if card.Clicked() {
+				f.form.Type = typ
+				f.invalidate()
+			}
+			card.Children(func() {
+				ui.Text(cc, i18n.T("aichat.provider.protocol."+typ+".name")).FontSize(11).Bold().Ellipsis()
+				ui.Text(cc, typ).FontSize(9).Muted().Mono().Ellipsis()
+				ui.Wrap(cc, i18n.T("aichat.provider.protocol."+typ+".desc")).FontSize(9).Muted()
+			})
+		}
+	})
+}
+
+// protocolEndpointPreview 返回当前协议与 Base URL 拼出来的请求地址（只用于界面提示）。
+func protocolEndpointPreview(protocol, baseURL string, raw bool) string {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if base == "" {
+		return ""
+	}
+	path := "/chat/completions"
+	switch protocol {
+	case core.AIProtocolAnthropic:
+		path = "/messages"
+	case core.AIProtocolOpenAIResponses:
+		path = "/responses"
+	}
+	if strings.HasSuffix(base, path) {
+		return base
+	}
+	for _, suffix := range []string{"/chat/completions", "/messages", "/responses"} {
+		if strings.HasSuffix(base, suffix) {
+			base = strings.TrimSuffix(base, suffix)
+			break
+		}
+	}
+	if !raw && !strings.HasSuffix(base, "/v1") {
+		base += "/v1"
+	}
+	return base + path
+}
+
+// thinkingBadge 返回模型行上的思考徽标文案；未配置返回空串。
+func thinkingBadge(m core.AIModel, i18n *kit.I18n) string {
+	t := m.Thinking
+	if t == nil {
+		return ""
+	}
+	switch t.Type {
+	case "enabled":
+		label := i18n.T("aichat.provider.thinking.enabled")
+		if t.Effort != "" {
+			label += " " + t.Effort
+		}
+		return label
+	case "unsupported":
+		return i18n.T("aichat.provider.thinking.unsupported")
+	default:
+		return i18n.T("aichat.provider.thinking.disabled")
+	}
+}
+
 // modelMeta 是模型行的副标题。
 func modelMeta(m core.AIModel) string {
 	parts := []string{m.ID}
@@ -699,13 +779,6 @@ func intText(v int) string {
 	return strconv.Itoa(v)
 }
 
-func floatText(v float64) string {
-	if v <= 0 {
-		return ""
-	}
-	return strconv.FormatFloat(v, 'f', -1, 64)
-}
-
 func parsePositive(raw string) int {
 	v, err := strconv.Atoi(strings.TrimSpace(raw))
 	if err != nil || v < 0 {
@@ -714,10 +787,54 @@ func parsePositive(raw string) int {
 	return v
 }
 
-func parseTemperature(raw string) float64 {
-	v, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
-	if err != nil || v < 0 || v > 2 {
-		return 0
+// thinkingJSONText 把模型思考配置转成弹窗里的 JSON 文本（紧凑单行，避免文本框初始滚动）；nil 返回空串。
+func thinkingJSONText(t *core.ModelThinking) string {
+	if t == nil {
+		return ""
 	}
-	return v
+	raw, err := json.Marshal(t)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+// parseThinkingJSON 解析并校验模型弹窗的思考配置 JSON；空文本表示未声明（nil）。
+func parseThinkingJSON(text string) (*core.ModelThinking, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil, nil
+	}
+	decoder := json.NewDecoder(strings.NewReader(text))
+	decoder.DisallowUnknownFields()
+	var t core.ModelThinking
+	if err := decoder.Decode(&t); err != nil {
+		return nil, fmt.Errorf("JSON 解析失败：%v", err)
+	}
+	// 拒绝对象后面还跟着多余内容（如多打了括号）。
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return nil, fmt.Errorf("JSON 解析失败：对象后面还有多余内容")
+	}
+	rawType := strings.ToLower(strings.TrimSpace(t.Type))
+	switch rawType {
+	case "enabled", "disabled", "unsupported":
+		t.Type = rawType
+	default:
+		return nil, fmt.Errorf("type 只能是 enabled / disabled / unsupported")
+	}
+	summary := strings.ToLower(strings.TrimSpace(t.Summary))
+	switch summary {
+	case "", "auto", "concise", "detailed", "none":
+		t.Summary = summary
+	default:
+		return nil, fmt.Errorf("summary 只能是 auto / concise / detailed / none")
+	}
+	if t.BudgetTokens > 0 && t.BudgetTokens < 1024 {
+		t.BudgetTokens = 1024
+	}
+	if t.BudgetTokens < 0 {
+		t.BudgetTokens = 0
+	}
+	return t.WithDefaults(), nil
 }

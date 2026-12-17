@@ -1,0 +1,2098 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DevBox · AI 聊天区域优化与供应商协议 / 思考配置设计</title>
+<style>
+  /* ============ 主题令牌（对齐 internal/kit/theme.go 的 deepseek 配色） ============ */
+  :root,
+  html[data-theme="dark"] {
+    --bg: #070A12;
+    --page: #101623;
+    --card: #1A2233;
+    --card-2: #212B3F;
+    --hover: #283349;
+    --border: #34405A;
+    --border-soft: #253047;
+    --fg: #ECEEF2;
+    --muted: #8A93A0;
+    --faint: #5E6A7C;
+    --accent: #4A67F4;
+    --accent-bright: #6C83FF;
+    --accent-weak: rgba(91, 118, 255, .16);
+    --accent-line: rgba(91, 118, 255, .48);
+    --danger: #F87171;
+    --danger-line: rgba(248, 113, 113, .42);
+    --danger-bg: rgba(248, 113, 113, .10);
+    --success: #4ADE80;
+    --success-weak: rgba(74, 222, 128, .12);
+    --warning: #FBBF24;
+    --warning-weak: rgba(251, 191, 36, .12);
+    --warning-line: rgba(251, 191, 36, .38);
+    --shadow: 0 26px 64px rgba(0, 0, 0, .5);
+    --shadow-sm: 0 8px 22px rgba(0, 0, 0, .35);
+    --glow-1: rgba(74, 103, 244, .18);
+    --glow-2: rgba(108, 131, 255, .06);
+    --mono: "Cascadia Mono", "JetBrains Mono", Consolas, "SFMono-Regular", monospace;
+  }
+
+  html[data-theme="light"] {
+    --bg: #E5E9F6;
+    --page: #F3F5FC;
+    --card: #FBFCFE;
+    --card-2: #EDF1FA;
+    --hover: #DCE2F1;
+    --border: #C4CEE4;
+    --border-soft: #DDE3F2;
+    --fg: #14171C;
+    --muted: #5B6470;
+    --faint: #8A93A0;
+    --accent: #4A67F4;
+    --accent-bright: #3D59E0;
+    --accent-weak: rgba(74, 103, 244, .10);
+    --accent-line: rgba(74, 103, 244, .45);
+    --danger: #D5433A;
+    --danger-line: rgba(213, 67, 58, .40);
+    --danger-bg: rgba(213, 67, 58, .07);
+    --success: #15803D;
+    --success-weak: rgba(21, 128, 61, .10);
+    --warning: #B45309;
+    --warning-weak: rgba(180, 83, 9, .10);
+    --warning-line: rgba(180, 83, 9, .32);
+    --shadow: 0 22px 54px rgba(29, 41, 80, .18);
+    --shadow-sm: 0 6px 18px rgba(29, 41, 80, .12);
+    --glow-1: rgba(74, 103, 244, .12);
+    --glow-2: rgba(74, 103, 244, .04);
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    color: var(--fg);
+    font-size: 14px;
+    line-height: 1.6;
+    background:
+      radial-gradient(1100px 520px at 12% -8%, var(--glow-1), transparent 55%),
+      radial-gradient(900px 460px at 92% 4%, var(--glow-2), transparent 55%),
+      var(--bg);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .ic { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .ic.sm { width: 12px; height: 12px; }
+  .ic.xs { width: 10px; height: 10px; }
+  .mono { font-family: var(--mono); }
+
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 36px 28px 90px; }
+
+  /* ============ Hero ============ */
+  .hero { display: flex; justify-content: space-between; align-items: flex-start; gap: 28px; padding-bottom: 26px; border-bottom: 1px solid var(--border-soft); }
+  .eyebrow { margin: 0 0 10px; font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--accent-bright); }
+  h1 { margin: 0 0 12px; font-size: 32px; line-height: 1.22; letter-spacing: -.02em; }
+  .lede { margin: 0; max-width: 760px; color: var(--muted); font-size: 13.5px; line-height: 1.75; }
+  .hero-pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--card); color: var(--muted); font-size: 11px; white-space: nowrap; }
+  .pill.accent { color: var(--accent-bright); border-color: var(--accent-line); background: var(--accent-weak); }
+  .pill.warn { color: var(--warning); border-color: var(--warning-weak); background: var(--warning-weak); }
+  .hero-side { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; flex: none; }
+  .theme-btn { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 14px; border-radius: 9px; border: 1px solid var(--border); background: var(--card); color: var(--fg); font-size: 12px; cursor: pointer; font-family: inherit; }
+  .theme-btn:hover { border-color: var(--accent-line); color: var(--accent-bright); }
+  .hero-meta { text-align: right; font-size: 10.5px; color: var(--faint); line-height: 1.7; }
+
+  /* ============ Sections ============ */
+  section { margin-top: 46px; }
+  .sec-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
+  .sec-num { font-family: var(--mono); font-size: 10.5px; font-weight: 700; letter-spacing: .04em; color: var(--accent-bright); background: var(--accent-weak); border: 1px solid var(--accent-line); border-radius: 999px; padding: 2px 9px; }
+  .sec-head h2 { margin: 0; font-size: 19px; letter-spacing: -.01em; }
+  .sec-desc { margin: 0 0 16px; max-width: 940px; color: var(--muted); font-size: 12.5px; line-height: 1.75; }
+  .sec-desc code, p code, li code, td code { font-family: var(--mono); font-size: 10.5px; background: var(--card-2); border: 1px solid var(--border-soft); border-radius: 4px; padding: 1px 5px; }
+
+  .hint-line { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 12px; font-size: 11px; color: var(--muted); }
+  .hint-line::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent-bright); box-shadow: 0 0 0 3px var(--accent-weak); }
+
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .note-card { background: var(--card); border: 1px solid var(--border-soft); border-radius: 12px; padding: 12px 14px; }
+  .note-card h4 { margin: 0 0 4px; font-size: 12.5px; display: flex; align-items: center; gap: 6px; }
+  .note-card p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
+  .note-card p + p { margin-top: 4px; }
+  .note-card.dashed { border-style: dashed; background: transparent; }
+  .tag { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 5px; font-size: 9.5px; font-weight: 600; letter-spacing: .02em; flex: none; }
+  .tag.blue { color: var(--accent-bright); background: var(--accent-weak); }
+  .tag.red { color: var(--danger); background: var(--danger-bg); }
+  .tag.green { color: var(--success); background: var(--success-weak); }
+  .tag.amber { color: var(--warning); background: var(--warning-weak); }
+  .tag.gray { color: var(--muted); background: var(--card-2); }
+
+  /* ============ App frame ============ */
+  .app-frame { background: var(--page); border: 1px solid var(--border); border-radius: 16px; overflow: hidden; box-shadow: var(--shadow); }
+  .app-tabs { display: flex; align-items: stretch; gap: 2px; height: 40px; padding: 0 16px; background: var(--card); border-bottom: 1px solid var(--border-soft); font-size: 12px; overflow-x: auto; }
+  .app-tab { display: flex; align-items: center; padding: 0 14px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
+  .app-tab.active { color: var(--fg); font-weight: 600; border-bottom-color: var(--accent-bright); }
+  .app-body { display: flex; min-height: 760px; }
+  .app-body.provider { min-height: 720px; }
+
+  /* ---- sessions ---- */
+  .sessions { width: 226px; flex: none; border-right: 1px solid var(--border-soft); display: flex; flex-direction: column; min-height: 0; background: var(--page); }
+  .sess-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 10px 8px 12px; }
+  .sess-head .lbl { font-size: 12px; font-weight: 700; }
+  .sess-count { margin-left: 4px; font-size: 10px; font-weight: 500; color: var(--faint); }
+  .btn-new { display: inline-flex; align-items: center; gap: 3px; height: 26px; padding: 0 9px; border-radius: 8px; border: none; background: var(--accent); color: #fff; font-size: 11px; font-weight: 600; cursor: pointer; font-family: inherit; }
+  .btn-new:hover { background: var(--accent-bright); }
+  .sess-list { padding: 4px 6px 10px; display: flex; flex-direction: column; gap: 2px; }
+  .sess-item { position: relative; padding: 9px 34px 9px 11px; border-radius: 8px; cursor: default; }
+  .sess-item:hover { background: var(--hover); }
+  .sess-item.active { background: var(--accent-weak); }
+  .sess-item.active::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 2px; border-radius: 2px; background: var(--accent-bright); }
+  .sess-title { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sess-meta { margin-top: 2px; font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sess-del { position: absolute; right: 7px; top: 9px; width: 22px; height: 22px; border-radius: 6px; border: none; background: transparent; color: var(--muted); display: flex; align-items: center; justify-content: center; opacity: 0; cursor: pointer; }
+  .sess-item:hover .sess-del { opacity: 1; }
+  .sess-del:hover { color: var(--danger); background: var(--danger-bg); }
+
+  /* ---- chat main ---- */
+  .chat-main { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .chat-head { flex: none; height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 18px; border-bottom: 1px solid var(--border-soft); }
+  .chat-title { font-size: 13.5px; font-weight: 700; line-height: 1.35; }
+  .chat-sub { margin-top: 2px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 10.5px; color: var(--muted); }
+  .status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--success); box-shadow: 0 0 0 3px var(--success-weak); flex: none; }
+  .proto-tag { font-family: var(--mono); font-size: 9.5px; line-height: 1.4; padding: 1px 6px; border-radius: 5px; border: 1px solid var(--border-soft); background: var(--card); color: var(--muted); }
+  .token-box { flex: none; text-align: right; }
+  .token-box .lbl { display: block; font-size: 9.5px; color: var(--muted); line-height: 1.4; }
+  .token-box b { font-size: 16px; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+
+  .msgs { flex: 1; display: flex; flex-direction: column; gap: 14px; padding: 16px 18px 10px; }
+  .msg { display: flex; flex-direction: column; gap: 6px; max-width: 82%; }
+  .msg.user { align-self: flex-end; align-items: flex-end; }
+  .msg.assistant { align-self: flex-start; align-items: flex-start; width: 82%; max-width: 82%; }
+  .bubble { position: relative; max-width: 100%; padding: 8px 12px; border-radius: 12px; font-size: 12.5px; line-height: 1.68; word-break: break-word; }
+  .msg.user .bubble { background: var(--accent); color: #fff; border-bottom-right-radius: 4px; }
+  .msg.assistant .bubble { background: var(--card); border: 1px solid var(--border-soft); border-bottom-left-radius: 4px; }
+  .bubble.has-menu { padding-right: 30px; }
+  .bubble p { margin: 0; }
+  .bubble p + p { margin-top: 6px; }
+
+  .msg-more { position: absolute; right: 4px; bottom: 4px; width: 22px; height: 22px; border-radius: 6px; border: none; background: transparent; color: var(--faint); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; opacity: .75; }
+  .msg-more:hover { background: var(--hover); color: var(--fg); opacity: 1; }
+  .msg-menu { position: absolute; right: 4px; bottom: 28px; z-index: 5; min-width: 112px; padding: 4px; border-radius: 9px; border: 1px solid var(--border); background: var(--card); box-shadow: var(--shadow-sm); display: none; flex-direction: column; gap: 1px; }
+  .msg-menu.open { display: flex; }
+  .msg-menu button { display: flex; align-items: center; gap: 7px; height: 27px; padding: 0 8px; border: none; border-radius: 6px; background: transparent; color: var(--fg); font-size: 11px; font-family: inherit; cursor: pointer; text-align: left; }
+  .msg-menu button:hover { background: var(--hover); }
+  .msg-menu button.danger { color: var(--danger); }
+
+  .think-block { width: auto; min-width: 220px; max-width: min(620px, 100%); }
+  .think-toggle { display: flex; align-items: center; gap: 6px; width: auto; max-width: 100%; padding: 5px 9px; border-radius: 8px; border: 1px solid var(--border-soft); background: var(--card); color: var(--muted); font-size: 10.5px; line-height: 1.45; cursor: pointer; text-align: left; font-family: inherit; }
+  .think-toggle:hover { border-color: var(--border); color: var(--fg); }
+  .think-toggle .chev { transition: transform .15s ease; color: var(--muted); }
+  .think-block.open .think-toggle .chev { transform: rotate(90deg); }
+  .think-toggle .brain { color: var(--accent-bright); }
+  .think-label { font-weight: 600; flex: none; }
+  .think-preview { flex: 1; min-width: 0; max-width: 440px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .85; }
+  .think-body { display: none; margin-top: 6px; padding: 9px 11px; border: 1px dashed var(--border); border-radius: 8px; background: var(--card-2); color: var(--muted); font-size: 11.5px; line-height: 1.72; white-space: pre-wrap; max-height: 150px; overflow: auto; }
+  .think-block.open .think-body { display: block; }
+
+  .tool-card { display: flex; flex-direction: column; gap: 5px; width: 100%; max-width: 540px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border-soft); background: var(--card-2); }
+  .tool-head { display: flex; align-items: center; gap: 6px; font-size: 11px; line-height: 1.4; }
+  .tool-head .ic { color: var(--accent-bright); }
+  .tool-name { font-weight: 600; }
+  .tool-server { font-size: 10px; color: var(--muted); }
+  .tool-status { margin-left: auto; color: var(--success); font-size: 10px; font-variant-numeric: tabular-nums; }
+  .tool-args { font-family: var(--mono); font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tool-out { font-family: var(--mono); font-size: 10.5px; color: var(--muted); line-height: 1.55; }
+
+  .usage { display: flex; align-items: center; gap: 5px; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; line-height: 1.4; }
+  .usage .model { color: var(--faint); }
+
+  .err-card { position: relative; width: 100%; max-width: 560px; padding: 9px 12px; border-radius: 12px; border: 1px solid var(--danger-line); background: var(--danger-bg); color: var(--danger); }
+  .err-head { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; font-size: 11.5px; font-weight: 600; line-height: 1.4; }
+  .err-code { font-family: var(--mono); font-size: 10px; line-height: 1.5; padding: 1px 6px; border-radius: 5px; border: 1px solid var(--danger-line); background: var(--card); }
+  .err-pre { margin: 0; font-family: var(--mono); font-size: 10.5px; line-height: 1.62; white-space: pre-wrap; word-break: break-word; max-height: 110px; overflow: auto; opacity: .92; }
+  .err-card .msg-more { color: var(--danger); opacity: .7; bottom: 6px; }
+  .err-card .msg-more:hover { background: var(--danger-bg); color: var(--danger); }
+
+  /* ---- composer ---- */
+  .composer { position: relative; flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 12px; border-top: 1px solid var(--border-soft); background: var(--card); }
+  .composer-tools { display: flex; align-items: center; gap: 6px; }
+  .model-trigger { display: inline-flex; align-items: center; gap: 6px; height: 30px; max-width: 250px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--page); color: var(--fg); font-size: 12px; cursor: pointer; font-family: inherit; }
+  .model-trigger:hover { border-color: var(--accent-line); }
+  .model-trigger .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+  .model-trigger .ic { color: var(--muted); }
+  .tool-select { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 8px; border: none; border-radius: 8px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; font-family: inherit; white-space: nowrap; }
+  .tool-select:hover { background: var(--hover); color: var(--fg); }
+  .tool-select.strong { color: var(--fg); font-weight: 500; }
+  .icon-btn { width: 30px; height: 30px; border: none; border-radius: 8px; background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: none; }
+  .icon-btn:hover { background: var(--hover); color: var(--fg); }
+  .spacer { flex: 1; }
+  .composer-row { display: flex; align-items: flex-end; gap: 8px; }
+  .input-box { flex: 1; min-height: 58px; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--border); background: var(--page); color: var(--faint); font-size: 12.5px; line-height: 1.6; }
+  .input-box .caret { display: inline-block; width: 1px; height: 14px; background: var(--accent-bright); vertical-align: -2px; animation: blink 1.1s steps(1) infinite; margin-left: 2px; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .send-btn { flex: none; height: 38px; padding: 0 15px; display: inline-flex; align-items: center; gap: 6px; border: none; border-radius: 10px; background: var(--accent); color: #fff; font-size: 12.5px; font-weight: 600; cursor: pointer; font-family: inherit; }
+  .send-btn:hover { background: var(--accent-bright); }
+  .send-btn.stop { background: var(--danger-bg); color: var(--danger); border: 1px solid var(--danger-line); }
+
+  /* ---- picker ---- */
+  .picker { width: 502px; max-width: 100%; display: flex; overflow: hidden; border-radius: 12px; border: 1px solid var(--border); background: var(--card); box-shadow: var(--shadow); font-size: 12px; }
+  .picker-left { width: 236px; flex: none; display: flex; flex-direction: column; min-width: 0; border-right: 1px solid var(--border-soft); }
+  .pop-search { position: relative; padding: 10px 10px 6px; }
+  .pop-search input { width: 100%; height: 28px; padding: 0 9px 0 26px; border-radius: 7px; border: 1px solid var(--border); background: var(--page); color: var(--fg); font-size: 11.5px; outline: none; font-family: inherit; }
+  .pop-search input:focus { border-color: var(--accent-line); }
+  .pop-search .ic { position: absolute; left: 19px; top: 18px; color: var(--muted); }
+  .pop-list { max-height: 292px; padding: 2px 6px 8px; overflow: auto; display: flex; flex-direction: column; gap: 1px; }
+  .model-item { display: flex; align-items: center; gap: 6px; width: 100%; padding: 5px 7px; border: none; border-radius: 6px; background: transparent; color: var(--fg); font-size: 11.5px; line-height: 1.45; text-align: left; cursor: pointer; font-family: inherit; }
+  .model-item:hover { background: var(--hover); }
+  .model-item.active { background: var(--accent-weak); }
+  .mi-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .mi-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mi-sub { font-size: 9.5px; color: var(--faint); }
+  .mi-check { color: var(--accent-bright); visibility: hidden; }
+  .model-item.active .mi-check { visibility: visible; }
+  .pop-right { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 9px; padding: 12px 13px; }
+  .pop-model-id { font-family: var(--mono); font-size: 10px; line-height: 1.5; color: var(--muted); word-break: break-all; }
+  .pop-title { font-size: 12px; font-weight: 700; }
+  .think-row { display: flex; align-items: center; gap: 8px; font-size: 11.5px; }
+  .switch { position: relative; width: 30px; height: 17px; padding: 0; border: none; border-radius: 999px; background: var(--hover); cursor: pointer; flex: none; transition: background .15s; }
+  .switch::after { content: ""; position: absolute; left: 2px; top: 2px; width: 13px; height: 13px; border-radius: 50%; background: var(--card); box-shadow: 0 1px 2px rgba(0, 0, 0, .28); transition: transform .15s, background .15s; }
+  .switch.on { background: var(--accent); }
+  .switch.on::after { transform: translateX(13px); background: #fff; }
+  .effort-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+  .effort-chip { height: 26px; padding: 0 11px; border-radius: 6px; border: 1px solid var(--border); background: var(--card); color: var(--muted); font-size: 11px; cursor: pointer; font-family: inherit; }
+  .effort-chip:hover { color: var(--fg); border-color: var(--faint); }
+  .effort-chip.active { color: var(--accent-bright); border-color: var(--accent-bright); background: var(--accent-weak); }
+  .custom-row { display: flex; align-items: center; gap: 4px; }
+  .custom-row input { flex: 1; min-width: 0; height: 28px; padding: 0 9px; border-radius: 7px; border: 1px solid var(--border); background: var(--page); color: var(--fg); font-size: 11px; outline: none; font-family: inherit; }
+  .custom-row input:focus { border-color: var(--accent-line); }
+  .custom-ok { width: 26px; height: 26px; border: none; border-radius: 7px; background: transparent; color: var(--accent-bright); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+  .custom-ok:hover { background: var(--hover); }
+  .pop-hint { margin: 0; font-size: 10.5px; line-height: 1.6; color: var(--muted); }
+  .pop-right.unsupported .think-row,
+  .pop-right.unsupported .effort-grid,
+  .pop-right.unsupported .custom-row { display: none; }
+  .picker-pop { position: absolute; left: 14px; bottom: calc(100% + 10px); z-index: 30; display: none; }
+  .picker-pop.open { display: flex; }
+
+  /* ============ Provider page mock ============ */
+  .provider-list .sess-head { padding-bottom: 6px; }
+  .provider-item { padding: 8px 10px 8px 11px; border-radius: 8px; cursor: default; }
+  .provider-item:hover { background: var(--hover); }
+  .provider-item.active { background: var(--accent-weak); }
+  .provider-item .p-top { display: flex; align-items: center; gap: 6px; }
+  .provider-item .p-name { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .provider-item .p-sub { margin-top: 2px; font-size: 9.5px; color: var(--muted); font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sw-dot { width: 22px; height: 12px; border-radius: 999px; background: var(--hover); position: relative; flex: none; }
+  .sw-dot::after { content: ""; position: absolute; top: 2px; left: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--card); }
+  .sw-dot.on { background: var(--accent); }
+  .sw-dot.on::after { transform: translateX(10px); background: #fff; }
+
+  .provider-detail { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .detail-head { flex: none; height: 46px; display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid var(--border-soft); }
+  .detail-head .title { font-size: 12.5px; font-weight: 700; }
+  .btn-sm { height: 28px; padding: 0 11px; border-radius: 8px; border: 1px solid var(--border); background: var(--card); color: var(--fg); font-size: 11.5px; cursor: pointer; font-family: inherit; display: inline-flex; align-items: center; gap: 5px; }
+  .btn-sm:hover { border-color: var(--accent-line); color: var(--accent-bright); }
+  .btn-sm.primary { border: none; background: var(--accent); color: #fff; font-weight: 600; }
+  .btn-sm.primary:hover { background: var(--accent-bright); color: #fff; }
+  .detail-body { flex: 1; padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 10px; background: var(--page); }
+  .field-label { display: block; margin-bottom: 3px; font-size: 10.5px; color: var(--muted); }
+  .input { display: flex; align-items: center; gap: 6px; width: 100%; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--page); font-size: 11.5px; color: var(--fg); }
+  .input.muted { color: var(--muted); font-family: var(--mono); font-size: 10.5px; }
+  .input .right { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
+  .hint { font-size: 10px; color: var(--faint); line-height: 1.55; }
+  .field-row { display: flex; gap: 8px; align-items: flex-end; }
+  .field-row > * { flex: 1; min-width: 0; }
+  .proto-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .proto-card { display: flex; flex-direction: column; gap: 4px; padding: 9px 10px; border-radius: 10px; border: 1px solid var(--border-soft); background: var(--page); color: var(--fg); text-align: left; cursor: pointer; font-family: inherit; }
+  .proto-card:hover { border-color: var(--border); }
+  .proto-card.active { border-color: var(--accent-bright); background: var(--accent-weak); box-shadow: 0 0 0 1px var(--accent-line); }
+  .proto-card .p-name { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; line-height: 1.4; }
+  .proto-card .p-code { font-family: var(--mono); font-size: 9px; color: var(--muted); }
+  .proto-card .p-desc { font-size: 9.5px; line-height: 1.5; color: var(--muted); }
+  .radio { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--border); flex: none; position: relative; }
+  .proto-card.active .radio { border-color: var(--accent-bright); }
+  .proto-card.active .radio::after { content: ""; position: absolute; inset: 2px; border-radius: 50%; background: var(--accent-bright); }
+  .endpoint-preview { display: flex; align-items: center; gap: 7px; padding: 6px 9px; border-radius: 8px; border: 1px dashed var(--border); background: var(--card); font-size: 10.5px; color: var(--muted); }
+  .endpoint-preview code { font-family: var(--mono); font-size: 10.5px; color: var(--fg); overflow-wrap: anywhere; }
+  .textarea-mock { padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--page); font-family: var(--mono); font-size: 10.5px; line-height: 1.55; color: var(--fg); white-space: pre-wrap; }
+  .models-head { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+  .models-head .title { font-size: 12px; font-weight: 700; }
+  .model-row { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 9px; border: 1px solid var(--border-soft); background: var(--card); }
+  .model-row .info { flex: 1; min-width: 0; }
+  .model-row .m-name { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; }
+  .model-row .m-meta { margin-top: 1px; font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mini-link { border: none; background: transparent; color: var(--muted); font-size: 10.5px; cursor: pointer; font-family: inherit; padding: 3px 6px; border-radius: 6px; }
+  .mini-link:hover { color: var(--fg); background: var(--hover); }
+
+  /* ============ Picker showcase ============ */
+  .stage { display: flex; align-items: center; justify-content: center; padding: 26px 16px; border-radius: 16px; border: 1px solid var(--border-soft); background:
+      radial-gradient(420px 220px at 50% 0%, var(--accent-weak), transparent 70%), var(--page); }
+  .stage .picker { box-shadow: var(--shadow); }
+  .state-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .state-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; border: 1px solid var(--border-soft); background: var(--page); min-width: 0; }
+  .state-card .sc-title { font-size: 10.5px; font-weight: 600; color: var(--muted); letter-spacing: .02em; }
+  .state-card .bubble { font-size: 12px; }
+  .state-card .msg.assistant, .state-card .msg.user { max-width: 100%; width: 100%; }
+  .typing-dots { display: inline-flex; gap: 3px; align-items: center; margin-left: 4px; }
+  .typing-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--muted); display: inline-block; animation: bounce 1.2s infinite ease-in-out; }
+  .typing-dots i:nth-child(2) { animation-delay: .15s; }
+  .typing-dots i:nth-child(3) { animation-delay: .3s; }
+  @keyframes bounce { 0%, 60%, 100% { opacity: .25; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-2px); } }
+  .pulse { animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
+  .caret-bar { display: inline-block; width: 1px; height: 13px; background: currentColor; vertical-align: -2px; margin-left: 2px; animation: blink 1.1s steps(1) infinite; }
+
+  /* ============ Code + tables ============ */
+  .code { margin: 0; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border-soft); background: var(--card); font-family: var(--mono); font-size: 10.5px; line-height: 1.65; color: var(--fg); overflow-x: auto; white-space: pre; }
+  .code.wrap { white-space: pre-wrap; word-break: break-word; }
+  .code .k { color: var(--accent-bright); }
+  .code .s { color: var(--success); }
+  .code .c { color: var(--faint); }
+  .table-wrap { overflow-x: auto; border-radius: 12px; border: 1px solid var(--border-soft); background: var(--card); }
+  table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  th { padding: 9px 12px; text-align: left; font-size: 10.5px; font-weight: 600; color: var(--muted); background: var(--card-2); border-bottom: 1px solid var(--border-soft); white-space: nowrap; }
+  td { padding: 9px 12px; border-bottom: 1px solid var(--border-soft); vertical-align: top; line-height: 1.65; }
+  tr:last-child td { border-bottom: none; }
+  td.nowrap { white-space: nowrap; }
+  .cols-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .box { padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border-soft); background: var(--card); }
+  .box h4 { margin: 0 0 8px; font-size: 12px; display: flex; align-items: center; gap: 6px; }
+  .box .code { background: var(--page); }
+  .box p { margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.7; }
+  ul.clean { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+  ul.clean li { position: relative; padding-left: 16px; font-size: 12px; color: var(--muted); line-height: 1.65; }
+  ul.clean li::before { content: ""; position: absolute; left: 2px; top: 8px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent-bright); }
+  ul.clean li b { color: var(--fg); font-weight: 600; }
+
+  /* ============ Model dialog mock ============ */
+  .modal-stage { display: flex; justify-content: center; padding: 24px 16px; border-radius: 16px; border: 1px solid var(--border-soft); background:
+      radial-gradient(520px 260px at 50% 0%, var(--accent-weak), transparent 72%), var(--page); }
+  .modal-card { width: 580px; max-width: 100%; border-radius: 14px; border: 1px solid var(--border); background: var(--card); box-shadow: var(--shadow); overflow: hidden; }
+  .modal-head { display: flex; align-items: center; gap: 8px; padding: 13px 16px 10px; }
+  .modal-head .title { font-size: 13.5px; font-weight: 700; }
+  .modal-body { padding: 2px 16px 14px; display: flex; flex-direction: column; gap: 9px; }
+  .modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px 12px; border-top: 1px solid var(--border-soft); background: var(--page); }
+  .tarea { width: 100%; min-height: 104px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--page); color: var(--fg); font-family: var(--mono); font-size: 10.5px; line-height: 1.6; resize: vertical; outline: none; }
+  .tarea:focus { border-color: var(--accent-line); }
+  .json-summary { font-size: 10.5px; line-height: 1.6; color: var(--success); }
+  .json-summary.bad { color: var(--danger); }
+  .ex-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+  .ex-row .lbl { font-size: 10px; color: var(--faint); margin-right: 2px; }
+  .ex-chip { height: 24px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--border); background: var(--page); color: var(--muted); font-size: 10.5px; cursor: pointer; font-family: inherit; }
+  .ex-chip:hover { color: var(--accent-bright); border-color: var(--accent-line); background: var(--accent-weak); }
+  .mini-switch-row { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--muted); padding: 2px 0; }
+
+  .footer { margin-top: 54px; padding-top: 18px; border-top: 1px solid var(--border-soft); display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; font-size: 11px; color: var(--faint); }
+
+  /* ============ Bot page ============ */
+  .grid-5 { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+  .bot-list { width: 250px; }
+  .bot-item { position: relative; display: flex; align-items: center; gap: 9px; padding: 8px 10px; margin: 1px 6px; border-radius: 9px; cursor: default; }
+  .bot-item:hover { background: var(--hover); }
+  .bot-item.active { background: var(--accent-weak); }
+  .bot-item.active::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 2px; border-radius: 2px; background: var(--accent-bright); }
+  .bot-avatar { flex: none; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; border-radius: 9px; border: 1px solid var(--border-soft); background: var(--card-2); font-size: 17px; }
+  .bot-item.active .bot-avatar { background: var(--card); border-color: var(--accent-line); }
+  .bot-info { flex: 1; min-width: 0; }
+  .bot-name { display: flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 600; line-height: 1.4; }
+  .bot-sub { margin-top: 2px; font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bot-state { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--success); box-shadow: 0 0 0 3px var(--success-weak); }
+  .bot-state.off { background: var(--faint); box-shadow: none; }
+  .bot-state.warn { background: var(--danger); box-shadow: 0 0 0 3px var(--danger-bg); }
+  .bot-list-foot { margin: 6px 12px 12px; padding-top: 10px; border-top: 1px dashed var(--border-soft); font-size: 10px; line-height: 1.65; color: var(--faint); }
+
+  .bot-detail { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--page); }
+  .bot-head { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 18px; border-bottom: 1px solid var(--border-soft); }
+  .bot-head .avatar-lg { flex: none; width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; border-radius: 11px; border: 1px solid var(--accent-line); background: var(--accent-weak); font-size: 20px; }
+  .bot-head .head-info { flex: 1; min-width: 0; }
+  .bot-head .head-title { display: flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 700; line-height: 1.35; }
+  .bot-head .head-sub { margin-top: 2px; font-size: 10.5px; color: var(--muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .bot-body { padding: 14px 18px 18px; display: flex; flex-direction: column; gap: 10px; }
+  .card-sec { display: flex; flex-direction: column; gap: 9px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border-soft); background: var(--card); }
+  .card-sec .sec-title { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; line-height: 1.4; }
+  .card-sec .sec-title > .ic { color: var(--accent-bright); }
+  .card-sec .sec-sub { margin-left: 2px; font-size: 10.5px; font-weight: 400; color: var(--muted); }
+  .card-sec .sec-title .spacer { flex: 1; }
+
+  .basic-row { display: flex; align-items: flex-start; gap: 12px; }
+  .avatar-preview { flex: none; width: 46px; height: 46px; display: flex; align-items: center; justify-content: center; border-radius: 13px; border: 1px solid var(--border); background: var(--page); font-size: 24px; }
+  .basic-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
+  .avatar-palette { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .avatar-emoji { width: 27px; height: 27px; display: inline-flex; align-items: center; justify-content: center; border-radius: 7px; border: 1px solid transparent; background: transparent; font-size: 14px; cursor: pointer; padding: 0; }
+  .avatar-emoji:hover { background: var(--hover); }
+  .avatar-emoji.sel { border-color: var(--accent-bright); background: var(--accent-weak); box-shadow: 0 0 0 1px var(--accent-line); }
+  .avatar-palette .hint { margin-left: 4px; }
+  .enable-box { flex: none; width: 70px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+
+  .select-box { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 9px 0 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--page); font-size: 11.5px; color: var(--fg); }
+  .select-box .ic { margin-left: auto; color: var(--muted); }
+
+  .trigger-opts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .trigger-opt { display: flex; align-items: flex-start; gap: 8px; padding: 9px 10px; border-radius: 10px; border: 1px solid var(--border-soft); background: var(--page); cursor: pointer; }
+  .trigger-opt:hover { border-color: var(--border); }
+  .trigger-opt.active { border-color: var(--accent-bright); background: var(--accent-weak); box-shadow: 0 0 0 1px var(--accent-line); }
+  .trigger-opt.all.active { border-color: var(--warning); background: var(--warning-weak); box-shadow: none; }
+  .t-check { flex: none; position: relative; width: 14px; height: 14px; margin-top: 2px; border-radius: 4px; border: 1.5px solid var(--border); background: var(--page); }
+  .trigger-opt.active .t-check { background: var(--accent-bright); border-color: var(--accent-bright); }
+  .trigger-opt.active .t-check::after { content: ""; position: absolute; left: 3.5px; top: 0.5px; width: 4px; height: 8px; border: solid #fff; border-width: 0 1.8px 1.8px 0; transform: rotate(40deg); }
+  .trigger-opt.all.active .t-check { background: var(--warning); border-color: var(--warning); }
+  .trigger-opt .t-name { font-size: 11.5px; font-weight: 600; line-height: 1.45; }
+  .trigger-opt .t-desc { margin-top: 1px; font-size: 9.5px; line-height: 1.5; color: var(--muted); }
+
+  .kw-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .kw-chip { display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 4px 0 8px; border-radius: 6px; border: 1px solid var(--border-soft); background: var(--card-2); font-size: 10.5px; color: var(--fg); }
+  .kw-chip button { width: 18px; height: 18px; padding: 0; border: none; border-radius: 4px; background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+  .kw-chip button:hover { color: var(--danger); background: var(--danger-bg); }
+  .kw-add { display: flex; align-items: center; gap: 6px; }
+  .kw-add .input { flex: 1; }
+  .kw-count { font-size: 10px; color: var(--faint); font-variant-numeric: tabular-nums; }
+
+  .policy-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .policy-item { display: flex; flex-direction: column; gap: 3px; }
+  .policy-item .hint { margin-top: 2px; }
+
+  .persona-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .persona-chip { height: 26px; padding: 0 11px; border-radius: 999px; border: 1px solid var(--border-soft); background: var(--page); color: var(--muted); font-size: 11px; cursor: pointer; font-family: inherit; }
+  .persona-chip:hover { color: var(--fg); border-color: var(--border); }
+  .persona-chip.active { color: var(--accent-bright); border-color: var(--accent-bright); background: var(--accent-weak); }
+  .prompt-box { min-height: 96px; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--border); background: var(--page); font-size: 11.5px; line-height: 1.72; color: var(--fg); white-space: pre-wrap; }
+
+  .banner { display: flex; align-items: flex-start; gap: 7px; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--border-soft); background: var(--card-2); font-size: 10.5px; line-height: 1.62; color: var(--muted); }
+  .banner .ic { margin-top: 1px; }
+  .banner.warn { border-color: var(--warning-line); background: var(--warning-weak); color: var(--warning); }
+  .banner.danger { border-color: var(--danger-line); background: var(--danger-bg); color: var(--danger); }
+  .banner b { font-weight: 600; }
+  .banner .link { margin-left: auto; flex: none; color: inherit; text-decoration: underline; font-size: 10.5px; cursor: pointer; background: none; border: none; font-family: inherit; padding: 0; }
+
+  .mcp-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+  .mcp-row .tools-sum { margin-left: auto; font-size: 10.5px; color: var(--muted); }
+  .bot-foot { display: flex; align-items: center; gap: 8px; }
+  .btn-ghost-danger { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 11px; border-radius: 8px; border: 1px solid var(--danger-line); background: transparent; color: var(--danger); font-size: 11.5px; cursor: pointer; font-family: inherit; }
+  .btn-ghost-danger:hover { background: var(--danger-bg); }
+
+  /* bot test chat modal */
+  .bot-test-card { width: 100%; }
+  .bot-test-card .msgs { padding: 2px 0 0; gap: 10px; }
+  .bot-test-card .msg.assistant, .bot-test-card .msg.user { max-width: 90%; width: auto; }
+  .bot-test-card .msg.assistant { width: 90%; }
+  .test-hint { display: flex; align-items: center; gap: 6px; font-size: 10.5px; color: var(--muted); }
+  .suggest-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+  .suggest-chip { height: 25px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--border-soft); background: var(--card-2); color: var(--muted); font-size: 10.5px; cursor: pointer; font-family: inherit; }
+  .suggest-chip:hover { color: var(--accent-bright); border-color: var(--accent-line); }
+  .test-input-row { display: flex; align-items: center; gap: 8px; }
+  .test-input-row .input { flex: 1; color: var(--faint); }
+  .btn-sm.danger { background: var(--danger); color: #fff; border: none; font-weight: 600; }
+  .btn-sm.danger:hover { background: var(--danger); color: #fff; opacity: .9; }
+
+  @media (max-width: 1100px) {
+    .grid-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (max-width: 980px) {
+    .grid-4, .state-row, .grid-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .trigger-opts, .policy-grid { grid-template-columns: 1fr; }
+    .grid-3, .cols-3 { grid-template-columns: 1fr; }
+    .hero { flex-direction: column; }
+    .hero-side { align-items: flex-start; }
+    .hero-meta { text-align: left; }
+    .app-body { flex-direction: column; }
+    .sessions { width: 100%; border-right: none; border-bottom: 1px solid var(--border-soft); }
+    .sess-list { max-height: 160px; overflow: auto; }
+    .msgs { max-height: none; }
+    .msg, .msg.assistant { max-width: 100%; width: 100%; }
+    .picker { flex-direction: column; width: 100%; }
+    .picker-left { width: 100%; border-right: none; border-bottom: 1px solid var(--border-soft); }
+    .pop-list { max-height: 180px; }
+    .proto-cards { grid-template-columns: 1fr; }
+    .picker-pop { left: 8px; right: 8px; }
+  }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.2v9.6M3.2 8h9.6"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 16 16"><path d="M3 4.6h10M6.2 4.6V3.1h3.6v1.5M4.5 4.6l.6 8.3h5.8l.6-8.3M6.6 7.1v3.5M9.4 7.1v3.5"/></symbol>
+  <symbol id="i-chev-r" viewBox="0 0 16 16"><path d="M6 3.8L10.2 8 6 12.2"/></symbol>
+  <symbol id="i-chev-d" viewBox="0 0 16 16"><path d="M3.8 6L8 10.2 12.2 6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2l3.3 3.3"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.2 8.4l3.2 3.1 6.4-6.8"/></symbol>
+  <symbol id="i-send" viewBox="0 0 16 16"><path d="M2.2 8.1L13.6 2.4l-2.9 11.3-3.1-4.1-5.4-1.5z"/><path d="M7.6 9.6l6-7.2"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 16 16"><rect x="4.4" y="4.4" width="7.2" height="7.2" rx="1.3" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-tool" viewBox="0 0 16 16"><path d="M10.2 2.2v3.1M5.8 2.2v3.1M4 5.3h8v2.1a4 4 0 0 1-8 0V5.3zM8 11.4V14"/></symbol>
+  <symbol id="i-image" viewBox="0 0 16 16"><rect x="2.2" y="3.2" width="11.6" height="9.6" rx="1.6"/><circle cx="5.7" cy="6.3" r="1"/><path d="M2.6 11.5l3.2-2.8 2.4 2 1.8-1.5 3.4 2.8"/></symbol>
+  <symbol id="i-file" viewBox="0 0 16 16"><path d="M11.6 6.1l-4.9 4.9a2 2 0 1 1-2.8-2.8l5.2-5.2a1.4 1.4 0 1 1 2 2L6.3 9.8a.7.7 0 1 1-1-1l4.4-4.4"/></symbol>
+  <symbol id="i-x" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.4" y="5.4" width="7.6" height="7.6" rx="1.4"/><path d="M3 10.6V3.9c0-.5.4-.9.9-.9h6.7"/></symbol>
+  <symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.4" cy="8" r="1.1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none"/><circle cx="12.6" cy="8" r="1.1" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 4.8v3.8M8 10.9v.2"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 16 16"><path d="M8 1.8l1.4 4.4L13.8 7.6 9.4 9 8 13.4 6.6 9 2.2 7.6l4.4-1.4L8 1.8z"/></symbol>
+  <symbol id="i-erase" viewBox="0 0 16 16"><path d="M3.2 9.4l4.6-4.6a1.4 1.4 0 0 1 2 0l2.6 2.6a1.4 1.4 0 0 1 0 2L9 12.8H6l-2.8-2.4a.7.7 0 0 1 0-1z"/><path d="M6.6 6.8l3.8 3.8M6.4 12.8h6.4"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 16 16"><path d="M1.8 8s2.3-4 6.2-4 6.2 4 6.2 4-2.3 4-6.2 4S1.8 8 1.8 8z"/><circle cx="8" cy="8" r="1.7"/></symbol>
+  <symbol id="i-bot" viewBox="0 0 16 16"><rect x="2.6" y="5" width="10.8" height="8" rx="2"/><path d="M8 2.2V5M6 8.4v1.2M10 8.4v1.2M1.4 8.6v2M14.6 8.6v2"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 16 16"><path d="M2.4 3.4h11.2v7.2H7.4L4 13v-2.4H2.4V3.4z"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 16 16"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.4"/><circle cx="10" cy="8" r="1.4"/><circle cx="6.5" cy="11.5" r="1.4"/></symbol>
+</svg>
+
+<div class="wrap">
+
+  <header class="hero">
+    <div>
+      <p class="eyebrow">DevBox · 静态设计稿 · 2026-12-17</p>
+      <h1>AI 聊天区域与机器人界面优化重设计</h1>
+      <p class="lede">
+        参考 i-code：会话侧栏 + 气泡消息流 + 底部输入区；<b>移除温度设置</b>；模型选择合并「供应商 + 模型」并在浮层内配置思考强度。
+        供应商协议扩展为 <b>OpenAI Chat Completions / OpenAI Responses / Anthropic Messages</b> 三种；模型通过 JSON 配置是否支持思考与可选力度档位。
+        机器人页同步改为状态点列表 + 六张分组卡片表单 + 气泡式试聊。
+        配色和控件全部走 DevBox <code>kit.Theme()</code> 令牌，这里用 deepseek 明暗两套色板示意。
+      </p>
+      <div class="hero-pills">
+        <span class="pill accent">聊天区域重构</span>
+        <span class="pill warn">移除温度</span>
+        <span class="pill">三协议：Chat / Responses / Messages</span>
+        <span class="pill">模型思考配置 JSON</span>
+        <span class="pill">Token 用量展示</span>
+        <span class="pill">机器人界面优化</span>
+        <span class="pill">仅设计，未改业务代码</span>
+      </div>
+    </div>
+    <div class="hero-side">
+      <button class="theme-btn" id="themeToggle" type="button">
+        <svg class="ic sm" id="themeIcon"><use href="#i-spark"/></svg>
+        <span id="themeLabel">切换亮色</span>
+      </button>
+      <div class="hero-meta">
+        配套计划：<span class="mono">plan/2026-12-17-AI聊天区域优化与供应商思考配置.md</span><br>
+        可交互：模型选择器 / 思考过程 / 消息菜单 / 协议卡片 / JSON 示例 / 机器人卡片
+      </div>
+    </div>
+  </header>
+
+  <!-- ============ 00 总览 ============ -->
+  <section id="overview">
+    <div class="sec-head"><span class="sec-num">00</span><h2>本轮改什么</h2></div>
+    <p class="sec-desc">四块内容放在一轮里：协议层与思考配置先于界面落地；聊天页与供应商页是主改，机器人页同步统一视觉、去温度并重组表单。</p>
+    <div class="grid-5">
+      <div class="note-card">
+        <h4><span class="tag blue">聊天布局</span>两栏 + 三层</h4>
+        <p>左会话栏 226px；右栏＝顶栏（标题 / 状态 / 总 Token）＋ 消息流 ＋ 底部输入区。输入区上排工具条、下排输入框。</p>
+      </div>
+      <div class="note-card">
+        <h4><span class="tag blue">消息</span>参考 i-code 气泡</h4>
+        <p>用户右对齐主色底；助手无角色标签；思考折叠条在气泡上方；用量小字在下；失败红卡；三点菜单复制 / 删除。</p>
+      </div>
+      <div class="note-card">
+        <h4><span class="tag red">移除</span>温度设置</h4>
+        <p>底栏、模型弹窗、机器人页、请求体的温度全部去掉；旧配置字段保留兼容但不再读取。</p>
+      </div>
+      <div class="note-card">
+        <h4><span class="tag green">协议</span>三种 + 思考 JSON</h4>
+        <p>协议＝<code>openai-chat-completion</code> / <code>openai-responses</code> / <code>anthropic</code>；模型 <code>thinking</code> JSON 决定开关默认值、力度档位与预算。</p>
+      </div>
+      <div class="note-card">
+        <h4><span class="tag amber">机器人</span>分组卡片表单</h4>
+        <p>左栏头像状态列表；右侧拆成「基本信息 / 模型 / 触发方式 / 回复节奏 / 人设提示词 / MCP」六张卡片；试聊复用聊天气泡。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 01 聊天主界面 ============ -->
+  <section id="chat">
+    <div class="sec-head"><span class="sec-num">01</span><h2>聊天主界面</h2></div>
+    <p class="sec-desc">
+      保留页顶五个 tab（聊天 / 快速翻译 / 供应商配置 / MCP 服务 / 机器人）。聊天标题与状态上移到顶栏，底部只留模型、传输模式、工具、
+      清空与发送；温度不再出现。下面这块原型可直接点击：<b>模型选择器</b>、<b>思考过程折叠条</b>、气泡右下角 <b>···</b>。
+    </p>
+    <p class="hint-line">点击底栏「DeepSeek V4.1 Flash」展开模型与思考强度浮层；点击「思考过程」展开 / 收起</p>
+
+    <div class="app-frame">
+      <div class="app-tabs">
+        <div class="app-tab active">聊天</div>
+        <div class="app-tab">快速翻译</div>
+        <div class="app-tab">供应商配置</div>
+        <div class="app-tab">MCP 服务</div>
+        <div class="app-tab">机器人</div>
+      </div>
+      <div class="app-body">
+        <!-- 会话栏 -->
+        <aside class="sessions">
+          <div class="sess-head">
+            <div><span class="lbl">会话</span><span class="sess-count">3</span></div>
+            <button class="btn-new" type="button"><svg class="ic xs"><use href="#i-plus"/></svg>新建</button>
+          </div>
+          <div class="sess-list">
+            <div class="sess-item">
+              <div class="sess-title">你好</div>
+              <div class="sess-meta">3 条 · 12-17 19:32</div>
+              <button class="sess-del" type="button" title="删除会话"><svg class="ic sm"><use href="#i-trash"/></svg></button>
+            </div>
+            <div class="sess-item active">
+              <div class="sess-title">nihao</div>
+              <div class="sess-meta">4 条 · 12-17 21:48</div>
+              <button class="sess-del" type="button" title="删除会话"><svg class="ic sm"><use href="#i-trash"/></svg></button>
+            </div>
+            <div class="sess-item">
+              <div class="sess-title">解释一下 Responses API</div>
+              <div class="sess-meta">2 条 · 12-16 22:10</div>
+              <button class="sess-del" type="button" title="删除会话"><svg class="ic sm"><use href="#i-trash"/></svg></button>
+            </div>
+          </div>
+        </aside>
+
+        <!-- 聊天区 -->
+        <main class="chat-main">
+          <div class="chat-head">
+            <div>
+              <div class="chat-title">nihao</div>
+              <div class="chat-sub">
+                <span class="status-dot"></span>
+                <span>已连接 · workbuddy · DeepSeek V4.1 Flash</span>
+                <span class="proto-tag">openai-chat-completion</span>
+              </div>
+            </div>
+            <div class="token-box" title="输入 659 · 输出 480">
+              <span class="lbl">总 Token</span>
+              <b>1,139</b>
+            </div>
+          </div>
+
+          <div class="msgs">
+            <!-- 用户 -->
+            <div class="msg user">
+              <div class="bubble">你好</div>
+            </div>
+
+            <!-- 助手：思考折叠 + 正文 + 用量 -->
+            <div class="msg assistant">
+              <div class="think-block">
+                <button class="think-toggle" type="button">
+                  <svg class="ic xs chev"><use href="#i-chev-r"/></svg>
+                  <span class="think-label">思考过程</span>
+                  <span class="think-preview">用户说“你好”，这是简单的中文问候，先礼貌回应并简短自我介绍…</span>
+                </button>
+                <div class="think-body">用户说“你好”，这是简单的中文问候。之前已经用中文回复过一次了，但用户再次发来“你好”，直接自然地回应即可。保持简洁友好，不需要展开技术细节。</div>
+              </div>
+              <div class="bubble has-menu">
+                <p>你好！很高兴见到你 😊 有什么我可以帮你的吗？</p>
+                <button class="msg-more" type="button" title="消息操作"><svg class="ic sm"><use href="#i-more"/></svg></button>
+                <div class="msg-menu">
+                  <button type="button"><svg class="ic sm"><use href="#i-copy"/></svg>复制</button>
+                  <button type="button" class="danger"><svg class="ic sm"><use href="#i-trash"/></svg>删除</button>
+                </div>
+              </div>
+              <div class="usage">输入 101 · 输出 98 · 合计 199 <span class="model">（…/DeepSeek-V4.1-Flash）</span></div>
+            </div>
+
+            <!-- 用户 -->
+            <div class="msg user">
+              <div class="bubble">帮我看看本机有哪些端口被占用</div>
+            </div>
+
+            <!-- 助手：思考 + 工具调用卡 + 正文 + 用量 -->
+            <div class="msg assistant">
+              <div class="think-block">
+                <button class="think-toggle" type="button">
+                  <svg class="ic xs chev"><use href="#i-chev-r"/></svg>
+                  <span class="think-label">思考过程</span>
+                  <span class="think-preview">用户想看本机端口占用，调用 MCP 的 list_ports 工具，只取前五条…</span>
+                </button>
+                <div class="think-body">用户想看本机端口占用，调用 MCP 的 list_ports 工具，只取前五条。拿到结果后按「端口 → 进程」列出即可，不要一次列出太多。</div>
+              </div>
+              <div class="tool-card">
+                <div class="tool-head">
+                  <svg class="ic sm"><use href="#i-tool"/></svg>
+                  <span class="tool-name">list_ports</span>
+                  <span class="tool-server">· system</span>
+                  <span class="tool-status">完成 · 12ms</span>
+                </div>
+                <div class="tool-args">{&quot;limit&quot;: 5}</div>
+                <div class="tool-out">8080 nginx · 3306 mysql · 5173 node</div>
+              </div>
+              <div class="bubble has-menu">
+                <p>本机当前监听的端口有 8080（nginx）、3306（mysql）和 5173（node）。</p>
+                <button class="msg-more" type="button" title="消息操作"><svg class="ic sm"><use href="#i-more"/></svg></button>
+                <div class="msg-menu">
+                  <button type="button"><svg class="ic sm"><use href="#i-copy"/></svg>复制</button>
+                  <button type="button" class="danger"><svg class="ic sm"><use href="#i-trash"/></svg>删除</button>
+                </div>
+              </div>
+              <div class="usage">输入 248 · 输出 41 · 合计 289 <span class="model">（…/DeepSeek-V4.1-Flash）</span></div>
+            </div>
+
+            <!-- 用户 -->
+            <div class="msg user">
+              <div class="bubble">再换一个模型试试</div>
+            </div>
+
+            <!-- 调用失败卡 -->
+            <div class="msg assistant">
+              <div class="err-card">
+                <div class="err-head">
+                  <svg class="ic sm"><use href="#i-alert"/></svg>
+                  <span>调用失败</span>
+                  <span class="err-code">404</span>
+                </div>
+                <pre class="err-pre">错误码: 404
+响应 Body:
+{"error":"model not found","success":false}</pre>
+                <button class="msg-more" type="button" title="消息操作"><svg class="ic sm"><use href="#i-more"/></svg></button>
+                <div class="msg-menu">
+                  <button type="button"><svg class="ic sm"><use href="#i-copy"/></svg>复制</button>
+                  <button type="button" class="danger"><svg class="ic sm"><use href="#i-trash"/></svg>删除</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 输入区 -->
+          <div class="composer">
+            <!-- 模型浮层（点击触发器展开） -->
+            <div class="picker picker-pop">
+              <div class="picker-left">
+                <div class="pop-search">
+                  <svg class="ic sm"><use href="#i-search"/></svg>
+                  <input type="text" placeholder="搜索模型" aria-label="搜索模型">
+                </div>
+                <div class="pop-list">
+                  <button class="model-item active" type="button"
+                    data-id="workbuddy/DeepSeek-V4.1-Flash"
+                    data-kind="declared" data-enabled="1" data-effort="high" data-options="low,medium,high" data-budget="8192"
+                    data-hint="已声明思考配置：默认开启 · 默认 high · 预算 8192 tokens">
+                    <span class="mi-text"><span class="mi-name">DeepSeek V4.1 Flash</span><span class="mi-sub">workbuddy</span></span>
+                    <svg class="ic sm mi-check"><use href="#i-check"/></svg>
+                  </button>
+                  <button class="model-item" type="button"
+                    data-id="workbuddy/GLM-5.2"
+                    data-kind="declared" data-enabled="0" data-effort="medium" data-options="minimal,low,medium,high" data-budget="0"
+                    data-hint="已声明思考配置：支持思考 · 默认关闭 · 默认 medium · 选项 minimal / low / medium / high">
+                    <span class="mi-text"><span class="mi-name">GLM-5.2</span><span class="mi-sub">workbuddy</span></span>
+                    <svg class="ic sm mi-check"><use href="#i-check"/></svg>
+                  </button>
+                  <button class="model-item" type="button"
+                    data-id="joy-agent/Kimi-K2.6"
+                    data-kind="declared" data-enabled="1" data-effort="xhigh" data-options="low,medium,high,xhigh" data-budget="0"
+                    data-hint="已声明思考配置：默认开启 · 自定义力度 xhigh · 选项 low / medium / high / xhigh">
+                    <span class="mi-text"><span class="mi-name">Kimi K2.6</span><span class="mi-sub">joy-agent</span></span>
+                    <svg class="ic sm mi-check"><use href="#i-check"/></svg>
+                  </button>
+                  <button class="model-item" type="button"
+                    data-id="anthropic/claude-sonnet-4-5"
+                    data-kind="declared" data-enabled="1" data-effort="high" data-options="low,medium,high" data-budget="12000"
+                    data-hint="已声明思考配置：默认开启 · 预算 12000 tokens · 选项 low / medium / high">
+                    <span class="mi-text"><span class="mi-name">Claude Sonnet 4.5</span><span class="mi-sub">Anthropic</span></span>
+                    <svg class="ic sm mi-check"><use href="#i-check"/></svg>
+                  </button>
+                  <button class="model-item" type="button"
+                    data-id="cline-free/nemotron-3.5-super-vl"
+                    data-kind="undeclared" data-enabled="0" data-effort="" data-options="" data-budget="0"
+                    data-hint="该模型未声明思考配置，可手动开启并设置强度">
+                    <span class="mi-text"><span class="mi-name">nemotron-3.5-super-vl</span><span class="mi-sub">cline-free</span></span>
+                    <svg class="ic sm mi-check"><use href="#i-check"/></svg>
+                  </button>
+                  <button class="model-item" type="button"
+                    data-id="openai/GPT-5.2"
+                    data-kind="declared" data-enabled="1" data-effort="medium" data-options="minimal,low,medium,high" data-budget="0"
+                    data-hint="已声明思考配置：默认开启 · 默认 medium · Responses 注入 reasoning.effort">
+                    <span class="mi-text"><span class="mi-name">GPT-5.2</span><span class="mi-sub">OpenAI</span></span>
+                    <svg class="ic sm mi-check"><use href="#i-check"/></svg>
+                  </button>
+                  <button class="model-item" type="button"
+                    data-id="workbuddy/Local-Chat-7B"
+                    data-kind="unsupported" data-enabled="0" data-effort="" data-options="" data-budget="0"
+                    data-hint="该模型不支持思考（thinking.type = unsupported），不显示开关与力度">
+                    <span class="mi-text"><span class="mi-name">Local Chat 7B</span><span class="mi-sub">workbuddy</span></span>
+                    <svg class="ic sm mi-check"><use href="#i-check"/></svg>
+                  </button>
+                </div>
+              </div>
+              <div class="pop-right">
+                <div class="pop-model-id">workbuddy/DeepSeek-V4.1-Flash</div>
+                <div class="pop-title">思考强度</div>
+                <div class="think-row">
+                  <button class="switch" type="button" aria-label="开启思考"></button>
+                  <span>开启思考</span>
+                </div>
+                <div class="effort-grid">
+                  <button class="effort-chip active" type="button">默认</button>
+                  <button class="effort-chip" type="button">low</button>
+                  <button class="effort-chip" type="button">medium</button>
+                  <button class="effort-chip" type="button">high</button>
+                </div>
+                <div class="custom-row">
+                  <input type="text" placeholder="自定义" aria-label="自定义力度">
+                  <button class="custom-ok" type="button" title="确认自定义力度"><svg class="ic sm"><use href="#i-check"/></svg></button>
+                </div>
+                <p class="pop-hint">已声明思考配置：默认开启 · 默认 high · 预算 8192 tokens</p>
+              </div>
+            </div>
+
+            <div class="composer-tools">
+              <button class="model-trigger" type="button" title="选择模型与思考强度">
+                <span class="name">DeepSeek V4.1 Flash</span>
+                <svg class="ic sm"><use href="#i-chev-d"/></svg>
+              </button>
+              <button class="tool-select" type="button">SSE <svg class="ic xs"><use href="#i-chev-d"/></svg></button>
+              <button class="tool-select strong" type="button"><svg class="ic sm"><use href="#i-tool"/></svg> 工具 3</button>
+              <span class="spacer"></span>
+              <button class="tool-select" type="button" title="清空当前会话"><svg class="ic sm"><use href="#i-erase"/></svg> 清空</button>
+              <button class="icon-btn" type="button" title="发送图片（后续）"><svg class="ic"><use href="#i-image"/></svg></button>
+              <button class="icon-btn" type="button" title="附加文件（后续）"><svg class="ic"><use href="#i-file"/></svg></button>
+            </div>
+            <div class="composer-row">
+              <div class="input-box">输入消息，Enter 发送，Shift+Enter 换行<span class="caret"></span></div>
+              <button class="send-btn" type="button"><svg class="ic sm"><use href="#i-send"/></svg>发送</button>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <div class="grid-4" style="margin-top:14px">
+      <div class="note-card">
+        <h4><span class="tag blue">顶栏</span>状态与总量</h4>
+        <p>标题取会话名；副标题固定展示「状态点 · 供应商 · 模型 · 协议」；右侧「总 Token」汇总当前会话所有助手消息的 usage，悬停看输入 / 输出拆分。</p>
+      </div>
+      <div class="note-card">
+        <h4><span class="tag blue">气泡</span>不再写「你 / 助手」</h4>
+        <p>左右位置 + 气泡颜色已经能区分角色，去掉角色标签可省一行高度。用户气泡主色底白字、最大宽 82%；助手气泡用 <code>Card</code> 底 + 细边框。</p>
+      </div>
+      <div class="note-card">
+        <h4><span class="tag red">移除</span>温度，不再发 <code>temperature</code></h4>
+        <p>底栏去掉温度输入框与 <code>badTemperature</code> 校验；<code>aiagent.ChatRequest</code> 删掉 <code>Temperature</code>；旧配置里的温度字段保留 JSON tag，不读不写。</p>
+      </div>
+      <div class="note-card">
+        <h4><span class="tag gray">说明</span>附件按钮按后续迭代预留</h4>
+        <p>本期不实现图片 / 文件附件；工具栏最右两个图标可先只保留「清空」和发送，或按计划作为占位（待确认）。i-code 的 Chat / Messages / Responses 协议切换是网关概念，DevBox 直连不需要。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 02 模型选择浮层 ============ -->
+  <section id="picker">
+    <div class="sec-head"><span class="sec-num">02</span><h2>模型选择浮层 · 思考强度</h2></div>
+    <p class="sec-desc">
+      一个触发器替代原来的「供应商 + 模型」两个下拉；浮层左列搜索与选模型，右列是选中模型的思考强度。
+      选力度会自动打开「开启思考」，关闭开关只清空本轮力度，不改模型配置；切换模型重置为该模型 <code>thinking</code> 的默认值。
+      下方原型可直接搜索、切换模型、点力度、输入自定义力度。
+    </p>
+
+    <div class="stage">
+      <div class="picker">
+        <div class="picker-left">
+          <div class="pop-search">
+            <svg class="ic sm"><use href="#i-search"/></svg>
+            <input type="text" placeholder="搜索模型" aria-label="搜索模型">
+          </div>
+          <div class="pop-list">
+            <button class="model-item" type="button"
+              data-id="workbuddy/DeepSeek-V4.1-Flash"
+              data-kind="declared" data-enabled="1" data-effort="high" data-options="low,medium,high" data-budget="8192"
+              data-hint="已声明思考配置：默认开启 · 默认 high · 预算 8192 tokens">
+              <span class="mi-text"><span class="mi-name">DeepSeek V4.1 Flash</span><span class="mi-sub">workbuddy</span></span>
+              <svg class="ic sm mi-check"><use href="#i-check"/></svg>
+            </button>
+            <button class="model-item" type="button"
+              data-id="workbuddy/GLM-5.2"
+              data-kind="declared" data-enabled="0" data-effort="medium" data-options="minimal,low,medium,high" data-budget="0"
+              data-hint="已声明思考配置：支持思考 · 默认关闭 · 默认 medium · 选项 minimal / low / medium / high">
+              <span class="mi-text"><span class="mi-name">GLM-5.2</span><span class="mi-sub">workbuddy</span></span>
+              <svg class="ic sm mi-check"><use href="#i-check"/></svg>
+            </button>
+            <button class="model-item" type="button"
+              data-id="joy-agent/Kimi-K2.6"
+              data-kind="declared" data-enabled="1" data-effort="xhigh" data-options="low,medium,high,xhigh" data-budget="0"
+              data-hint="已声明思考配置：默认开启 · 自定义力度 xhigh · 选项 low / medium / high / xhigh">
+              <span class="mi-text"><span class="mi-name">Kimi K2.6</span><span class="mi-sub">joy-agent</span></span>
+              <svg class="ic sm mi-check"><use href="#i-check"/></svg>
+            </button>
+            <button class="model-item" type="button"
+              data-id="anthropic/claude-sonnet-4-5"
+              data-kind="declared" data-enabled="1" data-effort="high" data-options="low,medium,high" data-budget="12000"
+              data-hint="已声明思考配置：默认开启 · 预算 12000 tokens · 选项 low / medium / high">
+              <span class="mi-text"><span class="mi-name">Claude Sonnet 4.5</span><span class="mi-sub">Anthropic</span></span>
+              <svg class="ic sm mi-check"><use href="#i-check"/></svg>
+            </button>
+            <button class="model-item active" type="button"
+              data-id="cline-free/nemotron-3.5-super-vl"
+              data-kind="undeclared" data-enabled="0" data-effort="" data-options="" data-budget="0"
+              data-hint="该模型未声明思考配置，可手动开启并设置强度">
+              <span class="mi-text"><span class="mi-name">nemotron-3.5-super-vl</span><span class="mi-sub">cline-free</span></span>
+              <svg class="ic sm mi-check"><use href="#i-check"/></svg>
+            </button>
+            <button class="model-item" type="button"
+              data-id="openai/GPT-5.2"
+              data-kind="declared" data-enabled="1" data-effort="medium" data-options="minimal,low,medium,high" data-budget="0"
+              data-hint="已声明思考配置：默认开启 · 默认 medium · Responses 注入 reasoning.effort">
+              <span class="mi-text"><span class="mi-name">GPT-5.2</span><span class="mi-sub">OpenAI</span></span>
+              <svg class="ic sm mi-check"><use href="#i-check"/></svg>
+            </button>
+            <button class="model-item" type="button"
+              data-id="workbuddy/Local-Chat-7B"
+              data-kind="unsupported" data-enabled="0" data-effort="" data-options="" data-budget="0"
+              data-hint="该模型不支持思考（thinking.type = unsupported），不显示开关与力度">
+              <span class="mi-text"><span class="mi-name">Local Chat 7B</span><span class="mi-sub">workbuddy</span></span>
+              <svg class="ic sm mi-check"><use href="#i-check"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="pop-right">
+          <div class="pop-model-id">cline-free/nemotron-3.5-super-vl</div>
+          <div class="pop-title">思考强度</div>
+          <div class="think-row">
+            <button class="switch" type="button" aria-label="开启思考"></button>
+            <span>开启思考</span>
+          </div>
+          <div class="effort-grid">
+            <button class="effort-chip active" type="button">默认</button>
+            <button class="effort-chip" type="button">low</button>
+            <button class="effort-chip" type="button">medium</button>
+            <button class="effort-chip" type="button">high</button>
+            <button class="effort-chip" type="button">none</button>
+          </div>
+          <div class="custom-row">
+            <input type="text" placeholder="自定义" aria-label="自定义力度">
+            <button class="custom-ok" type="button" title="确认自定义力度"><svg class="ic sm"><use href="#i-check"/></svg></button>
+          </div>
+          <p class="pop-hint">该模型未声明思考配置，可手动开启并设置强度</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-3" style="margin-top:14px">
+      <div class="note-card">
+        <h4><span class="tag green">已声明</span>模型配置了 thinking</h4>
+        <p>选项取 <code>thinkingEffortOptions</code>；说明行显示「默认开启 / 默认关闭 · 默认力度 · 预算 tokens」。选「默认」不指定力度，用模型配置里的 <code>effort</code>。</p>
+      </div>
+      <div class="note-card">
+        <h4><span class="tag gray">未声明</span>模型没有 thinking</h4>
+        <p>仍然允许手动开启（与 i-code 一致），力度选项回退 <code>low / medium / high / none</code>，并明确提示「该模型未声明思考配置」。</p>
+      </div>
+      <div class="note-card">
+        <h4><span class="tag amber">unsupported</span>不支持思考</h4>
+        <p><code>{"type":"unsupported"}</code> 时隐藏开关、力度与自定义框，只显示一行说明；适用于纯对话模型，避免发出不被识别的字段。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 03 消息与状态 ============ -->
+  <section id="states">
+    <div class="sec-head"><span class="sec-num">03</span><h2>消息与状态</h2></div>
+    <p class="sec-desc">把聊天过程中会出现的几类状态固定成统一形态：流式生成、工具调用、调用失败、已停止。避免再出现「错误混在正文里」「思考块转圈看不出在干嘛」。</p>
+    <div class="state-row">
+      <div class="state-card">
+        <div class="sc-title">流式生成 · 有思考无正文</div>
+        <div class="msg assistant" style="width:100%">
+          <div class="think-block" style="min-width:0">
+            <button class="think-toggle" type="button">
+              <svg class="ic xs brain pulse"><use href="#i-spark"/></svg>
+              <span class="think-label">思考中</span>
+              <span class="think-preview">正在分析问题并组织回答…</span>
+            </button>
+            <div class="think-body">正在分析问题并组织回答…<span class="caret-bar"></span></div>
+          </div>
+          <div class="bubble">思考中<span class="typing-dots"><i></i><i></i><i></i></span></div>
+        </div>
+        <div class="note-card dashed" style="padding:8px 10px"><p>底栏发送按钮切换为红色「停止」；思考块流式默认展开，结束后自动收起（用户手切后不自动改）。</p></div>
+      </div>
+      <div class="state-card">
+        <div class="sc-title">工具调用卡</div>
+        <div class="tool-card">
+          <div class="tool-head">
+            <svg class="ic sm"><use href="#i-tool"/></svg>
+            <span class="tool-name">get_environment</span>
+            <span class="tool-server">· env</span>
+            <span class="tool-status">完成 · 23ms</span>
+          </div>
+          <div class="tool-args">{&quot;scope&quot;: &quot;java&quot;}</div>
+          <div class="tool-out">JDK 21.0.2 · JAVA_HOME=D:\Program Files\Java\jdk-21</div>
+        </div>
+        <div class="note-card dashed" style="padding:8px 10px"><p>保留现有 <code>Messages.Calls</code> 数据；卡片样式对齐圆角与二级底色，失败状态用 <code>Danger</code>、拒绝用 <code>Warning</code>。</p></div>
+      </div>
+      <div class="state-card">
+        <div class="sc-title">已停止</div>
+        <div class="msg assistant" style="width:100%">
+          <div class="bubble">这句话写到一半就停了<span class="caret-bar" style="animation:none;opacity:.6"></span></div>
+          <div class="usage">已停止 · 输入 64 · 输出 27 · 合计 91</div>
+        </div>
+        <div class="note-card dashed" style="padding:8px 10px"><p>已生成内容保留；正文为空时显示「（已停止，未生成内容）」；用量若已返回照样展示。</p></div>
+      </div>
+      <div class="state-card">
+        <div class="sc-title">空会话</div>
+        <div style="flex:1;display:flex;align-items:center;justify-content:center;padding:18px 8px;border:1px dashed var(--border-soft);border-radius:10px;color:var(--muted);font-size:11px;text-align:center;line-height:1.7">
+          问点什么吧。<br>回复会保存在本地，不进备份。
+        </div>
+        <div class="note-card dashed" style="padding:8px 10px"><p>左栏有会话但当前为空时也可保持空态；直接输入发送会自动写入当前会话。</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 04 供应商与三协议 ============ -->
+  <section id="provider">
+    <div class="sec-head"><span class="sec-num">04</span><h2>供应商配置 · 三种协议</h2></div>
+    <p class="sec-desc">
+      协议类型从两项下拉换成三张单选卡片，卡片下方动态预览请求地址；模型行显示思考徽标（开启 / 默认关 / 不支持），不再显示温度。
+      旧配置里的 <code>openai</code>、<code>custom</code> 等值加载时自动归一为 <code>openai-chat-completion</code>。下方卡片可点击切换地址预览。
+    </p>
+
+    <div class="app-frame">
+      <div class="app-tabs">
+        <div class="app-tab">聊天</div>
+        <div class="app-tab">快速翻译</div>
+        <div class="app-tab active">供应商配置</div>
+        <div class="app-tab">MCP 服务</div>
+        <div class="app-tab">机器人</div>
+      </div>
+      <div class="app-body provider">
+        <aside class="sessions provider-list">
+          <div class="sess-head">
+            <div><span class="lbl">供应商</span><span class="sess-count">4</span></div>
+            <div style="display:flex;gap:4px">
+              <button class="btn-sm" style="height:26px;padding:0 8px;font-size:10.5px" type="button">导入</button>
+              <button class="btn-new" type="button"><svg class="ic xs"><use href="#i-plus"/></svg>新增</button>
+            </div>
+          </div>
+          <div class="sess-list">
+            <div class="provider-item active">
+              <div class="p-top">
+                <span class="p-name">WorkBuddy</span>
+                <span class="sw-dot on"></span>
+              </div>
+              <div class="p-sub">OpenAI Responses · workbuddy.dev</div>
+            </div>
+            <div class="provider-item">
+              <div class="p-top">
+                <span class="p-name">DeepSeek 官方</span>
+                <span class="sw-dot on"></span>
+              </div>
+              <div class="p-sub">OpenAI Chat · api.deepseek.com</div>
+            </div>
+            <div class="provider-item">
+              <div class="p-top">
+                <span class="p-name">Claude 官方</span>
+                <span class="sw-dot on"></span>
+              </div>
+              <div class="p-sub">Anthropic · api.anthropic.com</div>
+            </div>
+            <div class="provider-item">
+              <div class="p-top">
+                <span class="p-name">本地网关</span>
+                <span class="sw-dot"></span>
+              </div>
+              <div class="p-sub">OpenAI Chat · 127.0.0.1:11434</div>
+            </div>
+          </div>
+        </aside>
+
+        <div class="provider-detail">
+          <div class="detail-head">
+            <span class="title">供应商详情</span>
+            <span class="spacer"></span>
+            <button class="btn-sm" type="button">测试连接</button>
+            <button class="btn-sm primary" type="button">保存</button>
+          </div>
+          <div class="detail-body">
+            <div class="field-row">
+              <div>
+                <span class="field-label">显示名称</span>
+                <div class="input">WorkBuddy</div>
+              </div>
+              <div style="flex:none;width:170px">
+                <span class="field-label">标识（slug）</span>
+                <div class="input muted">workbuddy</div>
+              </div>
+            </div>
+
+            <div>
+              <span class="field-label">协议类型</span>
+              <div class="proto-cards">
+                <button class="proto-card" type="button" data-endpoint="https://workbuddy.dev/v1/chat/completions">
+                  <span class="p-name"><span class="radio"></span>OpenAI · Chat Completions</span>
+                  <span class="p-code">openai-chat-completion</span>
+                  <span class="p-desc">兼容多数中转与自建网关，支持 tools 与 reasoning_effort。</span>
+                </button>
+                <button class="proto-card active" type="button" data-endpoint="https://workbuddy.dev/v1/responses">
+                  <span class="p-name"><span class="radio"></span>OpenAI · Responses</span>
+                  <span class="p-code">openai-responses</span>
+                  <span class="p-desc">新版 Responses API，工具为扁平格式，思考用 reasoning.effort。</span>
+                </button>
+                <button class="proto-card" type="button" data-endpoint="https://workbuddy.dev/v1/messages">
+                  <span class="p-name"><span class="radio"></span>Anthropic · Messages</span>
+                  <span class="p-code">anthropic</span>
+                  <span class="p-desc">Claude 官方与兼容网关，思考用 thinking.budget_tokens。</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="endpoint-preview">
+              <span>请求地址预览</span>
+              <code>https://workbuddy.dev/v1/responses</code>
+            </div>
+
+            <div class="field-row" style="align-items:center">
+              <div>
+                <span class="field-label">Base URL</span>
+                <div class="input">https://workbuddy.dev</div>
+              </div>
+              <div style="flex:none;width:230px;display:flex;align-items:center;gap:8px;height:30px">
+                <span class="sw-dot"></span><span style="font-size:11.5px;color:var(--muted)">直接使用 Base URL（不补 /v1）</span>
+              </div>
+            </div>
+
+            <div>
+              <span class="field-label">API Key</span>
+              <div class="input">
+                <span>••••••••••••••••••••••••</span>
+                <span class="right"><svg class="ic sm"><use href="#i-eye"/></svg></span>
+              </div>
+              <div class="hint" style="margin-top:4px">密钥已保存　<button class="mini-link" type="button" style="padding:0 2px">清除密钥</button></div>
+            </div>
+
+            <div>
+              <span class="field-label">备注</span>
+              <div class="input">公司中转 · 支持 Responses 协议</div>
+            </div>
+
+            <div class="field-row">
+              <div>
+                <span class="field-label">附加请求头（JSON）</span>
+                <div class="textarea-mock" style="height:48px">{}</div>
+              </div>
+              <div>
+                <span class="field-label">附加请求体（JSON）</span>
+                <div class="textarea-mock" style="height:48px">{}</div>
+              </div>
+            </div>
+
+            <div class="models-head">
+              <span class="title">模型</span>
+              <span style="font-size:10.5px;color:var(--muted)">2</span>
+              <span class="spacer"></span>
+              <button class="btn-sm" type="button">从服务器拉取</button>
+              <button class="btn-sm" type="button">添加模型</button>
+            </div>
+            <div class="model-row">
+              <div class="info">
+                <div class="m-name">DeepSeek V4.1 Flash
+                  <span class="tag green">思考 · 开启 high</span>
+                </div>
+                <div class="m-meta">deepseek-v4.1-flash · 上下文 128K · 输出 8K · 流式 · 选项 low / medium / high · 预算 8192</div>
+              </div>
+              <button class="mini-link" type="button">编辑</button>
+              <button class="mini-link" type="button">删除</button>
+            </div>
+            <div class="model-row">
+              <div class="info">
+                <div class="m-name">Local Chat 7B
+                  <span class="tag gray">不支持思考</span>
+                </div>
+                <div class="m-meta">local-chat-7b · 上下文 32K · 输出 4K · 流式</div>
+              </div>
+              <button class="mini-link" type="button">编辑</button>
+              <button class="mini-link" type="button">删除</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 05 模型编辑弹窗 ============ -->
+  <section id="model-dialog">
+    <div class="sec-head"><span class="sec-num">05</span><h2>模型编辑弹窗 · 思考配置 JSON</h2></div>
+    <p class="sec-desc">
+      模型弹窗去掉温度，新增「思考配置（JSON）」文本框，下面一行实时解析摘要 + 示例按钮（点击填草稿，点保存才落盘）。
+      示例可点击：<b>默认开启 / 默认关闭 / 自定义力度 / Anthropic 预算 / 不支持思考</b>；也可以直接改文本框看校验。
+    </p>
+
+    <div class="modal-stage">
+      <div class="modal-card">
+        <div class="modal-head">
+          <span class="title">编辑模型</span>
+          <span class="spacer"></span>
+          <button class="mini-link" type="button"><svg class="ic sm"><use href="#i-x"/></svg></button>
+        </div>
+        <div class="modal-body">
+          <div>
+            <span class="field-label">模型 ID</span>
+            <div class="input mono" style="font-size:11px">deepseek-v4.1-flash</div>
+            <div class="hint">供应商接口使用的真实模型名（只读示意：编辑已有模型时不可改 ID，或按现有规则处理）</div>
+          </div>
+          <div>
+            <span class="field-label">显示名称</span>
+            <div class="input">DeepSeek V4.1 Flash</div>
+          </div>
+          <div class="field-row">
+            <div>
+              <span class="field-label">上下文上限</span>
+              <div class="input">128000</div>
+            </div>
+            <div>
+              <span class="field-label">输出上限</span>
+              <div class="input">8192</div>
+            </div>
+          </div>
+          <div class="mini-switch-row">
+            <span class="switch on"></span><span>流式输出</span>
+            <span class="tag red" style="margin-left:auto">温度字段已移除</span>
+          </div>
+          <div>
+            <span class="field-label">思考配置（JSON）</span>
+            <textarea class="tarea" id="thinkingJson" spellcheck="false">{
+  "type": "enabled",
+  "effort": "high",
+  "thinkingEffortOptions": ["low", "medium", "high"],
+  "budgetTokens": 8192
+}</textarea>
+            <div class="json-summary" id="jsonSummary"></div>
+          </div>
+          <div class="ex-row">
+            <span class="lbl">示例</span>
+            <button class="ex-chip" type="button" data-ex="on">默认开启</button>
+            <button class="ex-chip" type="button" data-ex="off">默认关闭</button>
+            <button class="ex-chip" type="button" data-ex="custom">自定义力度</button>
+            <button class="ex-chip" type="button" data-ex="budget">Anthropic 预算</button>
+            <button class="ex-chip" type="button" data-ex="unsupported">不支持思考</button>
+            <button class="ex-chip" type="button" data-ex="bad">非法 JSON</button>
+          </div>
+          <div class="hint">JSON 对象字段：<code>type</code>（enabled / disabled / unsupported）、<code>effort</code>（默认力度）、<code>budgetTokens</code>（Anthropic 预算）、<code>thinkingEffortOptions</code>（可选力度，可自定义任意字符串）、<code>summary</code>（Responses 摘要档位）。留空等价于未声明。</div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn-sm" type="button">取消</button>
+          <button class="btn-sm primary" type="button">保存</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-2" style="margin-top:14px">
+      <div class="box">
+        <h4><span class="tag blue">字段说明</span>thinking 对象</h4>
+        <div class="table-wrap" style="border:none;background:transparent">
+          <table>
+            <thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead>
+            <tbody>
+              <tr><td class="nowrap"><code>type</code></td><td class="nowrap">string</td><td><code>enabled</code> 默认开启；<code>disabled</code> 默认关闭但可手动开；<code>unsupported</code> 不支持思考（隐藏开关）；缺省按 <code>disabled</code>。</td></tr>
+              <tr><td class="nowrap"><code>effort</code></td><td class="nowrap">string</td><td>默认力度；空 = 不指定，走供应商默认。值不限于 low / medium / high，可填 <code>xhigh</code> 等任意字符串。</td></tr>
+              <tr><td class="nowrap"><code>budgetTokens</code></td><td class="nowrap">number</td><td>Anthropic 专用：<code>thinking.budget_tokens</code>；不填时按力度固定映射（minimal 1024 / low 2048 / medium 4096 / high 8192）。</td></tr>
+              <tr><td class="nowrap"><code>thinkingEffortOptions</code></td><td class="nowrap">string[]</td><td>浮层里显示的力度按钮（首位固定有「默认」）；空或用空数组 = <code>low / medium / high / none</code>。</td></tr>
+              <tr><td class="nowrap"><code>summary</code></td><td class="nowrap">string</td><td>仅 Responses：<code>reasoning.summary</code>，<code>auto</code> / <code>concise</code> / <code>detailed</code> / <code>none</code>，缺省 <code>auto</code>。</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="box">
+        <h4><span class="tag green">示例</span>直接粘进 config.json 的 models[].thinking</h4>
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <div>
+            <div class="field-label">支持思考 · 默认开启 · 三档力度</div>
+            <pre class="code wrap"><span class="k">"thinking"</span>: { <span class="k">"type"</span>: <span class="s">"enabled"</span>, <span class="k">"effort"</span>: <span class="s">"high"</span>, <span class="k">"thinkingEffortOptions"</span>: [<span class="s">"low"</span>, <span class="s">"medium"</span>, <span class="s">"high"</span>] }</pre>
+          </div>
+          <div>
+            <div class="field-label">支持思考 · 默认关闭 · 用户可手动开</div>
+            <pre class="code wrap"><span class="k">"thinking"</span>: { <span class="k">"type"</span>: <span class="s">"disabled"</span>, <span class="k">"effort"</span>: <span class="s">"medium"</span>, <span class="k">"thinkingEffortOptions"</span>: [<span class="s">"minimal"</span>, <span class="s">"low"</span>, <span class="s">"medium"</span>, <span class="s">"high"</span>] }</pre>
+          </div>
+          <div>
+            <div class="field-label">Anthropic · 显式 token 预算（12000）</div>
+            <pre class="code wrap"><span class="k">"thinking"</span>: { <span class="k">"type"</span>: <span class="s">"enabled"</span>, <span class="k">"effort"</span>: <span class="s">"high"</span>, <span class="k">"budgetTokens"</span>: 12000, <span class="k">"thinkingEffortOptions"</span>: [<span class="s">"low"</span>, <span class="s">"medium"</span>, <span class="s">"high"</span>] }</pre>
+          </div>
+          <div>
+            <div class="field-label">不支持思考（聊天浮层只显示说明）</div>
+            <pre class="code wrap"><span class="k">"thinking"</span>: { <span class="k">"type"</span>: <span class="s">"unsupported"</span> }</pre>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 06 协议与思考注入 ============ -->
+  <section id="protocols">
+    <div class="sec-head"><span class="sec-num">06</span><h2>三种协议与思考参数注入</h2></div>
+    <p class="sec-desc">
+      协议值直接采用 i-code 同名标识，导入导出零转换；<code>openai</code> / <code>custom</code> 等旧值加载时归一为 <code>openai-chat-completion</code>。
+      只有开启思考且本轮有力度时才注入下面对应的思考字段；关闭思考不发送任何思考字段。
+    </p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>对比项</th>
+            <th>OpenAI Chat Completions</th>
+            <th>OpenAI Responses</th>
+            <th>Anthropic Messages</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="nowrap"><b>配置值</b></td>
+            <td><code>openai-chat-completion</code></td>
+            <td><code>openai-responses</code></td>
+            <td><code>anthropic</code></td>
+          </tr>
+          <tr>
+            <td class="nowrap"><b>端点</b></td>
+            <td><code>{base}/v1/chat/completions</code></td>
+            <td><code>{base}/v1/responses</code></td>
+            <td><code>{base}/v1/messages</code></td>
+          </tr>
+          <tr>
+            <td class="nowrap"><b>认证</b></td>
+            <td><code>Authorization: Bearer</code></td>
+            <td><code>Authorization: Bearer</code></td>
+            <td><code>x-api-key</code> + <code>anthropic-version</code></td>
+          </tr>
+          <tr>
+            <td class="nowrap"><b>系统提示</b></td>
+            <td><code>messages[0]</code>（role=system）</td>
+            <td>顶层 <code>instructions</code></td>
+            <td>顶层 <code>system</code></td>
+          </tr>
+          <tr>
+            <td class="nowrap"><b>工具</b></td>
+            <td><code>tools[]</code>（嵌套 function）+ <code>tool_choice</code>；结果 <code>role=tool</code></td>
+            <td><code>tools[]</code> 扁平格式；结果 <code>function_call_output</code> 输入项</td>
+            <td><code>tools[]</code>（<code>input_schema</code>）；结果 <code>tool_result</code> 块</td>
+          </tr>
+          <tr>
+            <td class="nowrap"><b>思考参数</b></td>
+            <td><code>reasoning_effort: "&lt;effort&gt;"</code></td>
+            <td><code>reasoning: { "effort": "&lt;effort&gt;", "summary": "auto" }</code></td>
+            <td><code>thinking: { "type": "enabled", "budget_tokens": N }</code></td>
+          </tr>
+          <tr>
+            <td class="nowrap"><b>流式正文 / 思考</b></td>
+            <td><code>choices[].delta.content</code> / <code>delta.reasoning_content</code></td>
+            <td><code>response.output_text.delta</code> / <code>response.reasoning_summary_text.delta</code></td>
+            <td><code>text_delta</code> / <code>thinking_delta</code>（另存 signature）</td>
+          </tr>
+          <tr>
+            <td class="nowrap"><b>用量</b></td>
+            <td>流式需 <code>stream_options.include_usage</code>；非流式 <code>usage</code></td>
+            <td><code>response.completed</code> → <code>response.usage</code>（input / output / total）</td>
+            <td><code>message_start</code> input_tokens + <code>message_delta</code> output_tokens</td>
+          </tr>
+          <tr>
+            <td class="nowrap"><b>约束</b></td>
+            <td>部分网关不支持 <code>stream_options</code> / <code>reasoning_effort</code>，遇 400 自动降级去掉重试一次</td>
+            <td>以 <code>response.completed</code> 的最终 output 兜底文本与工具调用</td>
+            <td><code>max_tokens</code> 必须大于 <code>budget_tokens</code>（取 <code>max(输出上限, budget+1024)</code>）</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="cols-3" style="margin-top:14px">
+      <div class="box">
+        <h4><span class="tag blue">openai-chat-completion</span>请求片段</h4>
+        <pre class="code">{
+  <span class="k">"model"</span>: <span class="s">"deepseek-v4.1-flash"</span>,
+  <span class="k">"messages"</span>: [ ... ],
+  <span class="k">"stream"</span>: true,
+  <span class="k">"stream_options"</span>: { <span class="k">"include_usage"</span>: true },
+  <span class="k">"reasoning_effort"</span>: <span class="s">"high"</span>
+}</pre>
+        <p style="margin-top:8px">关闭思考时删除 <code>reasoning_effort</code>。力度 <code>none</code> 原样发送，表示关闭推理。</p>
+      </div>
+      <div class="box">
+        <h4><span class="tag blue">openai-responses</span>请求片段</h4>
+        <pre class="code">{
+  <span class="k">"model"</span>: <span class="s">"gpt-5.2"</span>,
+  <span class="k">"instructions"</span>: <span class="s">"你是一个……"</span>,
+  <span class="k">"input"</span>: [{ <span class="k">"role"</span>: <span class="s">"user"</span>, <span class="k">"content"</span>: <span class="s">"你好"</span> }],
+  <span class="k">"stream"</span>: true,
+  <span class="k">"reasoning"</span>: { <span class="k">"effort"</span>: <span class="s">"high"</span>, <span class="k">"summary"</span>: <span class="s">"auto"</span> }
+}</pre>
+        <p style="margin-top:8px">工具调用历史项为 <code>function_call</code> / <code>function_call_output</code>；工具声明是扁平的 <code>{type:"function", name, parameters}</code>。</p>
+      </div>
+      <div class="box">
+        <h4><span class="tag blue">anthropic</span>请求片段</h4>
+        <pre class="code">{
+  <span class="k">"model"</span>: <span class="s">"claude-sonnet-4-5"</span>,
+  <span class="k">"system"</span>: <span class="s">"你是一个……"</span>,
+  <span class="k">"messages"</span>: [ ... ],
+  <span class="k">"max_tokens"</span>: 9216,
+  <span class="k">"thinking"</span>: {
+    <span class="k">"type"</span>: <span class="s">"enabled"</span>, <span class="k">"budget_tokens"</span>: 8192
+  }
+}</pre>
+        <p style="margin-top:8px">预算优先取模型 <code>budgetTokens</code>；没填按力度映射（minimal 1024 / low 2048 / medium 4096 / high 8192）；自定义力度没预算按 8192。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 07 机器人界面 ============ -->
+  <section id="bots">
+    <div class="sec-head"><span class="sec-num">07</span><h2>机器人界面</h2></div>
+    <p class="sec-desc">
+      左栏保留「我的机器人」列表（头像 + 名称 + 模型 / 触发摘要 + 状态点），右侧把原来的一长条表单拆成六张分组卡片：
+      基本信息 / 模型与思考 / 触发方式 / 回复节奏 / 人设与提示词 / MCP 工具。顶部固定「本地试聊 + 保存」，底部只留复制 ID 与删除；
+      <b>温度字段移除</b>，机器人直接沿用所选模型的思考配置；「填入示例」改为下拉菜单，提供三套模板
+      （群聊伙伴 / 技术支持 / 讲解助教）。下方原型的头像、开关、触发卡片、关键词、性格胶囊都可点击。
+    </p>
+    <p class="hint-line">点左侧机器人切换选中态；点 emoji 换头像；点触发卡片 / 性格胶囊切换选中</p>
+
+    <div class="app-frame">
+      <div class="app-tabs">
+        <div class="app-tab">聊天</div>
+        <div class="app-tab">快速翻译</div>
+        <div class="app-tab">供应商配置</div>
+        <div class="app-tab">MCP 服务</div>
+        <div class="app-tab active">机器人</div>
+      </div>
+      <div class="app-body">
+        <!-- 机器人列表 -->
+        <aside class="sessions bot-list">
+          <div class="sess-head">
+            <div><span class="lbl">我的机器人</span><span class="sess-count">4</span></div>
+            <button class="btn-new" type="button"><svg class="ic xs"><use href="#i-plus"/></svg>新建</button>
+          </div>
+          <div class="sess-list" id="botList">
+            <div class="bot-item active">
+              <span class="bot-avatar">🤖</span>
+              <div class="bot-info">
+                <div class="bot-name">小助手</div>
+                <div class="bot-sub">DeepSeek V4.1 Flash · 被 @ · 关键词</div>
+              </div>
+              <span class="bot-state" title="已启用"></span>
+            </div>
+            <div class="bot-item">
+              <span class="bot-avatar">🧠</span>
+              <div class="bot-info">
+                <div class="bot-name">代码审查员</div>
+                <div class="bot-sub">Claude Sonnet 4.5 · 被 @ 时</div>
+              </div>
+              <span class="bot-state" title="已启用"></span>
+            </div>
+            <div class="bot-item">
+              <span class="bot-avatar">✍️</span>
+              <div class="bot-info">
+                <div class="bot-name">续写搭档</div>
+                <div class="bot-sub">GLM-5.2 · 已停用</div>
+              </div>
+              <span class="bot-state off" title="已停用"></span>
+            </div>
+            <div class="bot-item">
+              <span class="bot-avatar">🔍</span>
+              <div class="bot-info">
+                <div class="bot-name">资料检索</div>
+                <div class="bot-sub">不可用：模型或供应商已失效</div>
+              </div>
+              <span class="bot-state warn" title="不可用"></span>
+            </div>
+          </div>
+          <div class="bot-list-foot">机器人在群里被触发才会回复；改完点右上角「保存」才生效。</div>
+        </aside>
+
+        <!-- 机器人详情 -->
+        <main class="bot-detail">
+          <div class="bot-head">
+            <span class="avatar-lg">🤖</span>
+            <div class="head-info">
+              <div class="head-title">
+                小助手
+                <span class="tag green">已启用</span>
+              </div>
+              <div class="head-sub">被 @ 时、提到关键词 · bot_8c1f2a9d</div>
+            </div>
+            <button class="btn-sm" type="button"><svg class="ic sm"><use href="#i-chat"/></svg>本地试聊</button>
+            <button class="btn-sm primary" type="button">保存</button>
+          </div>
+
+          <div class="bot-body">
+            <!-- 运行错误提示 -->
+            <div class="banner danger">
+              <svg class="ic sm"><use href="#i-alert"/></svg>
+              <div>上次生成失败：401 Invalid API Key（模型 deepseek-v4.1-flash）</div>
+              <button class="link" type="button">去试聊</button>
+            </div>
+
+            <!-- 基本信息 -->
+            <div class="card-sec">
+              <div class="sec-title"><svg class="ic sm"><use href="#i-bot"/></svg>基本信息</div>
+              <div class="basic-row">
+                <div class="avatar-preview">🤖</div>
+                <div class="basic-main">
+                  <span class="field-label">名称</span>
+                  <div class="input">小助手</div>
+                  <div class="avatar-palette">
+                    <button class="avatar-emoji sel" type="button">🤖</button>
+                    <button class="avatar-emoji" type="button">🧠</button>
+                    <button class="avatar-emoji" type="button">📚</button>
+                    <button class="avatar-emoji" type="button">🛠️</button>
+                    <button class="avatar-emoji" type="button">✍️</button>
+                    <button class="avatar-emoji" type="button">🔍</button>
+                    <button class="avatar-emoji" type="button">🧮</button>
+                    <button class="avatar-emoji" type="button">🎯</button>
+                    <button class="avatar-emoji" type="button">🐱</button>
+                    <button class="avatar-emoji" type="button">🦊</button>
+                    <span class="hint">当前 🤖</span>
+                  </div>
+                </div>
+                <div class="enable-box">
+                  <span class="field-label">启用</span>
+                  <span class="switch on" role="switch" aria-label="启用机器人"></span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 模型与思考 -->
+            <div class="card-sec">
+              <div class="sec-title"><svg class="ic sm"><use href="#i-spark"/></svg>模型与思考<span class="sec-sub">不再设置温度</span></div>
+              <div class="field-row" style="align-items:flex-start">
+                <div style="flex:1">
+                  <span class="field-label">供应商</span>
+                  <div class="select-box">WorkBuddy <svg class="ic sm"><use href="#i-chev-d"/></svg></div>
+                </div>
+                <div style="flex:1.4">
+                  <span class="field-label">模型</span>
+                  <div class="select-box">DeepSeek V4.1 Flash <svg class="ic sm"><use href="#i-chev-d"/></svg></div>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <span class="hint">上下文 128K · 输出上限 8K</span>
+                <span class="tag green">思考配置：默认开启 · high</span>
+                <span class="hint">沿用模型配置，可在「供应商配置 → 模型」修改</span>
+              </div>
+            </div>
+
+            <!-- 触发方式 -->
+            <div class="card-sec">
+              <div class="sec-title"><svg class="ic sm"><use href="#i-chat"/></svg>触发方式<span class="sec-sub">命中任意一项就回复，可多选</span></div>
+              <div class="trigger-opts">
+                <div class="trigger-opt active">
+                  <span class="t-check"></span>
+                  <div>
+                    <div class="t-name">被 @ 时</div>
+                    <div class="t-desc">群里有人 @ 它，最稳妥的默认方式</div>
+                  </div>
+                </div>
+                <div class="trigger-opt active">
+                  <span class="t-check"></span>
+                  <div>
+                    <div class="t-name">提到关键词</div>
+                    <div class="t-desc">消息包含任一关键词时触发</div>
+                  </div>
+                </div>
+                <div class="trigger-opt all">
+                  <span class="t-check"></span>
+                  <div>
+                    <div class="t-name">每条消息都回</div>
+                    <div class="t-desc">注意刷屏；冷却与每分钟上限仍生效</div>
+                  </div>
+                </div>
+              </div>
+              <div class="field-label" style="display:flex;align-items:center;gap:6px;margin:2px 0 0">
+                关键词 <span class="kw-count" id="kwCount">3 / 20</span>
+              </div>
+              <div class="kw-list" id="kwList">
+                <span class="kw-chip">报错<button type="button" title="移除这个关键词"><svg class="ic xs"><use href="#i-x"/></svg></button></span>
+                <span class="kw-chip">帮我看看<button type="button" title="移除这个关键词"><svg class="ic xs"><use href="#i-x"/></svg></button></span>
+                <span class="kw-chip">总结一下<button type="button" title="移除这个关键词"><svg class="ic xs"><use href="#i-x"/></svg></button></span>
+              </div>
+              <div class="kw-add">
+                <div class="input" style="color:var(--faint)">输入关键词后回车或点添加</div>
+                <button class="btn-sm" type="button">+ 添加</button>
+              </div>
+              <div class="hint">勾选「提到关键词」时至少填一个，否则这一项不会生效。</div>
+            </div>
+
+            <!-- 回复节奏 -->
+            <div class="card-sec">
+              <div class="sec-title"><svg class="ic sm"><use href="#i-sliders"/></svg>回复节奏<span class="sec-sub">防刷屏的护栏</span></div>
+              <div class="policy-grid">
+                <div class="policy-item">
+                  <span class="field-label">上下文</span>
+                  <div class="select-box">最近 12 条 <svg class="ic sm"><use href="#i-chev-d"/></svg></div>
+                  <div class="hint">往前看几条群消息，最多 500 条</div>
+                </div>
+                <div class="policy-item">
+                  <span class="field-label">冷却</span>
+                  <div class="select-box">5 秒 <svg class="ic sm"><use href="#i-chev-d"/></svg></div>
+                  <div class="hint">两次回复至少间隔，0 表示不限</div>
+                </div>
+                <div class="policy-item">
+                  <span class="field-label">每分钟上限</span>
+                  <div class="select-box">6 条 <svg class="ic sm"><use href="#i-chev-d"/></svg></div>
+                  <div class="hint">一分钟内最多回复几条</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 人设与提示词 -->
+            <div class="card-sec">
+              <div class="sec-title">
+                <svg class="ic sm"><use href="#i-spark"/></svg>人设与提示词
+                <span class="spacer"></span>
+                <button class="btn-sm" type="button">填入示例</button>
+              </div>
+              <div>
+                <span class="field-label">角色性格</span>
+                <div class="persona-row">
+                  <button class="persona-chip" type="button">自定义</button>
+                  <button class="persona-chip" type="button">温柔体贴</button>
+                  <button class="persona-chip active" type="button">幽默段子手</button>
+                  <button class="persona-chip" type="button">毒舌吐槽</button>
+                  <button class="persona-chip" type="button">严谨专业</button>
+                  <button class="persona-chip" type="button">元气满满</button>
+                  <button class="persona-chip" type="button">高冷简洁</button>
+                </div>
+                <div class="hint" style="margin-top:5px">只影响说话口吻，不改回答内容；选「自定义」则不注入人设。</div>
+              </div>
+              <div>
+                <span class="field-label">系统提示词</span>
+                <div class="prompt-box">你是群里的「小助手」，说话自然、简短，不超过 100 字。
+- 不知道就直说，不要编造
+- 先给结论，必要时补一句原因
+- 群里有人 @ 你或提到关键词时再插话</div>
+                <div class="hint" style="margin-top:5px">这是它的人设与规矩；群消息会作为普通对话附在后面。</div>
+              </div>
+            </div>
+
+            <!-- MCP 工具 -->
+            <div class="card-sec">
+              <div class="sec-title"><svg class="ic sm"><use href="#i-tool"/></svg>MCP 工具</div>
+              <div class="mcp-row">
+                <span class="switch on" role="switch" aria-label="允许调用 MCP 工具"></span>
+                <span>允许调用 MCP 工具</span>
+                <span class="tools-sum">已启用 2 个服务 · 18 个工具</span>
+              </div>
+              <div class="hint">开启后按 MCP 服务页里「已启用」的服务器提供工具。</div>
+              <div class="banner warn">
+                <svg class="ic sm"><use href="#i-alert"/></svg>
+                <div>群里的任何人都能触发这些工具，它们在你的电脑上执行。<b>只在你信任的群里开启。</b></div>
+              </div>
+            </div>
+
+            <!-- 底部危险区 -->
+            <div class="bot-foot">
+              <button class="btn-sm" type="button"><svg class="ic sm"><use href="#i-copy"/></svg>复制机器人 ID</button>
+              <span class="hint">ID：bot_8c1f2a9d</span>
+              <span class="spacer"></span>
+              <button class="btn-ghost-danger" type="button"><svg class="ic sm"><use href="#i-trash"/></svg>删除机器人</button>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <div class="grid-4" style="margin-top:14px">
+      <div class="note-card">
+        <h4><span class="tag amber">分组</span>六张卡片替代长表单</h4>
+        <p>原来基本信息、触发、策略、提示词、MCP 连续堆在一起，没有分区；现在每组一张圆角卡片 + 图标标题，扫一眼就知道在哪改。</p>
+      </div>
+      <div class="note-card">
+        <h4><span class="tag blue">触发</span>卡片式多选 + 关键词胶囊</h4>
+        <p>三个触发项改成可点选卡片（勾选态 + 一句说明）；「每条消息都回」用警示色区分。关键词可单个 × 移除，右侧显示 3 / 20 计数。</p>
+      </div>
+      <div class="note-card">
+        <h4><span class="tag red">去温度</span>沿用模型思考配置</h4>
+        <p>和聊天页统一：移除机器人温度输入与校验，保存 / 试聊都不再传温度；模型下方只读展示「思考配置：默认开启 · high」。</p>
+      </div>
+      <div class="note-card">
+        <h4><span class="tag gray">试聊</span>复用聊天气泡</h4>
+        <p>试聊弹窗改用新聊天的左右气泡 + 思考中占位 + 推荐问题；顶部标明「当前草稿 · 不经过群聊、不落库」，底部保留关闭。</p>
+      </div>
+    </div>
+
+    <!-- 试聊弹窗 + 删除确认 -->
+    <div class="grid-2" style="margin-top:14px; align-items:start">
+      <div class="modal-card bot-test-card">
+        <div class="modal-head">
+          <span class="title">试聊「小助手」</span>
+          <span class="spacer"></span>
+          <button class="mini-link" type="button"><svg class="ic sm"><use href="#i-x"/></svg></button>
+        </div>
+        <div class="modal-body">
+          <div class="test-hint"><span class="tag blue">草稿</span>用当前草稿直接问一次 · 不经过群聊、不落库</div>
+          <div class="msgs">
+            <div class="msg user"><div class="bubble">帮我总结一下刚才那个 401 报错</div></div>
+            <div class="msg assistant">
+              <div class="bubble">401 表示 API Key 无效或没有带上：检查供应商配置里的密钥是否已填写并保存，以及 Base URL 是否指向了正确的服务。</div>
+              <div class="usage">DeepSeek V4.1 Flash · 非流式</div>
+            </div>
+            <div class="msg user"><div class="bubble">那要怎么办？</div></div>
+            <div class="msg assistant">
+              <div class="bubble">思考中<span class="typing-dots"><i></i><i></i><i></i></span></div>
+            </div>
+          </div>
+          <div class="suggest-row">
+            <button class="suggest-chip" type="button">介绍一下你自己</button>
+            <button class="suggest-chip" type="button">用一句话总结上面的问题</button>
+            <button class="suggest-chip" type="button">你会用哪些工具？</button>
+          </div>
+          <div class="test-input-row">
+            <div class="input">输入一句话试试它…</div>
+            <button class="btn-sm primary" type="button"><svg class="ic sm"><use href="#i-send"/></svg>发送</button>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <span class="hint" style="margin-right:auto">试聊不会保存到群聊或会话记录</span>
+          <button class="btn-sm" type="button">关闭</button>
+        </div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <div class="modal-card" style="width:100%">
+          <div class="modal-head">
+            <span class="title">删除机器人</span>
+            <span class="spacer"></span>
+            <button class="mini-link" type="button"><svg class="ic sm"><use href="#i-x"/></svg></button>
+          </div>
+          <div class="modal-body">
+            <div class="test-hint" style="align-items:flex-start;gap:9px;line-height:1.7">
+              <span style="font-size:22px">🤖</span>
+              <div>删除「小助手」后，它在群里的消息仍在，但<b style="color:var(--fg)">不会再回复</b>。确定删除？</div>
+            </div>
+          </div>
+          <div class="modal-foot">
+            <button class="btn-sm" type="button">取消</button>
+            <button class="btn-sm danger" type="button">删除</button>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="note-card">
+            <h4><span class="tag blue">左栏</span>状态一眼可见</h4>
+            <p>绿点启用、灰点停用、红点不可用（模型 / 供应商失效）；选中行浅主色底 + 左侧主色条，和聊天会话栏同一套样式。</p>
+          </div>
+          <div class="note-card">
+            <h4><span class="tag gray">空态</span>引导新建</h4>
+            <p>没有机器人时给一句说明 + 主色「新建机器人」按钮，不再只显示一行灰字；左栏底部提示「改完保存才生效」。</p>
+          </div>
+          <div class="note-card">
+            <h4><span class="tag red">危险操作</span>集中到底部</h4>
+            <p>删除收到底部描边危险按钮 + 带机器人头像的二次确认；复制 ID 与删除不再和保存挤在顶部同一行。</p>
+          </div>
+          <div class="note-card">
+            <h4><span class="tag amber">错误</span>失败原因前置</h4>
+            <p>上次生成失败的红色 banner 直接放在详情顶部，带「去试聊」入口；不再埋在字段中间一行 10px 小字里。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 08 落地清单 ============ -->
+  <section id="checklist">
+    <div class="sec-head"><span class="sec-num">08</span><h2>落地清单（设计确认后按此实施）</h2></div>
+    <p class="sec-desc">本期只出设计稿与计划，不改业务代码。确认后的改动分布如下，完整验收与风险见计划文档；机器人页同样只出设计，随本轮一起实施。</p>
+    <div class="grid-3">
+      <div class="box">
+        <h4><span class="tag blue">core</span>配置与归一</h4>
+        <ul class="clean">
+          <li><b>core/config.go</b>：协议常量改为三值；<code>NormalizeAIProtocol</code> 兼容旧值；<code>AIModel</code> 加 <code>Thinking</code>，温度字段仅保留兼容。</li>
+          <li><b>aichat/icode.go</b>：导入导出映射 thinking / 三协议；未知协议警告文案更新。</li>
+          <li>i18n 删温度键、增思考 / 用量 / 错误卡文案（zh-CN、en-US 同步）。</li>
+        </ul>
+      </div>
+      <div class="box">
+        <h4><span class="tag green">aiagent</span>协议与用量</h4>
+        <ul class="clean">
+          <li><b>chat.go</b>：去 <code>temperature</code>；注入三协议思考字段；错误结构化；解析 usage；<code>toolsSupported</code> 三协议为真。</li>
+          <li><b>responses.go（新）</b>：Responses 请求组装、SSE 事件解析、非流式 output 与 usage。</li>
+          <li><b>models.go</b>：三协议都可拉模型；合并时保留 <code>Thinking</code>。</li>
+          <li><b>run.go / bots.go</b>：请求结构去温度，透传思考字段。</li>
+        </ul>
+      </div>
+      <div class="box">
+        <h4><span class="tag amber">aichat</span>界面重构</h4>
+        <ul class="clean">
+          <li><b>view_chat.go</b>：两栏布局、顶栏状态与总 Token、气泡 / 思考条 / 用量 / 错误卡 / 三点菜单、底栏与模型浮层。</li>
+          <li><b>view_provider.go / view_dialogs.go</b>：三协议卡片与地址预览、模型思考 JSON 编辑与校验、思考徽标、去温度。</li>
+          <li><b>view_bots.go</b>：分组卡片详情、触发卡片与关键词胶囊、性格胶囊、模型思考摘要、试聊气泡弹窗、去温度与底部危险区。</li>
+          <li><b>model.go / session.go</b>：<code>Message</code> 增 usage / model / errorCode / errorBody，落盘兼容旧 JSONL；<code>AIBot.Temperature</code> 仅保留兼容。</li>
+          <li>测试：协议 httptest 单测、思考注入表驱动、配置往返、无头交互与视觉基线。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <span>DevBox · AI 聊天区域 / 机器人界面与供应商协议 / 思考配置 · 静态设计稿</span>
+    <span class="mono">plan/design/2026-12-17-AI聊天区域与供应商思考配置设计.html</span>
+  </footer>
+</div>
+
+<script>
+(function () {
+  // ---------- 主题切换 ----------
+  var root = document.documentElement;
+  var btn = document.getElementById('themeToggle');
+  var label = document.getElementById('themeLabel');
+  if (btn) {
+    btn.addEventListener('click', function () {
+      var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      root.setAttribute('data-theme', next);
+      if (label) label.textContent = next === 'dark' ? '切换亮色' : '切换暗色';
+    });
+  }
+
+  // ---------- 思考过程折叠 ----------
+  document.querySelectorAll('.think-toggle').forEach(function (toggle) {
+    toggle.addEventListener('click', function () {
+      var block = toggle.closest('.think-block');
+      if (block) block.classList.toggle('open');
+    });
+  });
+
+  // ---------- 消息三点菜单 ----------
+  document.querySelectorAll('.msg-more').forEach(function (more) {
+    more.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var menu = more.nextElementSibling;
+      if (!menu) return;
+      document.querySelectorAll('.msg-menu.open').forEach(function (m) {
+        if (m !== menu) m.classList.remove('open');
+      });
+      menu.classList.toggle('open');
+    });
+  });
+  document.addEventListener('click', function () {
+    document.querySelectorAll('.msg-menu.open').forEach(function (m) { m.classList.remove('open'); });
+  });
+
+  // ---------- 模型选择浮层 ----------
+  function initPicker(picker) {
+    if (!picker || picker.dataset.ready === '1') return;
+    picker.dataset.ready = '1';
+    var items = Array.prototype.slice.call(picker.querySelectorAll('.model-item'));
+    var idEl = picker.querySelector('.pop-model-id');
+    var right = picker.querySelector('.pop-right');
+    var sw = picker.querySelector('.switch');
+    var grid = picker.querySelector('.effort-grid');
+    var hint = picker.querySelector('.pop-hint');
+    var search = picker.querySelector('.pop-search input');
+    var customInput = picker.querySelector('.custom-row input');
+    var okBtn = picker.querySelector('.custom-ok');
+
+    function bindChip(chip) {
+      chip.addEventListener('click', function () {
+        grid.querySelectorAll('.effort-chip').forEach(function (c) { c.classList.remove('active'); });
+        chip.classList.add('active');
+        if (chip.textContent !== '默认' && sw) sw.classList.add('on');
+      });
+    }
+
+    function renderChips(options) {
+      grid.innerHTML = '';
+      var list = ['默认'].concat(options && options.length ? options : ['low', 'medium', 'high', 'none']);
+      list.forEach(function (text, i) {
+        var chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'effort-chip' + (i === 0 ? ' active' : '');
+        chip.textContent = text;
+        bindChip(chip);
+        grid.appendChild(chip);
+      });
+    }
+
+    function selectItem(item) {
+      items.forEach(function (i) { i.classList.toggle('active', i === item); });
+      var d = item.dataset;
+      var unsupported = d.kind === 'unsupported';
+      if (idEl) idEl.textContent = d.id || '';
+      if (hint) hint.textContent = d.hint || '';
+      if (right) right.classList.toggle('unsupported', unsupported);
+      if (sw) sw.classList.toggle('on', d.enabled === '1');
+      if (unsupported) {
+        if (grid) grid.innerHTML = '';
+        return;
+      }
+      var opts = (d.options || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+      if (grid) renderChips(opts);
+    }
+
+    items.forEach(function (item) {
+      item.addEventListener('click', function () { selectItem(item); });
+    });
+    var activeItem = items.filter(function (i) { return i.classList.contains('active'); })[0] || items[0];
+    if (activeItem) selectItem(activeItem);
+
+    if (search) {
+      search.addEventListener('input', function () {
+        var q = search.value.trim().toLowerCase();
+        items.forEach(function (item) {
+          item.style.display = (!q || item.textContent.toLowerCase().indexOf(q) >= 0) ? '' : 'none';
+        });
+      });
+    }
+    if (okBtn && customInput && grid) {
+      okBtn.addEventListener('click', function () {
+        var v = customInput.value.trim();
+        if (!v) return;
+        var existing = Array.prototype.slice.call(grid.querySelectorAll('.effort-chip'))
+          .filter(function (c) { return c.textContent === v; })[0];
+        if (existing) {
+          existing.click();
+        } else {
+          var chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'effort-chip';
+          chip.textContent = v;
+          bindChip(chip);
+          grid.appendChild(chip);
+          chip.click();
+        }
+        customInput.value = '';
+        if (sw) sw.classList.add('on');
+      });
+      customInput.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); okBtn.click(); }
+      });
+    }
+    if (sw && grid) {
+      sw.addEventListener('click', function () {
+        sw.classList.toggle('on');
+        if (!sw.classList.contains('on')) {
+          grid.querySelectorAll('.effort-chip').forEach(function (c) { c.classList.remove('active'); });
+          var def = grid.querySelector('.effort-chip');
+          if (def) def.classList.add('active');
+        }
+      });
+    }
+  }
+  document.querySelectorAll('.picker').forEach(initPicker);
+
+  // 底栏模型触发器开关浮层
+  var trigger = document.querySelector('.model-trigger');
+  var composerPop = document.querySelector('.composer .picker-pop');
+  if (trigger && composerPop) {
+    trigger.addEventListener('click', function (e) {
+      e.stopPropagation();
+      composerPop.classList.toggle('open');
+    });
+    composerPop.addEventListener('click', function (e) { e.stopPropagation(); });
+    document.addEventListener('click', function (e) {
+      if (!composerPop.contains(e.target) && e.target !== trigger) composerPop.classList.remove('open');
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') composerPop.classList.remove('open');
+    });
+  }
+
+  // ---------- 供应商协议卡片 ----------
+  document.querySelectorAll('.proto-cards').forEach(function (cards) {
+    var endpoint = document.querySelector('.endpoint-preview code');
+    cards.querySelectorAll('.proto-card').forEach(function (card) {
+      card.addEventListener('click', function () {
+        cards.querySelectorAll('.proto-card').forEach(function (c) { c.classList.remove('active'); });
+        card.classList.add('active');
+        if (endpoint && card.dataset.endpoint) endpoint.textContent = card.dataset.endpoint;
+      });
+    });
+  });
+
+  // ---------- 模型弹窗 JSON 示例与校验 ----------
+  var ta = document.getElementById('thinkingJson');
+  var summary = document.getElementById('jsonSummary');
+  var EXAMPLES = {
+    on: '{\n  "type": "enabled",\n  "effort": "high",\n  "thinkingEffortOptions": ["low", "medium", "high"]\n}',
+    off: '{\n  "type": "disabled",\n  "effort": "medium",\n  "thinkingEffortOptions": ["minimal", "low", "medium", "high"]\n}',
+    custom: '{\n  "type": "enabled",\n  "effort": "xhigh",\n  "thinkingEffortOptions": ["low", "medium", "high", "xhigh"]\n}',
+    budget: '{\n  "type": "enabled",\n  "effort": "high",\n  "budgetTokens": 12000,\n  "thinkingEffortOptions": ["low", "medium", "high"]\n}',
+    unsupported: '{\n  "type": "unsupported"\n}',
+    bad: '{\n  "type": "enabled",\n}'
+  };
+  function updateSummary() {
+    if (!ta || !summary) return;
+    var text = ta.value.trim();
+    if (!text) {
+      summary.textContent = '留空 = 未声明思考配置（聊天浮层可手动开启，选项回退默认）';
+      summary.classList.remove('bad');
+      return;
+    }
+    var obj;
+    try {
+      obj = JSON.parse(text);
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('必须是 JSON 对象');
+    } catch (err) {
+      summary.textContent = '✕ JSON 解析失败：' + err.message;
+      summary.classList.add('bad');
+      return;
+    }
+    summary.classList.remove('bad');
+    var type = obj.type || 'disabled';
+    if (type === 'unsupported') {
+      summary.textContent = '✓ 已解析：不支持思考（聊天浮层隐藏开关与力度）';
+      return;
+    }
+    if (type !== 'enabled' && type !== 'disabled') {
+      summary.textContent = '✕ type 只能是 enabled / disabled / unsupported（当前 ' + type + '）';
+      summary.classList.add('bad');
+      return;
+    }
+    var opts = Array.isArray(obj.thinkingEffortOptions) && obj.thinkingEffortOptions.length
+      ? obj.thinkingEffortOptions.join(' / ')
+      : 'low / medium / high / none（默认）';
+    var parts = [
+      type === 'enabled' ? '支持思考 · 默认开启' : '支持思考 · 默认关闭',
+      '默认力度 ' + (obj.effort || '未指定'),
+      '选项 ' + opts
+    ];
+    if (obj.budgetTokens) parts.push('预算 ' + obj.budgetTokens + ' tokens');
+    if (obj.summary) parts.push('summary ' + obj.summary);
+    summary.textContent = '✓ 已解析：' + parts.join(' · ');
+  }
+  if (ta) {
+    ta.addEventListener('input', updateSummary);
+    document.querySelectorAll('.ex-chip').forEach(function (chip) {
+      chip.addEventListener('click', function () {
+        ta.value = EXAMPLES[chip.dataset.ex] || '';
+        updateSummary();
+      });
+    });
+    updateSummary();
+  }
+
+  // ---------- 机器人页交互 ----------
+  document.querySelectorAll('.bot-list .bot-item').forEach(function (item) {
+    item.addEventListener('click', function () {
+      document.querySelectorAll('.bot-list .bot-item').forEach(function (i) { i.classList.remove('active'); });
+      item.classList.add('active');
+    });
+  });
+  document.querySelectorAll('.avatar-palette').forEach(function (pal) {
+    var row = pal.closest('.basic-row');
+    var prev = row ? row.querySelector('.avatar-preview') : null;
+    var cur = pal.querySelector('.hint');
+    pal.querySelectorAll('.avatar-emoji').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        pal.querySelectorAll('.avatar-emoji').forEach(function (x) { x.classList.remove('sel'); });
+        btn.classList.add('sel');
+        if (prev) prev.textContent = btn.textContent;
+        if (cur) cur.textContent = '当前 ' + btn.textContent;
+      });
+    });
+  });
+  document.querySelectorAll('.trigger-opts').forEach(function (group) {
+    group.querySelectorAll('.trigger-opt').forEach(function (opt) {
+      opt.addEventListener('click', function () { opt.classList.toggle('active'); });
+    });
+  });
+  document.querySelectorAll('.persona-row').forEach(function (row) {
+    row.querySelectorAll('.persona-chip').forEach(function (chip) {
+      chip.addEventListener('click', function () {
+        row.querySelectorAll('.persona-chip').forEach(function (c) { c.classList.remove('active'); });
+        chip.classList.add('active');
+      });
+    });
+  });
+  var kwList = document.getElementById('kwList');
+  var kwCount = document.getElementById('kwCount');
+  if (kwList) {
+    kwList.addEventListener('click', function (e) {
+      var btn = e.target.closest('button');
+      if (!btn) return;
+      var chip = btn.closest('.kw-chip');
+      if (chip) {
+        chip.remove();
+        if (kwCount) kwCount.textContent = kwList.querySelectorAll('.kw-chip').length + ' / 20';
+      }
+    });
+  }
+  document.querySelectorAll('.switch').forEach(function (sw) {
+    if (sw.closest('.picker')) return;
+    sw.addEventListener('click', function () { sw.classList.toggle('on'); });
+  });
+})();
+</script>
+</body>
+</html>

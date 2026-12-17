@@ -110,21 +110,17 @@ func TestSaveBotValidation(t *testing.T) {
 
 	feature.err = ""
 	feature.botForm.Name = "小盒"
-	feature.botForm.Temperature = "9"
-	feature.saveBot()
-	if feature.err == "" {
-		t.Fatal("温度越界应报错")
-	}
-
-	feature.err = ""
-	feature.botForm.Temperature = "0.3"
 	feature.botForm.SystemPrompt = "你是助手"
 	feature.saveBot()
 	if feature.err != "" {
 		t.Fatalf("合法草稿不该报错: %s", feature.err)
 	}
-	if cfg.AIChat.Bots[0].Temperature != 0.3 || cfg.AIChat.Bots[0].SystemPrompt != "你是助手" {
+	if cfg.AIChat.Bots[0].SystemPrompt != "你是助手" {
 		t.Fatalf("保存没生效: %+v", cfg.AIChat.Bots[0])
+	}
+	// 界面不再设置温度：旧字段保留原值，不被保存流程改写。
+	if cfg.AIChat.Bots[0].Temperature != 0.7 {
+		t.Fatalf("旧温度字段应保持原值: %+v", cfg.AIChat.Bots[0])
 	}
 	if len(cfg.AIChat.Bots[0].Triggers) != 1 || cfg.AIChat.Bots[0].Triggers[0] != core.BotTriggerKeyword {
 		t.Fatalf("触发项没写回: %+v", cfg.AIChat.Bots[0].Triggers)
@@ -252,11 +248,10 @@ func TestDeleteBotFallsBack(t *testing.T) {
 func TestBotTestUsesDraft(t *testing.T) {
 	feature, cfg := botTestFeature(t)
 	feature.botForm.SystemPrompt = "草稿里的提示词"
-	feature.botForm.Temperature = "0.2"
 	if cfg.AIChat.Bots[0].SystemPrompt == "草稿里的提示词" {
 		t.Fatal("草稿不该已经写进配置")
 	}
-	// 未落盘的草稿仍应被 botProvider/温度读取（试聊走的是草稿，不是配置）。
+	// 未落盘的草稿仍应被 botProvider 读取（试聊走的是草稿，不是配置）。
 	if p := feature.botProvider(); p.ID != "p1" {
 		t.Fatalf("供应商读取不对: %+v", p)
 	}

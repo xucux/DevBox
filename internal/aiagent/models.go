@@ -22,15 +22,9 @@ const ModelsPath = "/models"
 
 // ListModels 按供应商协议拉取远端模型清单。
 //
-// 端点规则与 chatEndpoint 一致：base 去掉尾 `/`，非 raw 且未带 `/v1` 时补 `/v1`，
-// 再拼 `/models`。这样「填 https://api.deepseek.com」与「填 .../v1」两种写法都对。
-//
-// custom 协议直接报错：自建网关的模型清单格式千差万别，猜错的表现是 404 或
-// 返回一段 HTML，比不支持更难解释。
+// 三种协议都走 `GET /v1/models`，只是 Anthropic 需要额外带 anthropic-version 头。
+// 端点规则与 chatEndpoint 一致：base 去掉尾 `/`，非 raw 且未带 `/v1` 时补 `/v1`，再拼 `/models`。
 func ListModels(ctx context.Context, client *http.Client, p core.AIProvider, key string) ([]core.AIModel, error) {
-	if p.Type != core.AIProtocolOpenAI && p.Type != core.AIProtocolAnthropic {
-		return nil, fmt.Errorf("这个协议不支持自动拉取模型")
-	}
 	endpoint := modelsEndpoint(p)
 	if endpoint == "" {
 		return nil, fmt.Errorf("供应商未配置 Base URL")
@@ -78,8 +72,8 @@ func modelsEndpoint(p core.AIProvider) string {
 	if strings.HasSuffix(base, ModelsPath) {
 		return base
 	}
-	// 已带 chat 端点时把最后一段换掉：.../chat/completions → .../models。
-	for _, suffix := range []string{"/chat/completions", "/messages"} {
+	// 已带完整对话端点时把最后一段换掉：.../chat/completions → .../models。
+	for _, suffix := range []string{"/chat/completions", "/messages", "/responses"} {
 		if strings.HasSuffix(base, suffix) {
 			return strings.TrimSuffix(base, suffix) + ModelsPath
 		}
@@ -131,8 +125,8 @@ func parseModels(protocol string, raw []byte) ([]core.AIModel, error) {
 			created: item.Created,
 		})
 	}
-	// OpenAI 的 created 有值：新的在前；没有 created 时保持服务端顺序（Anthropic 按发布时间）。
-	if protocol == core.AIProtocolOpenAI {
+	// OpenAI 两族协议的 created 有值：新的在前；没有 created 时保持服务端顺序（Anthropic 按发布时间）。
+	if protocol == core.AIProtocolOpenAIChat || protocol == core.AIProtocolOpenAIResponses {
 		sort.SliceStable(items, func(i, j int) bool { return items[i].created > items[j].created })
 	}
 	for _, item := range items {

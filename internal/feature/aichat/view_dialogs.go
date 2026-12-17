@@ -3,6 +3,7 @@ package aichat
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	vivaapp "github.com/vivaui/viva/app"
@@ -12,6 +13,46 @@ import (
 	"github.com/xucux/devbox/internal/kit"
 	"github.com/xucux/devbox/internal/platform/clip"
 )
+
+// thinkingJSONExamples 是模型弹窗里的示例按钮：点击只填草稿，保存才落盘。
+var thinkingJSONExamples = []struct {
+	LabelKey string
+	JSON     string
+}{
+	{"aichat.model.thinking.exEnabled", `{"type":"enabled","effort":"high","thinkingEffortOptions":["low","medium","high"]}`},
+	{"aichat.model.thinking.exDisabled", `{"type":"disabled","effort":"medium","thinkingEffortOptions":["minimal","low","medium","high"]}`},
+	{"aichat.model.thinking.exCustom", `{"type":"enabled","effort":"xhigh","thinkingEffortOptions":["low","medium","high","xhigh"]}`},
+	{"aichat.model.thinking.exBudget", `{"type":"enabled","effort":"high","budgetTokens":12000,"thinkingEffortOptions":["low","medium","high"]}`},
+	{"aichat.model.thinking.exUnsupported", `{"type":"unsupported"}`},
+}
+
+// summarizeThinkingJSON 把模型弹窗里的思考 JSON 转成一行摘要。
+func summarizeThinkingJSON(text string, i18n *kit.I18n) string {
+	t, err := parseThinkingJSON(text)
+	if err != nil {
+		return i18n.T("aichat.model.thinking.invalidShort")
+	}
+	if t == nil {
+		return i18n.T("aichat.model.thinking.empty")
+	}
+	if t.Type == "unsupported" {
+		return i18n.T("aichat.model.thinking.summaryUnsupported")
+	}
+	state := i18n.T("aichat.model.thinking.stateOff")
+	if t.Type == "enabled" {
+		state = i18n.T("aichat.model.thinking.stateOn")
+	}
+	effort := t.Effort
+	if effort == "" {
+		effort = i18n.T("aichat.chat.thinking.default")
+	}
+	summary := i18n.Tf("aichat.model.thinking.summary", "state", state, "effort", effort,
+		"options", strings.Join(t.Options(), " / "))
+	if t.BudgetTokens > 0 {
+		summary += " · " + i18n.Tf("aichat.chat.thinking.budget", "n", strconv.Itoa(t.BudgetTokens))
+	}
+	return summary
+}
 
 // dialogs 声明页面上的全部弹窗；同一时刻只会打开其中一个。
 func (f *Feature) dialogs(c ui.C) {
@@ -75,12 +116,38 @@ func (f *Feature) modelDialog(c ui.C) {
 						ui.Text(c, i18n.T("aichat.model.output")).FontSize(11).Muted()
 						ui.TextField(c, &f.modelForm.Output, i18n.T("aichat.model.output"), "")
 					})
-					ui.Column(c).Width(150).Gap(4).Children(func() {
-						ui.Text(c, i18n.T("aichat.model.temperature")).FontSize(11).Muted()
-						ui.TextField(c, &f.modelForm.Temperature, i18n.T("aichat.model.temperature"), "")
-					})
 				})
 				ui.Switch(c, &f.modelForm.Stream, i18n.T("aichat.model.stream"))
+
+				ui.Text(c, i18n.T("aichat.model.thinking")).FontSize(11).Muted()
+				if ui.TextArea(c, &f.modelForm.ThinkingJSON, i18n.T("aichat.model.thinking"),
+					i18n.T("aichat.model.thinkingHint")).Mono().Height(106).FillWidth().Changed() {
+					f.modelForm.ThinkingErr = ""
+				}
+				if f.modelForm.ThinkingErr != "" {
+					ui.Text(c, f.modelForm.ThinkingErr).FontSize(10).Color(c.Theme().Danger).
+						OverflowWrap(ui.OverflowWrapAnywhere)
+				} else {
+					ui.Text(c, summarizeThinkingJSON(f.modelForm.ThinkingJSON, i18n)).FontSize(10).Muted()
+				}
+				ui.Text(c, i18n.T("aichat.model.thinking.examples")).FontSize(10).Muted()
+				for start := 0; start < len(thinkingJSONExamples); start += 3 {
+					end := start + 3
+					if end > len(thinkingJSONExamples) {
+						end = len(thinkingJSONExamples)
+					}
+					ui.Row(c).FillWidth().Gap(6).Children(func() {
+						for i := start; i < end; i++ {
+							example := thinkingJSONExamples[i]
+							cc := c.KeyInt(3300 + i)
+							if ui.Button(cc, i18n.T(example.LabelKey)).Outline().Small().Clicked() {
+								f.modelForm.ThinkingJSON = example.JSON
+								f.modelForm.ThinkingErr = ""
+								f.invalidate()
+							}
+						}
+					})
+				}
 			})
 		},
 		func() {

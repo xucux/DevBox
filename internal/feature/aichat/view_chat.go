@@ -2,10 +2,10 @@ package aichat
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
@@ -14,9 +14,16 @@ import (
 	"github.com/xucux/devbox/internal/aiagent"
 	"github.com/xucux/devbox/internal/core"
 	"github.com/xucux/devbox/internal/kit"
+	"github.com/xucux/devbox/internal/platform/clip"
 )
 
-// chatView 声明聊天子页。
+// pickerEntry 是模型选择浮层里的一条「供应商 × 模型」。
+type pickerEntry struct {
+	provider core.AIProvider
+	model    core.AIModel
+}
+
+// chatView 声明聊天子页：左会话栏 + 右（顶栏 / 消息流 / 输入区）。
 func (f *Feature) chatView(c ui.C) {
 	i18n := f.deps.I18n
 	f.ensureChatSelection()
@@ -37,30 +44,24 @@ func (f *Feature) chatView(c ui.C) {
 		return
 	}
 
-	p := f.providerAt(findProvider(cfg, f.providerID))
-	_, modelIDs := modelLabels(p)
-	if len(modelIDs) == 0 {
-		f.modelID = ""
-	} else if _, ok := findModel(p, f.modelID); !ok {
-		f.modelID = modelIDs[0]
-	}
-
 	ui.Row(c).Grow(1).FillWidth().Children(func() {
-		ui.Column(c).Width(240).FillHeight().Children(func() {
+		ui.Column(c).Width(226).FillHeight().Children(func() {
 			f.sessionPanel(c)
 		})
 		ui.Divider(c)
 		ui.Column(c).Grow(1).FillHeight().Children(func() {
+			f.chatHeader(c)
+			ui.Divider(c)
 			if len(f.messages) == 0 {
-				ui.Column(c).Grow(1).FillWidth().Items(ui.Center).Children(func() {
-					ui.Text(c, i18n.T("aichat.chat.empty")).FontSize(13).Muted().Pad(24)
+				ui.Column(c).Grow(1).FillWidth().Items(ui.Center).Justify(ui.Center).Children(func() {
+					ui.Text(c, i18n.T("aichat.chat.empty")).FontSize(12).Muted().Pad(24)
 				})
 			} else {
 				ui.List(c, &f.msgList, len(f.messages), func(row ui.ListRow) {
 					f.messageRow(row)
 				}).Grow(1).FillWidth()
 			}
-			f.chatComposer(c, modelIDs)
+			f.chatComposer(c)
 		})
 	})
 	f.sessionDialogs(c)
@@ -83,7 +84,7 @@ func (f *Feature) sessionPanel(c ui.C) {
 			ui.Text(c, strconv.Itoa(n)).FontSize(10).Muted()
 		}
 		ui.Spacer(c).Grow(1)
-		if ui.Button(c, i18n.T("aichat.sess.new")).Small().Clicked() {
+		if ui.Button(c, i18n.T("aichat.sess.new")).Small().Icon(kit.IconActionPlus).Clicked() {
 			f.newSession()
 		}
 	})
@@ -104,6 +105,35 @@ func (f *Feature) sessionPanel(c ui.C) {
 			f.invalidate()
 		}
 	}
+}
+
+// sessionDialogs 是删除会话的二次确认。
+func (f *Feature) sessionDialogs(c ui.C) {
+	if !f.sessDeleteOpen {
+		return
+	}
+	i18n := f.deps.I18n
+	name := i18n.T("aichat.sess.untitled")
+	if idx := f.sessionIndex(f.sessDeleteID); idx >= 0 {
+		name = f.sessionLabel(f.sessions[idx])
+	}
+	ui.Modal(c, &f.sessDeleteOpen, i18n.T("aichat.sess.deleteTitle"), ui.ModalSpec{Width: 460, Height: 200},
+		func() {
+			ui.Text(c, i18n.Tf("aichat.sess.deleteBody", "name", name)).FontSize(12)
+		},
+		func() {
+			ui.Row(c).Gap(8).Items(ui.Center).Children(func() {
+				ui.Spacer(c).Grow(1)
+				if ui.Button(c, i18n.T("common.cancel")).Outline().Clicked() {
+					f.sessDeleteOpen = false
+					f.invalidate()
+				}
+				if ui.Button(c, i18n.T("aichat.sess.delete")).Destructive().Clicked() {
+					f.sessDeleteOpen = false
+					f.deleteSession(f.sessDeleteID)
+				}
+			})
+		})
 }
 
 // sessionRow 是左栏的一行：标题 + 「N 条 · 时间」+ 删除。
@@ -136,105 +166,60 @@ func (f *Feature) sessionRow(row ui.ListRow) {
 	})
 }
 
-// chatComposer 是底部输入区：工具 chips + 输入框 + 一行「选择栏 + 发送」。
-func (f *Feature) chatComposer(c ui.C, modelIDs []string) {
+// chatHeader 是聊天顶栏：会话标题 + 连接状态 + 总 Token。
+func (f *Feature) chatHeader(c ui.C) {
 	i18n := f.deps.I18n
-	cfg := f.deps.Cfg
-	ui.Column(c).FillWidth().PadX(kit.PagePad).PadY(10).Gap(8).Background(c.Theme().Muted).Children(func() {
-		f.toolChips(c)
-		ui.TextArea(c, &f.input, i18n.T("aichat.chat.input"), i18n.T("aichat.chat.placeholder")).
-			FillWidth().Height(86)
-		ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-			_, ids := providerLabels(cfg.AIChat.Providers)
-			if picker := ui.Select(c, &f.providerID, ids, f.providerLabel); picker.Changed() {
-				f.ensureChatSelection()
-				f.persistChatPrefs()
-			}
-			if len(modelIDs) == 0 {
-				ui.Text(c, i18n.T("aichat.chat.noModelShort")).FontSize(10).Muted()
-			} else if picker := ui.Select(c, &f.modelID, modelIDs, f.modelLabel); picker.Changed() {
-				f.persistChatPrefs()
-			}
-			modes := []string{core.AIChatModeSSE, core.AIChatModeHTTP}
-			if ui.Choice(c, &f.mode, modes, func(m string) string {
-				if m == core.AIChatModeHTTP {
-					return i18n.T("aichat.chat.mode.http")
+	theme := c.Theme()
+	title := i18n.T("aichat.sess.untitled")
+	if idx := f.sessionIndex(f.sessionID); idx >= 0 {
+		title = f.sessionLabel(f.sessions[idx])
+	}
+	p, m, ok := f.selected()
+	sub := i18n.T("aichat.chat.noModel")
+	proto := ""
+	if ok {
+		sub = i18n.Tf("aichat.chat.connected", "provider", p.Name, "model", chooseName(m.Name, m.ID))
+		proto = protocolLabel(p.Type)
+	}
+	total := 0
+	for _, msg := range f.messages {
+		if msg.Usage == nil {
+			continue
+		}
+		total += msg.Usage.TotalTokens
+	}
+	ui.Row(c).FillWidth().Height(54).PadX(kit.PagePad).Items(ui.Center).Gap(10).Children(func() {
+		ui.Column(c).Grow(1).Gap(2).Children(func() {
+			ui.Text(c, title).FontSize(13).Bold().Ellipsis()
+			ui.Row(c).Gap(6).Items(ui.Center).Children(func() {
+				ui.Text(c, "●").FontSize(8).Color(theme.Success)
+				ui.Text(c, sub).FontSize(10).Muted().Ellipsis()
+				if proto != "" {
+					ui.Badge(c, proto).Secondary()
 				}
-				return i18n.T("aichat.chat.mode.sse")
-			}).Changed() {
-				f.persistChatPrefs()
+			})
+		})
+		ui.Column(c).Width(88).Items(ui.End).Gap(1).Children(func() {
+			ui.Text(c, i18n.T("aichat.chat.totalTokens")).FontSize(9).Muted()
+			label := "—"
+			if total > 0 {
+				label = formatInt(total)
 			}
-			f.toolPickerButton(c)
-			ui.TextField(c, &f.tempText, i18n.T("aichat.chat.temperature"), "").Width(72)
-			if f.sending {
-				if ui.Button(c, i18n.T("aichat.chat.stop")).DestructiveOutline().Small().Clicked() {
-					f.stopChat()
-				}
-			} else if ui.Button(c, i18n.T("aichat.chat.clear")).Outline().Small().Clicked() {
-				f.clearChat()
-			}
-			ui.Spacer(c).Grow(1)
-			if f.sending {
-				ui.Spinner(c)
-			}
-			if ui.Button(c, i18n.T("aichat.chat.send")).Loading(f.sending).
-				Disabled(len(modelIDs) == 0).Clicked() {
-				f.sendChat()
-			}
+			ui.Text(c, label).FontSize(16).Bold().Ellipsis()
 		})
 	})
 }
 
-// sessionDialogs 是删除会话的二次确认。
-func (f *Feature) sessionDialogs(c ui.C) {
-	if !f.sessDeleteOpen {
-		return
+// protocolLabel 返回协议在界面上的短名。
+func protocolLabel(protocol string) string {
+	switch protocol {
+	case core.AIProtocolOpenAIResponses:
+		return "OpenAI Responses"
+	case core.AIProtocolAnthropic:
+		return "Anthropic"
+	default:
+		return "OpenAI Chat"
 	}
-	i18n := f.deps.I18n
-	name := i18n.T("aichat.sess.untitled")
-	if idx := f.sessionIndex(f.sessDeleteID); idx >= 0 {
-		name = f.sessionLabel(f.sessions[idx])
-	}
-	ui.Modal(c, &f.sessDeleteOpen, i18n.T("aichat.sess.deleteTitle"), ui.ModalSpec{Width: 460, Height: 200},
-		func() {
-			ui.Text(c, i18n.Tf("aichat.sess.deleteBody", "name", name)).FontSize(12)
-		},
-		func() {
-			ui.Row(c).Gap(8).Items(ui.Center).Children(func() {
-				ui.Spacer(c).Grow(1)
-				if ui.Button(c, i18n.T("common.cancel")).Outline().Clicked() {
-					f.sessDeleteOpen = false
-					f.invalidate()
-				}
-				if ui.Button(c, i18n.T("aichat.sess.delete")).Destructive().Clicked() {
-					f.sessDeleteOpen = false
-					f.deleteSession(f.sessDeleteID)
-				}
-			})
-		})
-}
-
-// providerLabel / modelLabel 是下拉框的显示名。
-func (f *Feature) providerLabel(id string) string {
-	if cfg := f.deps.Cfg; cfg != nil {
-		if idx := findProvider(cfg, id); idx >= 0 {
-			return cfg.AIChat.Providers[idx].Name
-		}
-	}
-	return id
-}
-
-func (f *Feature) modelLabel(id string) string {
-	if cfg := f.deps.Cfg; cfg != nil {
-		if idx := findProvider(cfg, f.providerID); idx >= 0 {
-			if m, ok := findModel(cfg.AIChat.Providers[idx], id); ok {
-				if strings.TrimSpace(m.Name) != "" {
-					return m.Name
-				}
-			}
-		}
-	}
-	return id
 }
 
 // messageRow 声明一条消息。
@@ -243,31 +228,160 @@ func (f *Feature) messageRow(row ui.ListRow) {
 		return
 	}
 	msg := f.messages[row.Index]
-	i18n := f.deps.I18n
 	theme := row.C.Theme()
+	row.Element.PadX(kit.PagePad).PadY(5).FillWidth()
 
-	row.Element.PadX(kit.PagePad).PadY(8).FillWidth()
+	if msg.Role == roleUser {
+		row.Element.Children(func() {
+			ui.Row(row.C).FillWidth().Children(func() {
+				ui.Spacer(row.C).Grow(1)
+				ui.Column(row.C).MaxWidthPercent(78).PadX(11).PadY(7).Radius(10).
+					Background(theme.Primary).Children(func() {
+					ui.Text(row.C, msg.Content).FontSize(12.5).Color(theme.PrimaryForeground).
+						OverflowWrap(ui.OverflowWrapAnywhere)
+				})
+			})
+		})
+		return
+	}
+
 	row.Element.Children(func() {
-		ui.Column(row.C).FillWidth().Gap(6).Pad(12).Radius(8).
-			Background(theme.Card).Children(func() {
-			role := i18n.T("aichat.chat.role.assistant")
-			if msg.Role == roleUser {
-				role = i18n.T("aichat.chat.role.user")
-			}
-			ui.Text(row.C, role).FontSize(10).Muted()
-			f.toolCallRows(row.C, msg)
-			if msg.Role == roleAssistant && strings.TrimSpace(msg.Reasoning) != "" {
+		ui.Column(row.C).FillWidth().MaxWidthPercent(88).Gap(5).Children(func() {
+			if strings.TrimSpace(msg.Reasoning) != "" {
 				f.reasoningRows(row.C, msg)
 			}
-			if msg.Role == roleAssistant && !msg.Error {
-				f.markdownRow(row.C, msg)
+			f.toolCallRows(row.C, msg)
+			if msg.Error {
+				f.messageErrorCard(row.C, msg)
 			} else {
-				ui.Text(row.C, msg.Content).FontSize(13)
+				f.assistantBubble(row.C, msg)
+			}
+			if msg.Usage != nil && !msg.Usage.IsZero() {
+				f.usageLine(row.C, msg)
 			}
 			if msg.Stopped {
-				ui.Text(row.C, i18n.T("aichat.chat.stopped")).FontSize(10).Muted()
+				ui.Text(row.C, f.deps.I18n.T("aichat.chat.stopped")).FontSize(10).Muted()
 			}
 		})
+	})
+}
+
+// assistantBubble 是助手正文气泡 + 三点菜单。
+func (f *Feature) assistantBubble(c ui.C, msg Message) {
+	theme := c.Theme()
+	ui.Row(c).FillWidth().Items(ui.Start).Gap(4).Children(func() {
+		ui.Column(c).Grow(1).PadX(11).PadY(8).Radius(10).Background(theme.Card).
+			Border(1, theme.Border).Children(func() {
+			if msg.Content == "" && f.sending {
+				ui.Row(c).Gap(6).Items(ui.Center).Children(func() {
+					ui.Spinner(c)
+					ui.Text(c, f.deps.I18n.T("aichat.chat.thinkingInProgress")).FontSize(11).Muted()
+				})
+				return
+			}
+			f.markdownRow(c, msg)
+		})
+		if !f.sending {
+			f.messageMenu(c, msg)
+		}
+	})
+}
+
+// messageMenu 是气泡右侧的三点菜单：复制 / 删除。
+func (f *Feature) messageMenu(c ui.C, msg Message) {
+	i18n := f.deps.I18n
+	label := i18n.T("aichat.chat.actions")
+	more := ui.Button(c, label).Ghost().XSmall().IconOnly().Icon(kit.IconActionMore).Tooltip(label)
+	if more.Clicked() {
+		// 同一时刻只开一个菜单。
+		for id := range f.msgMenuOpen {
+			delete(f.msgMenuOpen, id)
+		}
+		f.msgMenuOpen[msg.ID] = !f.msgMenuOpen[msg.ID]
+		f.invalidate()
+	}
+	open := f.msgMenuOpen[msg.ID]
+	ui.Popover(c, more, &open, ui.PopoverSpec{Width: 132, Align: ui.Start, Padding: 4}, func() {
+		ui.Column(c).FillWidth().Gap(2).Children(func() {
+			if ui.Button(c, i18n.T("aichat.chat.copy")).Ghost().Small().Icon(kit.IconActionCopy).Clicked() {
+				_ = clip.SetClipboardText(msg.Content)
+				f.msgMenuOpen[msg.ID] = false
+				f.toaster.Show(i18n.T("aichat.chat.copied"), "", ui.ToastSuccess)
+			}
+			if ui.Button(c, i18n.T("aichat.chat.delete")).Ghost().Small().Icon(kit.IconActionDelete).Clicked() {
+				f.msgMenuOpen[msg.ID] = false
+				c.After(func() { f.deleteMessage(msg.ID) })
+			}
+		})
+	})
+	if !open {
+		delete(f.msgMenuOpen, msg.ID)
+	}
+}
+
+// deleteMessage 删除一条消息并落盘。
+func (f *Feature) deleteMessage(id string) {
+	for i := range f.messages {
+		if f.messages[i].ID != id {
+			continue
+		}
+		f.messages = append(f.messages[:i], f.messages[i+1:]...)
+		delete(f.mdStates, id)
+		delete(f.mdStates, id+".reason")
+		delete(f.reasonOpen, id)
+		delete(f.msgMenuOpen, id)
+		f.persistSession()
+		f.invalidate()
+		return
+	}
+}
+
+// usageLine 是气泡下方的 token 用量小字。
+func (f *Feature) usageLine(c ui.C, msg Message) {
+	u := msg.Usage
+	text := f.deps.I18n.Tf("aichat.chat.usage",
+		"in", strconv.Itoa(u.PromptTokens),
+		"out", strconv.Itoa(u.CompletionTokens),
+		"total", strconv.Itoa(u.TotalTokens))
+	if msg.Model != "" {
+		text += "（" + shortModelLabel(msg.Model) + "）"
+	}
+	ui.Text(c, text).FontSize(10).Muted().Ellipsis()
+}
+
+// shortModelLabel 把过长的模型 ID 前缀省略为 …/model。
+func shortModelLabel(id string) string {
+	if len([]rune(id)) <= 28 {
+		return id
+	}
+	if idx := strings.LastIndex(id, "/"); idx >= 0 && idx+1 < len(id) {
+		return "…/" + id[idx+1:]
+	}
+	return id
+}
+
+// messageErrorCard 是调用失败卡：错误码 badge + 等宽响应体。
+func (f *Feature) messageErrorCard(c ui.C, msg Message) {
+	i18n := f.deps.I18n
+	theme := c.Theme()
+	ui.Column(c).FillWidth().PadX(10).PadY(8).Radius(10).Background(theme.Card).
+		Border(1, theme.Danger).Children(func() {
+		ui.Row(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+			ui.Icon(c, kit.IconInfo).Size(13, 13).Color(theme.Danger)
+			ui.Text(c, i18n.T("aichat.chat.callError")).FontSize(11).Bold().Color(theme.Danger)
+			if msg.ErrorCode != "" {
+				ui.Badge(c, msg.ErrorCode)
+			}
+			ui.Spacer(c).Grow(1)
+			if !f.sending {
+				f.messageMenu(c, msg)
+			}
+		})
+		body := msg.Content
+		if msg.ErrorBody != "" {
+			body = i18n.Tf("aichat.chat.errorBody", "code", msg.ErrorCode, "body", msg.ErrorBody)
+		}
+		ui.Wrap(c, body).FontSize(10).Mono().Color(theme.Danger).OverflowWrap(ui.OverflowWrapAnywhere)
 	})
 }
 
@@ -297,21 +411,27 @@ func (f *Feature) markdownRow(c ui.C, msg Message) {
 	})
 }
 
-// reasoningRows 在正文上方画「思考过程」折叠头：默认收起，点一下展开全文。
+// reasoningRows 在正文上方画「思考过程」折叠条：默认收起，点一下展开全文。
 //
-// 折叠只决定正文是否显示；生成过程中收起态也要有转圈，否则用户会以为卡住了。
+// 折叠只决定正文是否显示；生成过程中折叠态也要有转圈，否则用户会以为卡住了。
 func (f *Feature) reasoningRows(c ui.C, msg Message) {
 	i18n := f.deps.I18n
 	theme := c.Theme()
 	open := f.reasonOpen[msg.ID]
+	inProgress := f.sending && strings.TrimSpace(msg.Content) == ""
 	label := i18n.T("aichat.chat.reasoning")
-	chars := i18n.Tf("aichat.chat.reasoning.chars", "n",
-		strconv.Itoa(utf8.RuneCountInString(strings.TrimSpace(msg.Reasoning))))
+	if inProgress {
+		label = i18n.T("aichat.chat.thinkingInProgress")
+	}
+	preview := strings.TrimSpace(oneLine(msg.Reasoning))
+	if runes := []rune(preview); len(runes) > 46 {
+		preview = string(runes[:46]) + "…"
+	}
 
 	cc := c.Key("aichat.reason." + msg.ID)
-	head := ui.Row(cc).FillWidth().Gap(6).Items(ui.Center).PadY(3).PadX(4).Radius(6).
+	head := ui.Row(cc).FillWidth().Gap(6).Items(ui.Center).PadY(4).PadX(6).Radius(8).
+		Background(theme.Card).Border(1, theme.Border).
 		HitWith(ui.ID(cc), label, gfx.HitOptions{Role: gfx.RoleButton, Cursor: gfx.PointerCursorHand}).
-		Focus(ui.Look{}.Ring(1, theme.Ring)).
 		Hover(ui.Look{}.Background(theme.Hover))
 	if head.Clicked() {
 		if open {
@@ -327,9 +447,14 @@ func (f *Feature) reasoningRows(c ui.C, msg Message) {
 		}
 		ui.Icon(cc, chevron).Size(11, 11).Color(theme.MutedForeground)
 		ui.Text(cc, label).FontSize(10).Muted()
-		ui.Text(cc, chars).FontSize(9).Muted()
-		if f.sending && strings.TrimSpace(msg.Content) == "" {
+		if !open && preview != "" {
+			ui.Text(cc, preview).FontSize(10).Muted().Ellipsis().Grow(1)
+		} else {
 			ui.Spacer(cc).Grow(1)
+		}
+		ui.Text(cc, i18n.Tf("aichat.chat.reasoning.chars", "n",
+			strconv.Itoa(len([]rune(strings.TrimSpace(msg.Reasoning)))))).FontSize(9).Muted()
+		if inProgress {
 			ui.Spinner(cc)
 		}
 	})
@@ -371,6 +496,325 @@ func (f *Feature) reasoningText(c ui.C, msg Message) {
 	})
 }
 
+// chatComposer 是底部输入区：工具 chips + 工具条（模型 / 模式 / 工具 / 清空）+ 输入框与发送。
+func (f *Feature) chatComposer(c ui.C) {
+	i18n := f.deps.I18n
+	theme := c.Theme()
+	ui.Column(c).FillWidth().PadX(kit.PagePad).PadY(8).Gap(6).Background(theme.Card).Children(func() {
+		f.toolChips(c)
+		ui.Row(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
+			_, m, ok := f.selected()
+			label := i18n.T("aichat.chat.pickModel")
+			if ok {
+				label = chooseName(m.Name, m.ID)
+			}
+			trigger := ui.Button(c, label).Outline().Small().Icon(kit.IconChevronDown)
+			if trigger.Clicked() {
+				f.pickerOpen = !f.pickerOpen
+				f.invalidate()
+			}
+			if f.pickerOpen {
+				f.modelPickerPopover(c, trigger)
+			}
+			modes := []string{core.AIChatModeSSE, core.AIChatModeHTTP}
+			if ui.Choice(c, &f.mode, modes, func(mode string) string {
+				if mode == core.AIChatModeHTTP {
+					return i18n.T("aichat.chat.mode.http")
+				}
+				return i18n.T("aichat.chat.mode.sse")
+			}).Changed() {
+				f.persistChatPrefs()
+			}
+			f.toolPickerButton(c)
+			ui.Spacer(c).Grow(1)
+			if !f.sending {
+				if ui.Button(c, i18n.T("aichat.chat.clear")).Ghost().Small().Icon(kit.IconActionDelete).Clicked() {
+					f.clearChat()
+				}
+			} else {
+				ui.Spinner(c)
+			}
+		})
+		ui.Row(c).FillWidth().Gap(8).Items(ui.End).Children(func() {
+			ui.TextArea(c, &f.input, i18n.T("aichat.chat.input"), i18n.T("aichat.chat.placeholder")).
+				FillWidth().Grow(1).Height(64)
+			if f.sending {
+				if ui.Button(c, i18n.T("aichat.chat.stop")).DestructiveOutline().Clicked() {
+					f.stopChat()
+				}
+			} else {
+				_, _, ok := f.selected()
+				if ui.Button(c, i18n.T("aichat.chat.send")).Icon(kit.IconActionSend).
+					Disabled(!ok).Clicked() {
+					f.sendChat()
+				}
+			}
+		})
+	})
+}
+
+// pickerEntries 返回启用供应商下、匹配搜索词的全部模型。
+func (f *Feature) pickerEntries() []pickerEntry {
+	cfg := f.deps.Cfg
+	if cfg == nil {
+		return nil
+	}
+	query := strings.ToLower(strings.TrimSpace(f.pickerQuery))
+	words := strings.Fields(query)
+	out := make([]pickerEntry, 0, 16)
+	for _, p := range cfg.AIChat.Providers {
+		if !p.Enabled {
+			continue
+		}
+		for _, m := range p.Models {
+			haystack := strings.ToLower(m.ID + " " + m.Name + " " + p.Name + " " + p.Type)
+			matched := true
+			for _, word := range words {
+				if !strings.Contains(haystack, word) {
+					matched = false
+					break
+				}
+			}
+			if matched {
+				out = append(out, pickerEntry{provider: p, model: m})
+			}
+		}
+	}
+	return out
+}
+
+// modelPickerPopover 是模型选择浮层：左列搜索 + 模型列表，右列思考强度子面板。
+func (f *Feature) modelPickerPopover(c ui.C, anchor ui.Box) {
+	i18n := f.deps.I18n
+	ui.Popover(c, anchor, &f.pickerOpen, ui.PopoverSpec{Width: 510, Align: ui.Start, Padding: 10}, func() {
+		ui.Row(c).FillWidth().Gap(10).Items(ui.Start).Children(func() {
+			ui.Column(c).Width(232).Gap(6).Children(func() {
+				ui.TextField(c, &f.pickerQuery, i18n.T("aichat.chat.searchModel"),
+					i18n.T("aichat.chat.searchModel")).FillWidth()
+				ui.Scroll(c).Height(270).Scrollbars().Children(func() {
+					ui.Column(c).FillWidth().Gap(2).Children(func() {
+						entries := f.pickerEntries()
+						if len(entries) == 0 {
+							ui.Text(c, i18n.T("aichat.chat.noMatchModel")).FontSize(11).Muted().Pad(6)
+						}
+						for i, entry := range entries {
+							cc := c.KeyInt(4100 + i)
+							label := chooseName(entry.model.Name, entry.model.ID)
+							if entry.provider.Name != "" {
+								label += " · " + entry.provider.Name
+							}
+							btn := ui.Button(cc, label).Ghost().Small()
+							if entry.provider.ID == f.providerID && entry.model.ID == f.modelID {
+								btn = btn.Outline()
+							}
+							if btn.Clicked() {
+								f.providerID = entry.provider.ID
+								f.modelID = entry.model.ID
+								f.syncThinkingDefaults()
+								f.persistChatPrefs()
+								f.invalidate()
+							}
+						}
+					})
+				})
+			})
+			ui.Divider(c)
+			f.thinkingPanel(c)
+		})
+	})
+}
+
+// thinkingPanel 是模型浮层右侧的思考强度面板。
+func (f *Feature) thinkingPanel(c ui.C) {
+	i18n := f.deps.I18n
+	_, m, ok := f.selected()
+	ui.Column(c).Grow(1).Gap(6).Children(func() {
+		if !ok {
+			ui.Text(c, i18n.T("aichat.chat.noModelShort")).FontSize(11).Muted()
+			return
+		}
+		ui.Text(c, m.ID).FontSize(10).Muted().Mono().Ellipsis()
+		ui.Text(c, i18n.T("aichat.chat.thinking")).FontSize(12).Bold()
+
+		t := m.Thinking
+		if t != nil && !t.SupportsThinking() {
+			ui.Wrap(c, i18n.T("aichat.chat.thinking.unsupported")).FontSize(10).Muted()
+			return
+		}
+
+		ui.Switch(c, &f.thinkingOn, i18n.T("aichat.chat.thinking.enable"))
+
+		options := core.DefaultThinkingEffortOptions
+		if t != nil {
+			options = t.Options()
+		}
+		chips := []string{""}
+		chips = append(chips, options...)
+		if f.thinkingEffort != "" && !containsString(options, f.thinkingEffort) {
+			chips = append(chips, f.thinkingEffort)
+		}
+		for start := 0; start < len(chips); start += 4 {
+			end := start + 4
+			if end > len(chips) {
+				end = len(chips)
+			}
+			ui.Row(c).FillWidth().Gap(4).Children(func() {
+				for i, value := range chips[start:end] {
+					cc := c.KeyInt(4300 + start + i)
+					label := value
+					if label == "" {
+						label = i18n.T("aichat.chat.thinking.default")
+					}
+					btn := ui.Button(cc, label).Ghost().Small()
+					if f.thinkingEffort == value {
+						btn = btn.Outline()
+					}
+					if btn.Clicked() {
+						f.thinkingEffort = value
+						if value != "" {
+							f.thinkingOn = true
+						}
+						f.invalidate()
+					}
+				}
+			})
+		}
+
+		ui.Row(c).FillWidth().Gap(4).Items(ui.Center).Children(func() {
+			ui.TextField(c, &f.thinkingCustom, i18n.T("aichat.chat.thinking.custom"),
+				i18n.T("aichat.chat.thinking.custom")).Width(112)
+			if ui.Button(c, i18n.T("aichat.chat.thinking.apply")).Small().Outline().Clicked() {
+				if value := strings.TrimSpace(f.thinkingCustom); value != "" {
+					f.thinkingEffort = value
+					f.thinkingOn = true
+					f.thinkingCustom = ""
+					f.invalidate()
+				}
+			}
+		})
+
+		hint := i18n.T("aichat.chat.thinking.undeclared")
+		if t != nil {
+			if t.DefaultEnabled() {
+				hint = i18n.T("aichat.chat.thinking.hintEnabled")
+			} else {
+				hint = i18n.T("aichat.chat.thinking.hintDisabled")
+			}
+			if t.Effort != "" {
+				hint += " · " + i18n.Tf("aichat.chat.thinking.defaultEffort", "effort", t.Effort)
+			}
+			if t.BudgetTokens > 0 {
+				hint += " · " + i18n.Tf("aichat.chat.thinking.budget", "n", strconv.Itoa(t.BudgetTokens))
+			}
+		}
+		ui.Wrap(c, hint).FontSize(10).Muted()
+	})
+}
+
+// syncThinkingDefaults 在切换模型时把思考开关与力度重置为该模型配置的默认值。
+func (f *Feature) syncThinkingDefaults() {
+	_, m, ok := f.selected()
+	f.thinkingCustom = ""
+	if !ok || (m.Thinking != nil && !m.Thinking.SupportsThinking()) {
+		f.thinkingOn = false
+		f.thinkingEffort = ""
+		return
+	}
+	f.thinkingOn = m.Thinking != nil && m.Thinking.DefaultEnabled()
+	f.thinkingEffort = ""
+}
+
+// resolveThinking 把当前界面选择解析成请求里的思考参数。
+//
+// 关闭思考 / 模型不支持 → 全空（不注入任何字段）；Anthropic 开启思考时保证有预算。
+func (f *Feature) resolveThinking(p core.AIProvider, m core.AIModel) (effort string, budget int, summary string) {
+	if !f.thinkingOn {
+		return "", 0, ""
+	}
+	if m.Thinking != nil && !m.Thinking.SupportsThinking() {
+		return "", 0, ""
+	}
+	effort = strings.TrimSpace(f.thinkingEffort)
+	if effort == "" && m.Thinking != nil {
+		// 手动打开 disabled 模型时也要落到配置里的默认力度。
+		effort = strings.TrimSpace(m.Thinking.Effort)
+	}
+	if m.Thinking != nil {
+		summary = m.Thinking.Summary
+	}
+	if p.Type == core.AIProtocolAnthropic {
+		switch strings.ToLower(effort) {
+		case "none", "off", "disabled":
+			return "", 0, ""
+		}
+		if m.Thinking != nil {
+			budget = m.Thinking.BudgetTokens
+		}
+		if budget <= 0 {
+			budget = anthropicBudgetForEffort(effort)
+		}
+		return effort, budget, summary
+	}
+	return effort, 0, summary
+}
+
+// anthropicBudgetForEffort 按力度映射 Anthropic thinking.budget_tokens。
+func anthropicBudgetForEffort(effort string) int {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "minimal":
+		return 1024
+	case "low":
+		return 2048
+	case "medium":
+		return 4096
+	case "high":
+		return 8192
+	case "":
+		return 4096
+	default:
+		return 8192
+	}
+}
+
+// containsString 报告切片里是否有某个值（大小写不敏感）。
+func containsString(list []string, value string) bool {
+	for _, item := range list {
+		if strings.EqualFold(item, value) {
+			return true
+		}
+	}
+	return false
+}
+
+// formatInt 给整数加千分位。
+func formatInt(n int) string {
+	s := strconv.Itoa(n)
+	negative := strings.HasPrefix(s, "-")
+	if negative {
+		s = s[1:]
+	}
+	var b strings.Builder
+	if negative {
+		b.WriteByte('-')
+	}
+	for i, r := range s {
+		if i > 0 && (len(s)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// errorDetail 从错误里提取 HTTP 状态码与响应体（用于错误卡）。
+func errorDetail(err error) (code, body string) {
+	var herr *aiagent.HTTPError
+	if errors.As(err, &herr) {
+		return strconv.Itoa(herr.StatusCode), herr.Body
+	}
+	return "", ""
+}
+
 // sendChat 发起一次聊天请求：带工具时走「模型→工具→模型」循环。
 func (f *Feature) sendChat() {
 	text := strings.TrimSpace(f.input)
@@ -380,11 +824,6 @@ func (f *Feature) sendChat() {
 	p, m, ok := f.selected()
 	if !ok {
 		f.failText(f.deps.I18n.T("aichat.chat.noModel"))
-		return
-	}
-	temp, err := strconv.ParseFloat(strings.TrimSpace(f.tempText), 64)
-	if err != nil || temp < 0 || temp > 2 {
-		f.failText(f.deps.I18n.T("aichat.chat.badTemperature"))
 		return
 	}
 	key, err := f.loadSecret(p)
@@ -400,7 +839,7 @@ func (f *Feature) sendChat() {
 	history := chatMessages(f.messages)
 	now := time.Now()
 	userMsg := Message{ID: newID("m"), Role: roleUser, Content: text, At: now}
-	assistMsg := Message{ID: newID("m"), Role: roleAssistant, At: now}
+	assistMsg := Message{ID: newID("m"), Role: roleAssistant, Model: m.ID, At: now}
 	// 先把会话准备好：没有当前会话就新建，首条用户消息顺手当标题。
 	session := f.ensureSession()
 	firstUser := true
@@ -429,18 +868,21 @@ func (f *Feature) sendChat() {
 	f.invalidate()
 
 	toolset, executor := f.chatTools(p)
+	effort, budget, summary := f.resolveThinking(p, m)
 	req := aiagent.RunRequest{
-		Provider:    p,
-		APIKey:      key,
-		Model:       m.ID,
-		Messages:    history,
-		Toolset:     toolset,
-		Temperature: temp,
-		Stream:      f.mode == core.AIChatModeSSE,
-		MaxRounds:   f.deps.Cfg.AIChat.MCPMaxRounds,
-		Confirm:     f.askToolConfirm,
-		Executor:    executor,
-		Hooks:       f.chatHooks(run, assistMsg.ID),
+		Provider:         p,
+		APIKey:           key,
+		Model:            m.ID,
+		Messages:         history,
+		Toolset:          toolset,
+		ReasoningEffort:  effort,
+		ThinkingBudget:   budget,
+		ReasoningSummary: summary,
+		Stream:           f.mode == core.AIChatModeSSE,
+		MaxRounds:        f.deps.Cfg.AIChat.MCPMaxRounds,
+		Confirm:          f.askToolConfirm,
+		Executor:         executor,
+		Hooks:            f.chatHooks(run, assistMsg.ID),
 	}
 	go func() {
 		result, chatErr := aiagent.Run(ctx, f.client(), req)
@@ -449,23 +891,28 @@ func (f *Feature) sendChat() {
 				return
 			}
 			f.sending = false
+			var usage *aiagent.TokenUsage
+			if !result.Usage.IsZero() {
+				u := result.Usage
+				usage = &u
+			}
 			switch {
 			case chatErr == nil:
 				content := result.Text
 				if result.Exceeded {
 					content = joinHint(content, f.deps.I18n.T("aichat.chat.roundsExceeded"))
 				}
-				f.updateMessage(run, assistMsg.ID, content, result.Reasoning, false, false)
+				f.updateMessage(run, assistMsg.ID, content, result.Reasoning, usage, false, false, "", "")
 			case ctx.Err() == context.Canceled:
 				content := result.Text
 				if strings.TrimSpace(content) == "" {
 					content = f.deps.I18n.T("aichat.chat.stoppedEmpty")
 				}
-				f.updateMessage(run, assistMsg.ID, content, result.Reasoning, false, true)
+				f.updateMessage(run, assistMsg.ID, content, result.Reasoning, usage, false, true, "", "")
 			default:
+				code, body := errorDetail(chatErr)
 				text := kit.Humanize(chatErr)
-				f.updateMessage(run, assistMsg.ID, text, result.Reasoning, true, false)
-				f.err = text
+				f.updateMessage(run, assistMsg.ID, text, result.Reasoning, usage, true, false, code, body)
 			}
 			f.msgList.ScrollToEnd()
 			f.persistSession()
@@ -486,7 +933,6 @@ func joinHint(content, hint string) string {
 func (f *Feature) chatHooks(run int64, messageID string) aiagent.RunHooks {
 	return aiagent.RunHooks{
 		OnText: func(delta string) {
-			// 文本增量仍旧按节流回写，避免每 5 个字一次 Post。
 			f.post(func() {
 				if run != f.runID {
 					return
@@ -611,7 +1057,7 @@ func (f *Feature) upsertCall(messageID string, activity ToolActivity) {
 	}
 }
 
-// toolCallRows 在气泡里画工具调用卡：一行标题 + 一行参数/结果摘要。
+// toolCallRows 画工具调用卡：一行标题 + 一行参数/结果摘要。
 func (f *Feature) toolCallRows(c ui.C, msg Message) {
 	if len(msg.Calls) == 0 {
 		return
@@ -620,8 +1066,7 @@ func (f *Feature) toolCallRows(c ui.C, msg Message) {
 	theme := c.Theme()
 	for _, call := range msg.Calls {
 		cc := c.Key("aichat.call." + call.ID)
-		icon := "🔧"
-		color := theme.Muted
+		color := theme.MutedForeground
 		status := i18n.T("aichat.chat.call.running")
 		switch call.State {
 		case CallDone:
@@ -634,9 +1079,10 @@ func (f *Feature) toolCallRows(c ui.C, msg Message) {
 			status = i18n.T("aichat.chat.call.refused")
 			color = theme.Warning
 		}
-		ui.Column(cc).FillWidth().Gap(2).Pad(8).Radius(6).Background(theme.Muted).Children(func() {
+		ui.Column(cc).FillWidth().Gap(2).Pad(8).Radius(8).Background(theme.Card).
+			Border(1, theme.Border).Children(func() {
 			ui.Row(cc).FillWidth().Gap(6).Items(ui.Center).Children(func() {
-				ui.Text(cc, icon).FontSize(10)
+				ui.Icon(cc, kit.IconNavMCP).Size(12, 12).Color(theme.Primary)
 				ui.Text(cc, call.Name).FontSize(11).Bold().Ellipsis()
 				if call.Server != "" {
 					ui.Text(cc, call.Server).FontSize(9).Muted().Ellipsis()
@@ -700,6 +1146,7 @@ func (f *Feature) clearChat() {
 	f.messages = nil
 	f.mdStates = map[string]*mdview.State{}
 	f.reasonOpen = map[string]bool{}
+	f.msgMenuOpen = map[string]bool{}
 	f.resetMessageList()
 	f.persistSession()
 	f.invalidate()
@@ -707,8 +1154,8 @@ func (f *Feature) clearChat() {
 
 // updateMessage 按 ID 更新助手消息；run 不匹配时忽略。
 //
-// reasoning 一并覆盖：流式增量可能因为节流丢帧，最终结果才是权威值。
-func (f *Feature) updateMessage(run int64, id, content, reasoning string, isErr, stopped bool) {
+// reasoning 与 usage 一并覆盖：流式增量可能因为节流丢帧，最终结果才是权威值。
+func (f *Feature) updateMessage(run int64, id, content, reasoning string, usage *aiagent.TokenUsage, isErr, stopped bool, errorCode, errorBody string) {
 	if run != f.runID {
 		return
 	}
@@ -720,13 +1167,19 @@ func (f *Feature) updateMessage(run int64, id, content, reasoning string, isErr,
 		if strings.TrimSpace(reasoning) != "" {
 			f.messages[i].Reasoning = reasoning
 		}
+		if usage != nil && !usage.IsZero() {
+			u := *usage
+			f.messages[i].Usage = &u
+		}
 		f.messages[i].Error = isErr
 		f.messages[i].Stopped = stopped
+		f.messages[i].ErrorCode = errorCode
+		f.messages[i].ErrorBody = errorBody
 		return
 	}
 }
 
-// persistChatPrefs 记住聊天选择。
+// persistChatPrefs 记住聊天选择（不再包含温度）。
 func (f *Feature) persistChatPrefs() {
 	cfg := f.deps.Cfg
 	if cfg == nil {
@@ -735,9 +1188,6 @@ func (f *Feature) persistChatPrefs() {
 	cfg.AIChat.LastProviderID = f.providerID
 	cfg.AIChat.LastModelID = f.modelID
 	cfg.AIChat.Mode = f.mode
-	if temp, err := strconv.ParseFloat(strings.TrimSpace(f.tempText), 64); err == nil && temp >= 0 && temp <= 2 {
-		cfg.AIChat.Temperature = temp
-	}
 	if err := f.saveConfig(); err != nil {
 		f.fail(err)
 	}

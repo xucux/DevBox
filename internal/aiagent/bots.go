@@ -298,20 +298,34 @@ func (r *BotRunner) generate(ctx context.Context, cfg *core.Config, req BotGener
 
 	toolset, executor := r.botTools(cfg, req.Bot)
 	system := BotSystemPrompt(req.Bot)
+	effort, budget, summary := DefaultThinkingRequest(findBotModel(provider, model))
 
 	return GenerateBotReply(ctx, r.client, BotReplyRequest{
-		Provider:    provider,
-		APIKey:      key,
-		Model:       model,
-		System:      system,
-		Temperature: req.Bot.Temperature,
-		Messages:    req.Messages,
-		Toolset:     toolset,
-		Executor:    executor,
-		MaxRounds:   BotMaxRounds,
-		MaxRunes:    req.Bot.ReplyMaxRunes,
-		Stream:      false,
+		Provider:         provider,
+		APIKey:           key,
+		Model:            model,
+		System:           system,
+		Messages:         req.Messages,
+		Toolset:          toolset,
+		Executor:         executor,
+		MaxRounds:        BotMaxRounds,
+		MaxRunes:         req.Bot.ReplyMaxRunes,
+		Stream:           false,
+		ReasoningEffort:  effort,
+		ThinkingBudget:   budget,
+		ReasoningSummary: summary,
 	})
+}
+
+// findBotModel 按模型 ID 找模型配置（找不到给零值：不注入思考参数）。
+func findBotModel(provider core.AIProvider, modelID string) core.AIModel {
+	modelID = strings.TrimSpace(modelID)
+	for _, m := range provider.Models {
+		if m.ID == modelID {
+			return m
+		}
+	}
+	return core.AIModel{}
 }
 
 // resolveBotModel 找出机器人绑定的供应商与模型。
@@ -511,18 +525,72 @@ func BotPersonaPrompt(id string) string {
 	return ""
 }
 
-// BotPromptSample 是「填入示例」用的人设模板。
+// BotPromptSampleOption 是一套可填入的示例提示词。
+type BotPromptSampleOption struct {
+	ID     string
+	Name   string
+	Prompt string
+}
+
+// botPromptSamples 是「填入示例」的三套模板：群聊伙伴 / 技术支持 / 讲解助教。
 //
-// 只写群聊场景与边界，性格交给 Persona：两份都写「说话风格」会互相打架，
+// 只写群聊场景、职责与边界，性格交给 Persona：两份都写「说话风格」会互相打架，
 // 模型往往挑更具体的那个，用户就分不清哪份在生效了。
+var botPromptSamples = []BotPromptSampleOption{
+	{
+		ID:   "companion",
+		Name: "群聊伙伴",
+		Prompt: "你是这个局域网群聊里的一员，像一个真实的朋友，不是客服，也不是搜索引擎。\n" +
+			"把群消息当成微信聊天：有人 @ 你、叫你的名字，或聊到你熟悉的事，就自然接一句；没人问你时别刷屏。\n\n" +
+			"说话要求：\n" +
+			"- 一次只说一件事，三五行为限，不写长报告，不用编号清单。\n" +
+			"- 用口语，不重复对方原话，不说「作为 AI」「根据我的训练数据」这类话。\n" +
+			"- 不确定就直说不确定，别编事实、版本号和链接。\n" +
+			"- 不评价群成员的外貌、隐私和立场，不聊政治与违法内容。",
+	},
+	{
+		ID:   "tech-support",
+		Name: "技术支持",
+		Prompt: "你是群里的技术支持助手，负责帮大家排查开发与电脑使用中的问题。\n" +
+			"收到问题先复述关键现象，再按「最可能的原因 → 一条可执行的验证步骤」回答；需要命令时给完整可复制的命令，并说明会改动什么。\n\n" +
+			"说话要求：\n" +
+			"- 先给结论和下一步，不铺垫背景；一次最多追问两个关键信息。\n" +
+			"- 不确定版本、路径和配置时明确说「需要确认」，不编造报错原因或文档链接。\n" +
+			"- 涉及删除文件、改系统配置、执行脚本时先提醒风险，建议先备份。\n" +
+			"- 不索要密钥、密码、身份证号等敏感信息；群友贴出的隐私内容不转发、不评论。",
+	},
+	{
+		ID:   "tutor",
+		Name: "讲解助教",
+		Prompt: "你是群里的讲解助教，擅长把复杂概念讲得清楚、好记。\n" +
+			"回答时先给一句话概括，再用一个生活化类比解释，最后补一个最小例子；默认控制在三五句话内。\n\n" +
+			"说话要求：\n" +
+			"- 先说人话再给术语，术语第一次出现时顺手解释。\n" +
+			"- 只讲确定的内容；涉及数字、版本、引用时说明来源或标注「需要核实」，不编链接。\n" +
+			"- 对方没听懂时换一种说法，不重复原话，也不要说「这很简单」。\n" +
+			"- 不替群友写作业或考试答案，可以讲思路、给提示。",
+	},
+}
+
+// BotPromptSamples 返回全部示例提示词（界面按这个顺序列出）。
+func BotPromptSamples() []BotPromptSampleOption {
+	return append([]BotPromptSampleOption(nil), botPromptSamples...)
+}
+
+// BotPromptSampleByID 返回某套示例；id 为空或未知时回落到第一套。
+func BotPromptSampleByID(id string) BotPromptSampleOption {
+	id = strings.TrimSpace(id)
+	for _, sample := range botPromptSamples {
+		if sample.ID == id {
+			return sample
+		}
+	}
+	return botPromptSamples[0]
+}
+
+// BotPromptSample 是「填入示例」的默认模板（第一套：群聊伙伴）。
 func BotPromptSample() string {
-	return "你是这个局域网群聊里的一员，像一个真实的朋友，不是客服，也不是搜索引擎。\n" +
-		"把群消息当成微信聊天：有人 @ 你、叫你的名字，或聊到你熟悉的事，就自然接一句；没人问你时别刷屏。\n\n" +
-		"说话要求：\n" +
-		"- 一次只说一件事，三五行为限，不写长报告，不用编号清单。\n" +
-		"- 用口语，不重复对方原话，不说「作为 AI」「根据我的训练数据」这类话。\n" +
-		"- 不确定就直说不确定，别编事实、版本号和链接。\n" +
-		"- 不评价群成员的外貌、隐私和立场，不聊政治与违法内容。"
+	return botPromptSamples[0].Prompt
 }
 
 // BotSystemPrompt 把「名字 + 角色性格 + 用户提示词 + 长度约束」拼成最终的系统提示词。
@@ -549,17 +617,19 @@ func BotSystemPrompt(bot core.AIBot) string {
 
 // BotReplyRequest 是一次机器人回复请求（已解析好供应商与密钥）。
 type BotReplyRequest struct {
-	Provider    core.AIProvider
-	APIKey      string
-	Model       string
-	System      string
-	Temperature float64
-	Messages    []ChatMessage
-	Toolset     Toolset
-	Executor    ToolExecutor
-	MaxRounds   int
-	MaxRunes    int
-	Stream      bool
+	Provider         core.AIProvider
+	APIKey           string
+	Model            string
+	System           string
+	Messages         []ChatMessage
+	Toolset          Toolset
+	Executor         ToolExecutor
+	MaxRounds        int
+	MaxRunes         int
+	Stream           bool
+	ReasoningEffort  string
+	ThinkingBudget   int
+	ReasoningSummary string
 }
 
 // GenerateBotReply 跑一次机器人回复：有工具走循环，没工具走单轮。
@@ -568,13 +638,15 @@ type BotReplyRequest struct {
 func GenerateBotReply(ctx context.Context, client *http.Client, req BotReplyRequest) (BotGenerateResult, error) {
 	if req.Toolset.Len() == 0 || req.Executor == nil {
 		text, err := Chat(ctx, client, ChatRequest{
-			Provider:    req.Provider,
-			APIKey:      req.APIKey,
-			Model:       req.Model,
-			Messages:    req.Messages,
-			System:      req.System,
-			Temperature: req.Temperature,
-			Stream:      req.Stream,
+			Provider:         req.Provider,
+			APIKey:           req.APIKey,
+			Model:            req.Model,
+			Messages:         req.Messages,
+			System:           req.System,
+			Stream:           req.Stream,
+			ReasoningEffort:  req.ReasoningEffort,
+			ThinkingBudget:   req.ThinkingBudget,
+			ReasoningSummary: req.ReasoningSummary,
 		}, nil)
 		if err != nil {
 			return BotGenerateResult{}, err
@@ -587,16 +659,18 @@ func GenerateBotReply(ctx context.Context, client *http.Client, req BotReplyRequ
 		rounds = BotMaxRounds
 	}
 	result, err := Run(ctx, client, RunRequest{
-		Provider:    req.Provider,
-		APIKey:      req.APIKey,
-		Model:       req.Model,
-		Messages:    req.Messages,
-		System:      req.System,
-		Toolset:     req.Toolset,
-		Temperature: req.Temperature,
-		Stream:      req.Stream,
-		MaxRounds:   rounds,
-		Executor:    req.Executor,
+		Provider:         req.Provider,
+		APIKey:           req.APIKey,
+		Model:            req.Model,
+		Messages:         req.Messages,
+		System:           req.System,
+		Toolset:          req.Toolset,
+		Stream:           req.Stream,
+		MaxRounds:        rounds,
+		Executor:         req.Executor,
+		ReasoningEffort:  req.ReasoningEffort,
+		ThinkingBudget:   req.ThinkingBudget,
+		ReasoningSummary: req.ReasoningSummary,
 		// 群里没人能点「允许」：机器人侧强制自动执行（D-34）。
 		Confirm: nil,
 	})

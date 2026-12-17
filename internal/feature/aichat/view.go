@@ -3,7 +3,6 @@ package aichat
 import (
 	"context"
 	"net/http"
-	"strconv"
 	"strings"
 
 	vivaapp "github.com/vivaui/viva/app"
@@ -58,14 +57,23 @@ type Feature struct {
 	providerID string
 	modelID    string
 	mode       string
-	tempText   string
-	messages   []Message
-	msgList    ui.ListState
-	input      string
-	sending    bool
-	runID      int64
-	cancel     context.CancelFunc
-	mdStates   map[string]*mdview.State
+	// thinkingOn / thinkingEffort 是本次会话内的思考选择（不落盘，切模型重置为模型配置默认值）；
+	// thinkingEffort 为空表示「默认」，实际力度取模型 thinking.effort。
+	thinkingOn     bool
+	thinkingEffort string
+	thinkingCustom string
+	// pickerOpen / pickerQuery 是底部模型选择浮层的状态。
+	pickerOpen  bool
+	pickerQuery string
+	// msgMenuOpen 记录哪条消息的三点菜单被展开（不落盘）。
+	msgMenuOpen map[string]bool
+	messages    []Message
+	msgList     ui.ListState
+	input       string
+	sending     bool
+	runID       int64
+	cancel      context.CancelFunc
+	mdStates    map[string]*mdview.State
 	// reasonOpen 记录哪条消息的「思考过程」被展开；缺省即折叠（不落盘）。
 	reasonOpen map[string]bool
 	// 会话记录：sessions 是全部会话（最近更新在前），messages 是当前会话的工作副本。
@@ -125,6 +133,7 @@ type Feature struct {
 	botList       ui.ListState
 	botDeleteOpen bool
 	botDeleteID   string
+	botSampleOpen bool
 	botTestOpen   bool
 	botTestInput  string
 	botTestLines  []botTestLine
@@ -184,22 +193,24 @@ type providerForm struct {
 
 // modelForm 是新增/编辑模型的草稿。
 type modelForm struct {
-	ID          string
-	Name        string
-	Context     string
-	Output      string
-	Stream      bool
-	Temperature string
+	ID           string
+	Name         string
+	Context      string
+	Output       string
+	Stream       bool
+	ThinkingJSON string // 思考配置 JSON 文本；留空表示未声明
+	ThinkingErr  string // 最近一次校验错误（打开/修改时清空）
 }
 
 // New 构造 AI 助手页。
 func New(d Deps) *Feature {
 	return &Feature{
-		deps:       d,
-		mdStates:   map[string]*mdview.State{},
-		reasonOpen: map[string]bool{},
-		keyState:   map[string]bool{},
-		keyChecked: map[string]bool{},
+		deps:        d,
+		mdStates:    map[string]*mdview.State{},
+		reasonOpen:  map[string]bool{},
+		msgMenuOpen: map[string]bool{},
+		keyState:    map[string]bool{},
+		keyChecked:  map[string]bool{},
 	}
 }
 
@@ -283,13 +294,11 @@ func (f *Feature) Receive(p handoff.Payload) error {
 func (f *Feature) load() {
 	cfg := f.deps.Cfg
 	if cfg == nil {
-		f.tempText = "0.7"
 		f.mode = core.AIChatModeSSE
 		f.targetChoice = "中文"
 		return
 	}
 	cfg.AIChat = cfg.AIChat.WithDefaults()
-	f.tempText = formatFloat(cfg.AIChat.Temperature)
 	f.mode = cfg.AIChat.Mode
 	f.targetChoice = cfg.AIChat.TranslateTarget
 	f.customTarget = ""
@@ -312,6 +321,7 @@ func (f *Feature) load() {
 	f.providerID = cfg.AIChat.LastProviderID
 	f.modelID = cfg.AIChat.LastModelID
 	f.ensureChatSelection()
+	f.syncThinkingDefaults()
 	if f.selID == "" && len(cfg.AIChat.Providers) > 0 {
 		f.selID = cfg.AIChat.Providers[0].ID
 	}
@@ -562,9 +572,4 @@ func (f *Feature) emptyView(c ui.C, title, action string, onClick func()) {
 			}
 		}
 	})
-}
-
-// formatFloat 用最短形式展示温度。
-func formatFloat(v float64) string {
-	return strconv.FormatFloat(v, 'f', -1, 64)
 }
