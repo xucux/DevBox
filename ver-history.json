@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.2.6",
+      "date": "2026-12-17",
+      "title": "局域网共享更新包、对方版本与笔记快照对比",
+      "title_en": "LAN update sharing, peer versions, and note snapshot diffs",
+      "notes": "## 本次更新\n\n### 更新 · 局域网共享更新包\n\n- 已按官方签名 feed 校验、且尚未清除的更新安装包可在本机建立共享索引；同一局域网内下载同一版本时，优先从邻居节点分块拉取，无邻居、超时、取消或校验失败都静默回退公网下载。\n- 后台扫描已有旧安装包并计算 sha256 建索引，文件被替换/删除时自动失效；接收方仍以 feed 的 size + sha256 全量校验后才落盘安装，信任根不变。\n- 设置页新增「局域网共享更新包」开关（默认开）与可共享包数量显示，走局域网下载时进度条显示来源节点昵称；只向 0.2.6 及以上版本节点发起共享。\n- 共享缓存仅保留最近 3 个版本，超出的安装包与索引条目自动清理，正在发送中被占用的文件跳过本轮清理。\n\n### 局域网聊天 · 对方版本\n\n- 私聊头部在角色后显示对端版本（如「版本 0.2.5」）；旧客户端未上报版本时显示「旧版本」，不再靠猜来排查协议兼容问题。\n\n### 笔记 · 快照预览对比\n\n- 历史快照列表新增「预览对比」入口：弹窗左右并排展示快照与当前编辑器草稿，按行标红删除/修改前内容、标绿新增/修改后内容，顶部显示快照时间、字数与增删行数统计。\n- 预览底部「应用」把快照放入当前编辑器（与「还原」共用同一套可撤销编辑，不直接落盘）；大文本 diff 带内存预算，超限退化为按行号对齐，避免卡顿。\n\n### 优化\n\n- 补齐上述功能的中英文案、单元测试、无头交互测试，更新相关计划、设计图与故障档案。",
+      "notes_en": "## What's new\n\n### Update · LAN package sharing\n\n- Verified, not-yet-cleared update installers are indexed locally and shared over the LAN: when downloading the same build, peers fetch chunks from each other first, with a silent fallback to the public download when no peer is available, on timeout, cancellation, or verification failure.\n- A background scan indexes older cached installers by sha256; entries invalidate when a file changes or disappears, and the receiver still verifies size + sha256 from the signed feed before installing, so the trust root is unchanged.\n- Settings gains a LAN package sharing toggle (on by default) and a count of shareable packages; progress shows the source peer's name, and sharing is only offered to nodes running 0.2.6 or newer.\n- The shared cache keeps only the latest three versions; older packages and index entries are pruned automatically, and files currently being sent are skipped for that round.\n\n### LAN chat · peer versions\n\n- The direct chat header now shows the peer's app version (for example \"version 0.2.5\") after the role; legacy clients that report no version show \"old version\", so protocol compatibility no longer needs guesswork.\n\n### Notes · snapshot diff preview\n\n- History snapshots gain a preview-diff entry: a dialog shows the snapshot on the left and the current editor draft on the right, marking removed/changed lines in red and added/changed lines in green, with snapshot time, word count, and added/removed line totals on top.\n- Apply puts the snapshot into the current editor using the same undoable edit as Restore (no direct disk write); large diffs use a memory budget and fall back to line-number alignment to avoid freezing.\n\n### Improved\n\n- Added Chinese/English copy, unit and headless interaction tests, and updated the related plans, design assets, and fix docs."
+    },
+    {
       "version": "0.2.5",
       "date": "2026-12-17",
       "title": "实时对战牌桌重做与笔记历史快照",
