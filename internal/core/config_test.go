@@ -91,6 +91,24 @@ func TestApplyDefaultsFillsEmptyFields(t *testing.T) {
 	if cfg.UI.Lang != "en-US" {
 		t.Fatalf("已有字段被覆盖: %q", cfg.UI.Lang)
 	}
+	if !cfg.Update.LANShare {
+		t.Fatal("旧配置缺少 lanShare 时应保持默认开启")
+	}
+}
+
+// 旧配置文件显式关闭 lanShare 时必须保留 false，不能被默认值翻转。
+func TestLANShareOffSurvivesReload(t *testing.T) {
+	p := testPaths(t)
+	if err := os.WriteFile(p.ConfigPath(), []byte(`{"version":1,"update":{"lanShare":false}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Update.LANShare {
+		t.Fatal("用户关闭的 lanShare 不应被默认值覆盖")
+	}
 }
 
 func TestClipboardDefaultsAreRecording(t *testing.T) {

@@ -305,7 +305,7 @@ func TestAutoUpdateShowsToastAndDialog(t *testing.T) {
 
 	click(t, driver, "查看")
 	waitShows(t, driver, "一条说明")
-	for _, want := range []string{"当前版本 test", "更新源", "稳定通道", "跳过此版本", "稍后", "安装并重启"} {
+	for _, want := range []string{"当前版本 test", "更新源", "正式版", "Beta版", "跳过此版本", "稍后", "安装并重启"} {
 		if !shows(driver, want) {
 			t.Fatalf("更新弹窗缺少 %q", want)
 		}

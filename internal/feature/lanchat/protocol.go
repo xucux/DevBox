@@ -44,6 +44,15 @@ const (
 	frameBurnRead
 	// frameGroupOpResult 是主节点对 groupOp 的处理结果回执（失败原因要能显示出来）。
 	frameGroupOpResult
+	// 局域网共享更新包（LanCache）：查询 → 提供 → 接受 → 分块 → 完成/取消。
+	// 帧号只追加在末尾；旧版本节点收到未知帧会在 readLoop 的默认分支静默忽略。
+	frameUpdateQuery
+	frameUpdateOffer
+	frameUpdateReject
+	frameUpdateAccept
+	frameUpdateChunk
+	frameUpdateDone
+	frameUpdateCancel
 )
 
 // 节点角色。
@@ -254,6 +263,50 @@ type gameChatMsg struct {
 	FromNick string `json:"fromNick"`
 	Text     string `json:"text"`
 	TS       int64  `json:"ts"`
+}
+
+// 局域网共享更新包（LanCache）帧。
+//
+// 仅传递安装包字节与摘要：接收方必须按签名 feed 的 size + sha256 全量校验，
+// 服务端只按 sha256 查本地索引，不接受任何客户端提供的路径。
+type updateQueryMsg struct {
+	ID     string `json:"id"`
+	SHA256 string `json:"sha256"`
+	Size   int64  `json:"size"`
+}
+
+type updateOfferMsg struct {
+	ID      string `json:"id"`
+	SHA256  string `json:"sha256"`
+	Size    int64  `json:"size"`
+	Version string `json:"version,omitempty"`
+}
+
+type updateRejectMsg struct {
+	ID     string `json:"id"`
+	Reason string `json:"reason,omitempty"`
+}
+
+type updateAcceptMsg struct {
+	ID     string `json:"id"`
+	SHA256 string `json:"sha256"`
+	Offset int64  `json:"offset"`
+}
+
+type updateChunkMsg struct {
+	ID     string `json:"id"`
+	Offset int64  `json:"offset"`
+	Data   []byte `json:"data"`
+}
+
+type updateDoneMsg struct {
+	ID     string `json:"id"`
+	SHA256 string `json:"sha256"`
+}
+
+type updateCancelMsg struct {
+	ID     string `json:"id"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // writeFrame 写一帧：[4 字节大端长度][1 字节类型][payload]。

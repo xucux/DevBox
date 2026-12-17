@@ -68,6 +68,15 @@ type Feature struct {
 	historyRel  string
 	snapshots   []Snapshot
 
+	// 快照预览弹窗：左右对比（左快照 / 右当前草稿），支持应用。
+	snapPreview bool
+	snapRel     string
+	snapSnap    Snapshot
+	snapRows    []diffRow
+	snapAdded   int
+	snapRemoved int
+	snapList    ui.ListState
+
 	// 保存告警弹窗：删除内容超过最近快照 40% 时拦截显式保存。
 	saveWarnOpen bool
 	saveWarnRel  string
@@ -250,6 +259,7 @@ func (f *Feature) View(c ui.C) {
 	f.moveDialog(c)
 	f.confirmDeleteDialog(c)
 	f.historyDialog(c)
+	f.snapshotPreviewDialog(c)
 	f.saveWarnDialog(c)
 
 	// 自动保存开启时：内容变了就排一次保存；告警弹窗未决时先挂起，避免绕过确认。

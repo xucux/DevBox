@@ -62,6 +62,15 @@ type Deps struct {
 	OnSkipVersion  func(string)
 	// UpdateDir 是更新包的下载缓存目录。
 	UpdateDir string
+	// UpdateShare 是局域网共享更新包的缓存索引；与 lanchat 共用同一份（可为 nil）。
+	UpdateShare *updatecore.ShareStore
+	// LanFetch 是局域网拉取实现（lanchat 注入）；为 nil 时跳过局域网步骤。
+	LanFetch updatecore.PeerFetcher
+	// LANShare 是「局域网共享更新包」开关的当前值；OnLANShare 在改动后回调落盘。
+	LANShare   bool
+	OnLANShare func(bool)
+	// InstallUpdate 供测试注入安装动作；为 nil 时走 updatecore.Install。
+	InstallUpdate func(*updatecore.Release, string, func()) error
 	// AutoUpdateDelay / AutoUpdateInterval 是静默自动检查的首次延迟与间隔；0 表示用默认值
 	// （30 秒 / 3 小时）。测试注入毫秒级的值就能跑真实定时循环。
 	AutoUpdateDelay    time.Duration
@@ -174,7 +183,11 @@ type Shell struct {
 	updRelease   *updatecore.Release
 	updErr       string
 	updProgress  float32
-	updMD        mdview.State
+	// updSource 是当前下载的局域网来源节点昵称（空 = 普通 HTTP 下载）。
+	updSource string
+	// lanShare 是「局域网共享更新包」开关的界面值。
+	lanShare bool
+	updMD    mdview.State
 	// 静默自动检查：autoStop 停掉定时循环（测试与退出时用）；updAutoPending 是
 	// 「后台静默检查在途」——它不占 updState，免得每 3 小时把界面翻成「检查中」；
 	// toastedVersion 记住已经弹过通知的版本，同一个版本不再重复打扰。
@@ -206,6 +219,7 @@ func New(d Deps) *Shell {
 		history:        d.VersionHistory,
 		betaUpdates:    d.BetaUpdates,
 		skippedVersion: d.SkippedVersion,
+		lanShare:       d.LANShare,
 		clip:           d.Clipboard.WithDefaults(),
 		autoStart:      d.AutoStart,
 		autoStartErr:   d.AutoStartErr,

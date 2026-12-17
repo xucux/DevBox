@@ -63,14 +63,15 @@ const (
 	keyHistoryNext   = 3612
 	// keyHistoryAllRow 是「全部更新记录」弹窗里的行；与「关于」页的 keyVersionRow
 	// 分开，因为两个列表会同时存在（弹窗叠在设置页上）。
-	keyHistoryAllRow = 3620
-	keyUpdateBeta    = 3700
-	keyUpdateCheck   = 3710
-	keyUpdateInstall = 3711
-	keyUpdateNotes   = 3712
-	keyUpdateCopyErr = 3713
-	keyUpdateProxy   = 3720
-	keyUpdateProxyOK = 3721
+	keyHistoryAllRow  = 3620
+	keyUpdateBeta     = 3700
+	keyUpdateLANShare = 3701
+	keyUpdateCheck    = 3710
+	keyUpdateInstall  = 3711
+	keyUpdateNotes    = 3712
+	keyUpdateCopyErr  = 3713
+	keyUpdateProxy    = 3720
+	keyUpdateProxyOK  = 3721
 	// keyUpdateProxyPreset 起是「快捷填入」的几个本机代理地址按钮。
 	keyUpdateProxyPreset = 3722
 	keyUpdateSource      = 3730

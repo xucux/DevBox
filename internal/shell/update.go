@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -133,6 +134,32 @@ func (s *Shell) updatePane(c ui.C) {
 		s.updateProxyView(c)
 	}
 
+	// 局域网共享更新包：开关同时控制「从邻居拉取」和「向邻居提供」。
+	{
+		shareBefore := s.lanShare
+		shareKey := c.KeyInt(keyUpdateLANShare)
+		var shareSwitch ui.Box
+		ui.Row(shareKey).FillWidth().Items(ui.Center).Gap(12).PadTop(10).Children(func() {
+			ui.Column(shareKey).Grow(1).Gap(2).Children(func() {
+				ui.Text(shareKey, i18n.T("settings.update.lanShare")).FontSize(13)
+				ui.Text(shareKey, i18n.T("settings.update.lanShareHint")).FontSize(11).Muted()
+				if s.deps.UpdateShare != nil {
+					ui.Text(shareKey, i18n.Tf("settings.update.lanShareCount", "n", strconv.Itoa(s.deps.UpdateShare.Count()))).
+						FontSize(11).Muted()
+				}
+			})
+			shareSwitch = ui.Switch(shareKey, &s.lanShare, "").Hit(ui.ID(shareKey), i18n.T("settings.update.lanShare"))
+		})
+		if shareSwitch.Clicked() && s.lanShare != shareBefore {
+			if s.updateBusy() {
+				s.lanShare = shareBefore
+				s.invalidate()
+			} else {
+				s.setLANShare()
+			}
+		}
+	}
+
 	switch s.updState {
 	case updateChecking:
 		ui.Text(c, i18n.T("settings.update.checking")).FontSize(11).Muted()
@@ -141,8 +168,7 @@ func (s *Shell) updatePane(c ui.C) {
 	case updateAvailable:
 		s.updateReleaseView(c)
 	case updateDownloading:
-		ui.Text(c, i18n.Tf("settings.update.downloading", "percent", fmt.Sprintf("%d", int(s.updProgress*100)))).
-			FontSize(12)
+		ui.Text(c, s.updateProgressText(i18n)).FontSize(12)
 		ui.Progress(c, s.updProgress).FillWidth()
 	case updateInstalling:
 		ui.Text(c, i18n.T("settings.update.installing")).FontSize(12)
@@ -697,7 +723,27 @@ func (s *Shell) skipUpdate() {
 	s.invalidate()
 }
 
+// updateProgressText 返回下载进度文案；走局域网时带上来源节点昵称。
+func (s *Shell) updateProgressText(i18n *kit.I18n) string {
+	percent := fmt.Sprintf("%d", int(s.updProgress*100))
+	if strings.TrimSpace(s.updSource) != "" {
+		return i18n.Tf("settings.update.downloadingLan", "peer", s.updSource, "percent", percent)
+	}
+	return i18n.Tf("settings.update.downloading", "percent", percent)
+}
+
+// setLANShare 把开关值回传装配层落盘并重绘（同时通知 lanchat 更新运行期开关）。
+func (s *Shell) setLANShare() {
+	if s.deps.OnLANShare != nil {
+		s.deps.OnLANShare(s.lanShare)
+	}
+	s.invalidate()
+}
+
 // startUpdate 下载安装包并交给平台安装逻辑；安装开始时应用会退出。
+//
+// 获取顺序：本地缓存命中 → 局域网邻居分块拉取（开关开启）→ 配置源 HTTP 下载。
+// 前两步任何失败都静默回退下一步；成功后把安装包登记进共享索引。
 func (s *Shell) startUpdate() {
 	if s.updater == nil || s.updRelease == nil || s.updState != updateAvailable {
 		return
@@ -705,8 +751,11 @@ func (s *Shell) startUpdate() {
 	release := *s.updRelease
 	updater := s.updater
 	app := s.app
+	lanShare := s.lanShare
+	betaUpdates := s.betaUpdates
 	s.updState = updateDownloading
 	s.updProgress = 0
+	s.updSource = ""
 	s.updErr = ""
 	s.invalidate()
 
@@ -714,7 +763,7 @@ func (s *Shell) startUpdate() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
 		last := -1
-		artifact, err := updater.Download(ctx, &release, s.deps.UpdateDir, func(fraction float32) {
+		report := func(fraction float32) {
 			step := int(fraction * 100)
 			if step == last {
 				return
@@ -727,18 +776,21 @@ func (s *Shell) startUpdate() {
 				s.updProgress = fraction
 				s.invalidate()
 			})
-		})
+		}
+		artifact, err := s.obtainUpdateArtifact(ctx, &release, updater, lanShare, report)
 		if err != nil {
 			s.post(func() {
 				if s.updater != updater {
 					return
 				}
 				s.updState = updateAvailable
+				s.updSource = ""
 				s.updErr = kit.Humanize(err)
 				s.invalidate()
 			})
 			return
 		}
+		s.registerSharedArtifact(&release, updater, betaUpdates)
 		s.post(func() {
 			if s.updater != updater {
 				return
@@ -752,17 +804,104 @@ func (s *Shell) startUpdate() {
 				app.Quit()
 			}
 		}
-		if err := updatecore.Install(&release, artifact, quit); err != nil {
+		install := s.deps.InstallUpdate
+		if install == nil {
+			install = updatecore.Install
+		}
+		if err := install(&release, artifact, quit); err != nil {
 			s.post(func() {
 				if s.updater != updater {
 					return
 				}
 				s.updState = updateAvailable
+				s.updSource = ""
 				s.updErr = kit.Humanize(err)
 				s.invalidate()
 			})
 		}
 	}()
+}
+
+// obtainUpdateArtifact 按「本地缓存 → 局域网邻居 → 配置源 HTTP」获取并校验安装包。
+func (s *Shell) obtainUpdateArtifact(ctx context.Context, release *updatecore.Release, updater UpdateBackend, lanShare bool, progress func(float32)) (string, error) {
+	dir := s.deps.UpdateDir
+	// 1) 本地已校验缓存：命中直接复用，不碰网络。
+	if dir != "" {
+		if path, ok := updatecore.CachedArtifact(dir, release.Asset); ok {
+			return path, nil
+		}
+	}
+	// 2) 局域网邻居共享（开关打开、已装配拉取器、资产摘要合法）。
+	sha := updatecore.NormalizeSHA256(release.Asset.SHA256)
+	fileName := updatecore.AssetFileName(release.Asset)
+	if lanShare && s.deps.LanFetch != nil && dir != "" &&
+		updatecore.ValidSHA256(sha) && release.Asset.Size > 0 {
+		req := updatecore.PeerFetchRequest{
+			SHA256: sha, FileName: fileName, Size: release.Asset.Size, Dir: dir,
+		}
+		result, err := s.deps.LanFetch.FetchUpdate(ctx, req, func(peer string) {
+			s.post(func() {
+				if s.updater != updater {
+					return
+				}
+				s.updSource = peer
+				s.invalidate()
+			})
+		}, func(done, total int64) {
+			if total > 0 {
+				progress(float32(done) / float32(total))
+			}
+		})
+		if err == nil && result.Path != "" {
+			return result.Path, nil
+		}
+		if err != nil {
+			s.logUpdate("局域网更新包拉取失败，回退配置源", "err", err)
+		}
+		s.post(func() {
+			if s.updater != updater {
+				return
+			}
+			if s.updSource != "" {
+				s.updSource = ""
+				s.invalidate()
+			}
+		})
+	}
+	// 3) 现有 HTTP 下载（GitHub / 镜像 / 代理 / 续传都不变）。
+	return updater.Download(ctx, release, dir, progress)
+}
+
+// registerSharedArtifact 把刚校验成功的安装包登记进共享索引；失败只记日志不影响安装。
+func (s *Shell) registerSharedArtifact(release *updatecore.Release, updater UpdateBackend, betaUpdates bool) {
+	if s.deps.UpdateShare == nil || release == nil {
+		return
+	}
+	channel := ""
+	if provider, ok := updater.(interface{ Channel() string }); ok {
+		channel = provider.Channel()
+	}
+	if channel == "" {
+		if betaUpdates {
+			channel = "beta"
+		} else {
+			channel = "stable"
+		}
+	}
+	asset := release.Asset
+	err := s.deps.UpdateShare.Register(updatecore.Artifact{
+		SHA256:   updatecore.NormalizeSHA256(asset.SHA256),
+		FileName: updatecore.AssetFileName(asset),
+		Size:     asset.Size,
+		Version:  release.Version,
+		Channel:  channel,
+		OS:       asset.OS,
+		Arch:     asset.Arch,
+		Format:   asset.Format,
+	})
+	if err != nil {
+		s.logUpdate("登记局域网共享更新包失败", "err", err)
+	}
 }
 
 // updateDialog 声明更新弹窗：顶栏更新图标或通知 Toast 的「查看」都会打开它。
@@ -819,8 +958,7 @@ func (s *Shell) updateDialogBody(c ui.C) {
 	})
 
 	if s.updState == updateDownloading {
-		ui.Text(c, i18n.Tf("settings.update.downloading",
-			"percent", fmt.Sprintf("%d", int(s.updProgress*100)))).FontSize(11).PadTop(8)
+		ui.Text(c, s.updateProgressText(i18n)).FontSize(11).PadTop(8)
 		ui.Progress(c, s.updProgress).FillWidth()
 	}
 	if s.updState == updateInstalling {

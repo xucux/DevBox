@@ -17,6 +17,7 @@ import (
 	"github.com/xucux/devbox/internal/core"
 	"github.com/xucux/devbox/internal/core/handoff"
 	corestore "github.com/xucux/devbox/internal/core/store"
+	updatecore "github.com/xucux/devbox/internal/core/update"
 	"github.com/xucux/devbox/internal/feature/aichat"
 	backupfeature "github.com/xucux/devbox/internal/feature/backup"
 	"github.com/xucux/devbox/internal/feature/clipboard"
@@ -238,6 +239,10 @@ func Boot(o Options) error {
 		},
 	})
 	botRunner.Sync(o.Config.AIChat.Bots)
+	// 更新缓存与局域网共享索引：shell（下载编排/设置）与 lanchat（协议收发）共用同一份。
+	updateDir := filepath.Join(o.Paths.Cache, "update")
+	updateShare := updatecore.OpenShareStore(updateDir, func() { invalidator.Invalidate() })
+	go updateShare.ScanLegacy()
 	lanchatFeature := lanchat.New(lanchat.Deps{
 		I18n:         i18n,
 		Notes:        noteSource,
@@ -246,6 +251,8 @@ func Boot(o Options) error {
 		AppVersion:   o.Version,
 		Paths:        o.Paths,
 		DB:           lanchatDB,
+		UpdateShare:  updateShare,
+		LANShare:     o.Config.Update.LANShare,
 		Log:          o.Logger,
 		Invalidate:   func() { invalidator.Invalidate() },
 		Post:         func(fn func()) bool { return invalidator.Post(fn) },
@@ -545,7 +552,17 @@ func Boot(o Options) error {
 				o.Logger.Warn("保存更新代理失败", "err", err)
 			}
 		},
-		UpdateDir: filepath.Join(o.Paths.Cache, "update"),
+		UpdateDir:   updateDir,
+		UpdateShare: updateShare,
+		LanFetch:    lanchatFeature,
+		LANShare:    o.Config.Update.LANShare,
+		OnLANShare: func(enabled bool) {
+			o.Config.Update.LANShare = enabled
+			if err := core.Save(o.Paths, o.Config); err != nil && o.Logger != nil {
+				o.Logger.Warn("保存局域网共享更新包开关失败", "err", err)
+			}
+			lanchatFeature.SetLANShare(enabled)
+		},
 		// 静默检查更新的失败只写日志（启动 30 秒后一次、之后每 3 小时一次，走镜像通道）。
 		Log:  o.Logger,
 		Post: func(fn func()) bool { return invalidator.Post(fn) },

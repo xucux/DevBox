@@ -349,6 +349,55 @@ func (e *Engine) readLoop(pc *peerConn) {
 					handler.HandleGameChat(pc.nodeID, msg)
 				}
 			}
+		case frameUpdateQuery:
+			var msg updateQueryMsg
+			if json.Unmarshal(payload, &msg) == nil {
+				if handler := e.updateHandler(); handler != nil {
+					handler.HandleUpdateQuery(pc.nodeID, msg)
+				}
+			}
+		case frameUpdateOffer:
+			var msg updateOfferMsg
+			if json.Unmarshal(payload, &msg) == nil {
+				if handler := e.updateHandler(); handler != nil {
+					handler.HandleUpdateOffer(pc.nodeID, msg)
+				}
+			}
+		case frameUpdateReject:
+			var msg updateRejectMsg
+			if json.Unmarshal(payload, &msg) == nil {
+				if handler := e.updateHandler(); handler != nil {
+					handler.HandleUpdateReject(pc.nodeID, msg)
+				}
+			}
+		case frameUpdateAccept:
+			var msg updateAcceptMsg
+			if json.Unmarshal(payload, &msg) == nil {
+				if handler := e.updateHandler(); handler != nil {
+					handler.HandleUpdateAccept(pc.nodeID, msg)
+				}
+			}
+		case frameUpdateChunk:
+			var msg updateChunkMsg
+			if json.Unmarshal(payload, &msg) == nil {
+				if handler := e.updateHandler(); handler != nil {
+					handler.HandleUpdateChunk(pc.nodeID, msg)
+				}
+			}
+		case frameUpdateDone:
+			var msg updateDoneMsg
+			if json.Unmarshal(payload, &msg) == nil {
+				if handler := e.updateHandler(); handler != nil {
+					handler.HandleUpdateDone(pc.nodeID, msg)
+				}
+			}
+		case frameUpdateCancel:
+			var msg updateCancelMsg
+			if json.Unmarshal(payload, &msg) == nil {
+				if handler := e.updateHandler(); handler != nil {
+					handler.HandleUpdateCancel(pc.nodeID, msg)
+				}
+			}
 		case frameBye:
 			e.dropConn(pc)
 			return
@@ -439,6 +488,9 @@ func (e *Engine) dropConn(pc *peerConn) {
 	if changed {
 		e.kickSync()
 		e.Notify()
+	}
+	if handler, ok := e.deps.Handler.(PeerGoneHandler); ok {
+		handler.HandlePeerDisconnected(pc.nodeID)
 	}
 }
 

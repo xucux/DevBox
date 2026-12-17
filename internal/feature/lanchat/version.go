@@ -5,6 +5,19 @@ import (
 	"strings"
 )
 
+// versionLabel 把对端应用版本格式化进私聊头部副标题。
+//
+// 旧客户端不上报版本时明确显示「旧版本」，而不是悄悄省略这一项——
+// 否则用户只会看到「对方好像少了点什么」。
+func (f *Feature) versionLabel(version string) string {
+	version = strings.TrimSpace(version)
+	version = strings.TrimPrefix(strings.TrimPrefix(version, "v"), "V")
+	if version == "" {
+		return f.deps.I18n.T("lanchat.versionLegacy")
+	}
+	return f.deps.I18n.Tf("lanchat.version", "version", version)
+}
+
 // botGroupMinVersion 是「群资料里带机器人、且认识 inviteBot/updateBot/kickBot」的最低版本。
 //
 // 机器人成员是 P5 加的：旧版本主节点（< 0.1.17）处理这些 op 会直接 return Group{}，

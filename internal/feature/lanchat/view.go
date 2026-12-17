@@ -20,6 +20,7 @@ import (
 
 	"github.com/xucux/devbox/internal/core"
 	corestore "github.com/xucux/devbox/internal/core/store"
+	updatecore "github.com/xucux/devbox/internal/core/update"
 	"github.com/xucux/devbox/internal/kit"
 	"github.com/xucux/devbox/internal/platform"
 	"github.com/xucux/devbox/internal/platform/clip"
@@ -79,6 +80,11 @@ type Deps struct {
 	// Notes 提供笔记列表与正文（只读）。为空时「发送笔记」入口不出现。
 	// 写入走 handoff.Send("notes", ...)，不在 feature 之间直接调用。
 	Notes NoteSource
+	// UpdateShare 是局域网共享更新包的缓存索引（可为 nil：测试或未启用共享）。
+	// 与 shell 共用 app.Boot 创建的同一份 ShareStore（feature 之间不互相 import）。
+	UpdateShare *updatecore.ShareStore
+	// LANShare 是「局域网共享更新包」开关的初始值（来自配置，默认开）。
+	LANShare bool
 }
 
 // Feature 是局域网聊天页。界面字段只在窗口线程读写；引擎状态通过快照读取。
@@ -93,6 +99,10 @@ type Feature struct {
 	engineMu sync.RWMutex
 	engine   *Engine
 	chat     *ChatStore
+
+	// 局域网共享更新包：lanShare 是开关（atomic，网络线程也会读），updateHub 管理拉取/提供服务端会话。
+	lanShare  atomic.Bool
+	updateHub *updateShareHub
 
 	tab            int
 	visible        bool // 当前页是否处于壳层激活状态；由 OnShow/OnHide 维护
@@ -358,7 +368,7 @@ type Feature struct {
 
 // New 构造局域网聊天页。
 func New(d Deps) *Feature {
-	return &Feature{
+	f := &Feature{
 		deps:             d,
 		incoming:         map[string]*incomingTransfer{},
 		outgoing:         map[string]*outgoingTransfer{},
@@ -380,7 +390,10 @@ func New(d Deps) *Feature {
 		diceRoll:        map[string]time.Duration{},
 		emojiTab:        emojiTabRecent,
 		emojiSub:        emojiTabRecent,
+		updateHub:       newUpdateShareHub(),
 	}
+	f.lanShare.Store(d.LANShare)
+	return f
 }
 
 // UnreadCount 返回全部会话未读总数，供侧栏与托盘使用。
@@ -539,10 +552,19 @@ func (f *Feature) OnHide() {
 func (f *Feature) Close() {
 	f.StopBotReplies()
 	f.stopH5()
+	if f.updateHub != nil {
+		f.updateHub.closeAll()
+	}
 	f.stopEngine()
 	f.stopBurnTimers()
 	f.closeTransfers()
 }
+
+// SetLANShare 更新「局域网共享更新包」开关（设置页切换时由 app 回调）。
+func (f *Feature) SetLANShare(enabled bool) { f.lanShare.Store(enabled) }
+
+// LANShareEnabled 返回当前是否允许拉取/提供局域网更新包。
+func (f *Feature) LANShareEnabled() bool { return f.lanShare.Load() }
 
 // View 声明整页：消息 / 联系人 / 设置。
 func (f *Feature) View(c ui.C) {
@@ -1159,6 +1181,7 @@ func (f *Feature) chatHeader() (title, subtitle string) {
 		details = append(details, peer.IP)
 	}
 	details = append(details, f.roleLabel(peer.Role))
+	details = append(details, f.versionLabel(peer.AppVersion))
 	return title, strings.Join(details, " · ")
 }
 

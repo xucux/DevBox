@@ -66,6 +66,24 @@ type FileHandler interface {
 	HandleBurnRead(fromNode, msgID, actor string)
 }
 
+// UpdateHandler 是局域网共享更新包的可选回调；Feature 实现它。
+//
+// 回调在对应连接的读循环 goroutine 上执行：不得阻塞做重活（大文件读写另起 goroutine）。
+type UpdateHandler interface {
+	HandleUpdateQuery(fromNode string, msg updateQueryMsg)
+	HandleUpdateOffer(fromNode string, msg updateOfferMsg)
+	HandleUpdateReject(fromNode string, msg updateRejectMsg)
+	HandleUpdateAccept(fromNode string, msg updateAcceptMsg)
+	HandleUpdateChunk(fromNode string, msg updateChunkMsg)
+	HandleUpdateDone(fromNode string, msg updateDoneMsg)
+	HandleUpdateCancel(fromNode string, msg updateCancelMsg)
+}
+
+// PeerGoneHandler 可选：TCP 连接断开时通知（更新包共享用来尽快停掉发送/拉取）。
+type PeerGoneHandler interface {
+	HandlePeerDisconnected(nodeID string)
+}
+
 // GameHandler 是实时对战的可选回调。
 type GameHandler interface {
 	HandleGameRoom(fromNode string, msg gameRoomMsg)
@@ -576,6 +594,43 @@ func (e *Engine) SendFileReceipt(nodeID, msgID string, ok bool, reason string) b
 // SendBurnRead 告诉发送方「这条阅后即焚消息已被查看」。
 func (e *Engine) SendBurnRead(nodeID, msgID, actor string) bool {
 	return e.sendTo(nodeID, frameBurnRead, burnReadMsg{ID: msgID, Actor: actor})
+}
+
+// 局域网更新包共享的发送入口。
+func (e *Engine) SendUpdateQuery(nodeID string, msg updateQueryMsg) bool {
+	return e.sendTo(nodeID, frameUpdateQuery, msg)
+}
+
+func (e *Engine) SendUpdateOffer(nodeID string, msg updateOfferMsg) bool {
+	return e.sendTo(nodeID, frameUpdateOffer, msg)
+}
+
+func (e *Engine) SendUpdateReject(nodeID string, msg updateRejectMsg) bool {
+	return e.sendTo(nodeID, frameUpdateReject, msg)
+}
+
+func (e *Engine) SendUpdateAccept(nodeID string, msg updateAcceptMsg) bool {
+	return e.sendTo(nodeID, frameUpdateAccept, msg)
+}
+
+func (e *Engine) SendUpdateChunk(nodeID string, msg updateChunkMsg) bool {
+	return e.sendTo(nodeID, frameUpdateChunk, msg)
+}
+
+func (e *Engine) SendUpdateDone(nodeID string, msg updateDoneMsg) bool {
+	return e.sendTo(nodeID, frameUpdateDone, msg)
+}
+
+func (e *Engine) SendUpdateCancel(nodeID string, msg updateCancelMsg) bool {
+	return e.sendTo(nodeID, frameUpdateCancel, msg)
+}
+
+func (e *Engine) updateHandler() UpdateHandler {
+	handler, ok := e.deps.Handler.(UpdateHandler)
+	if !ok {
+		return nil
+	}
+	return handler
 }
 
 func (e *Engine) fileHandler() FileHandler {

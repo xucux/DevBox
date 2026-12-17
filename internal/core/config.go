@@ -224,6 +224,8 @@ type UpdateConfig struct {
 	//
 	// 只影响更新链路，不动其它网络请求——用户设代理通常就是为了更新这一个动作。
 	Proxy string `json:"proxy,omitempty"`
+	// LANShare 是「局域网共享更新包」开关：开时既从邻居拉取也向邻居提供，默认开。
+	LANShare bool `json:"lanShare"`
 }
 
 // 更新代理的三种取值语义；空串等价 system。
@@ -1035,7 +1037,7 @@ func Default() *Config {
 		Clipboard: ClipboardConfig{MaxEntries: 2000, MaxTextKB: 1024},
 		Recommend: RecommendConfig{URL: DefaultRecommendURL},
 		Backup:    BackupConfig{WebDAV: WebDAVConfig{RemoteDir: "/DevBox"}},
-		Update:    UpdateConfig{Source: UpdateSourceGitHub, Mirror: DefaultUpdateMirror},
+		Update:    UpdateConfig{Source: UpdateSourceGitHub, Mirror: DefaultUpdateMirror, LANShare: true},
 		MCP:       MCPConfig{Transport: "auto", TimeoutS: 30},
 		AIChat: AIChatConfig{
 			Mode:            AIChatModeSSE,

@@ -211,9 +211,46 @@ func (f *Feature) openHistory() {
 
 // restoreSnapshot 把一份快照内容放回编辑器（作为一次可撤销编辑，不直接落盘）。
 func (f *Feature) restoreSnapshot(snap Snapshot) {
+	f.historyOpen = false
+	f.applySnapshot(f.historyRel, snap, "notes.restored")
+}
+
+// openSnapshotPreview 打开快照的左右对比预览弹窗：左快照、右当前内容。
+//
+// 只看当前笔记：预览期间若切走，应用时会校验 rel 并按「未应用」处理。
+func (f *Feature) openSnapshotPreview(snap Snapshot) {
+	rel := f.historyRel
+	if rel == "" {
+		rel = f.active
+	}
+	current := f.draftText()
+	if rel != f.active {
+		current = f.savedText(rel)
+	}
+	f.historyOpen = false
+	f.snapRel = rel
+	f.snapSnap = snap
+	diff := diffTexts(snap.Content, current)
+	f.snapRows = diff.Rows
+	f.snapAdded = diff.Added
+	f.snapRemoved = diff.Removed
+	f.snapPreview = true
+	f.snapList.ScrollTo(0, ui.ListStart)
+	f.validate()
+}
+
+// applyPreviewSnapshot 把预览中的快照应用到编辑器并关闭预览弹窗。
+func (f *Feature) applyPreviewSnapshot() {
+	rel, snap := f.snapRel, f.snapSnap
+	f.snapPreview = false
+	f.applySnapshot(rel, snap, "notes.applied")
+}
+
+// applySnapshot 把快照正文作为一次可撤销的编辑放回当前编辑器（不直接落盘）。
+func (f *Feature) applySnapshot(rel string, snap Snapshot, toastKey string) {
 	s := f.cur()
-	if s == nil || f.historyRel != f.active {
-		f.historyOpen = false
+	if rel == "" || rel != f.active || s == nil {
+		f.validate()
 		return
 	}
 	if s.draft() != snap.Content {
@@ -225,8 +262,7 @@ func (f *Feature) restoreSnapshot(snap Snapshot) {
 			s.field.SetText(snap.Content)
 		}
 	}
-	f.historyOpen = false
-	f.toaster.Show(f.deps.I18n.T("notes.restored"), "", ui.ToastSuccess)
+	f.toaster.Show(f.deps.I18n.T(toastKey), "", ui.ToastSuccess)
 	f.validate()
 }
 
@@ -283,6 +319,10 @@ func (f *Feature) historyDialog(c ui.C) {
 										}
 									})
 									// 每行按钮用快照名作稳定键，避免同标签按钮互相串位。
+									if ui.Button(c.Key("notes.previewSnap."+snap.Name), i18n.T("notes.previewSnapshot")).
+										Ghost().Small().Clicked() {
+										f.openSnapshotPreview(snap)
+									}
 									if ui.Button(c.Key("notes.restore."+snap.Name), i18n.T("notes.restore")).
 										Outline().Small().Clicked() {
 										f.restoreSnapshot(snap)
