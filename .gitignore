@@ -17,6 +17,7 @@ node_modules/
 *.log
 logs/
 tmp/
+
 .cache/
 
 # 编辑器
@@ -43,3 +44,5 @@ Thumbs.db
 .workbuddy/
 fixdoc
 参考/**
+/.openidea/
+/.omo/run-continuation/

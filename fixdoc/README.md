@@ -31,3 +31,4 @@
 | 2026-12-16 | [其他模块顶部 errorBar 统一改为 toast](./2026-12-16-其他模块错误条统一改toast.md) | aichat/backup/clipboard/env/git/manual/net/power/process/recommend/sticky/tools/mcp 移除 alert 错误条，新增 kit.DrainErrorToast/ToasterOnce |
 | 2026-12-16 | [macOS 命令面板快捷键测试](./2026-12-16-macOS命令面板快捷键测试.md) | internal/shell 测试改用 `ui.Primary`（mac 为 ⌘K） |
 | 2026-12-16 | [发送与预览图片不支持 GIF 动图](./2026-12-16-发送与预览图片不支持GIF动图.md) | internal/feature/lanchat 发送图片保留 GIF、气泡与预览逐帧播放动图 |
+| 2026-12-17 | [笔记撤销串篇与自动保存默认开启](./2026-12-17-笔记撤销串篇与自动保存默认开启.md) | internal/feature/notes 按篇独立编辑器/撤销栈、手动保存默认关闭自动保存、历史快照与 40% 删除告警 |

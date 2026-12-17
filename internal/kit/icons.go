@@ -524,6 +524,30 @@ var (
 		poly(false, 16, 6, 21, 6, 21, 18, 16, 18),
 		line(12, 3, 12, 21), line(9, 3, 15, 3), line(9, 21, 15, 21),
 	)...)
+	// IconActionSave 保存：软盘（外框 + 上标签 + 下纸面）。
+	IconActionSave = icon(join(
+		poly(true, 4, 4, 17, 4, 20, 7, 20, 20, 4, 20),
+		poly(false, 8, 4, 8, 9, 16, 9, 16, 4),
+		poly(false, 7, 20, 7, 13, 17, 13, 17, 20),
+	)...)
+	// IconActionUndo 撤销：向左回转的箭头。
+	IconActionUndo = icon(join(
+		poly(false, 9, 14, 4, 9, 9, 4),
+		[]gfx.PathCommand{gfx.MoveTo(4, 9), gfx.LineTo(14, 9),
+			gfx.CubicTo(18, 9, 20, 12, 20, 15), gfx.CubicTo(20, 18, 18, 20, 14, 20), gfx.LineTo(9, 20)},
+	)...)
+	// IconActionRedo 恢复：IconActionUndo 的左右镜像。
+	IconActionRedo = icon(join(
+		poly(false, 15, 14, 20, 9, 15, 4),
+		[]gfx.PathCommand{gfx.MoveTo(20, 9), gfx.LineTo(10, 9),
+			gfx.CubicTo(6, 9, 4, 12, 4, 15), gfx.CubicTo(4, 18, 6, 20, 10, 20), gfx.LineTo(15, 20)},
+	)...)
+	// IconActionHistory 历史快照：带指针的时钟。
+	IconActionHistory = icon(join(
+		circle(12, 12, 9),
+		line(12, 7, 12, 12),
+		line(12, 12, 16, 14),
+	)...)
 	// IconNavCollapse 与 IconNavExpand 的箭头指向下一步的移动方向。
 	IconNavCollapse = icon(join(
 		poly(true, 2, 4, 22, 4, 22, 20, 2, 20), line(8, 4, 8, 20), poly(false, 16, 9, 13, 12, 16, 15),

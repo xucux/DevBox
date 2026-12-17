@@ -243,6 +243,7 @@ func (s *Store) Rename(rel, newName string) (Note, error) {
 	if err := os.Rename(oldPath, newPath); err != nil {
 		return Note{}, fmt.Errorf("重命名失败: %w", err)
 	}
+	s.moveSnapshots(rel, candidate)
 	return Note{Rel: candidate, Title: base, Group: group}, nil
 }
 
@@ -259,6 +260,7 @@ func (s *Store) Delete(rel, backupRoot string) error {
 		if err := os.Remove(path); err != nil {
 			return fmt.Errorf("删除笔记失败: %w", err)
 		}
+		s.removeSnapshots(rel)
 		return nil
 	}
 	destDir := filepath.Join(backupRoot, "notes", time.Now().Format("20060102-150405"))
@@ -269,6 +271,7 @@ func (s *Store) Delete(rel, backupRoot string) error {
 	if err := os.Rename(path, dest); err != nil {
 		return fmt.Errorf("移动笔记到备份失败: %w", err)
 	}
+	s.removeSnapshots(rel)
 	return nil
 }
 
@@ -465,6 +468,7 @@ func (s *Store) RenameGroup(oldPath, newPath string) (string, error) {
 	if err := os.Rename(oldAbs, newAbs); err != nil {
 		return "", fmt.Errorf("重命名目录失败: %w", err)
 	}
+	s.moveGroupSnapshots(oldClean, newClean)
 	return newClean, nil
 }
 
@@ -474,7 +478,11 @@ func (s *Store) DeleteGroup(path string) error {
 	if clean == "" {
 		return errors.New("目录名不能为空")
 	}
-	return s.moveTreeToBackup(clean)
+	if err := s.moveTreeToBackup(clean); err != nil {
+		return err
+	}
+	s.removeSnapshots(clean)
+	return nil
 }
 
 // DeleteGroupHard 彻底删除整个目录（连同其中笔记），不进备份目录。
@@ -490,6 +498,7 @@ func (s *Store) DeleteGroupHard(path string) error {
 	if err := os.RemoveAll(src); err != nil {
 		return fmt.Errorf("删除目录失败: %w", err)
 	}
+	s.removeSnapshots(clean)
 	return nil
 }
 
@@ -555,6 +564,7 @@ func (s *Store) MoveNote(rel, targetGroup string) (Note, error) {
 	if err := os.Rename(oldPath, newPath); err != nil {
 		return Note{}, fmt.Errorf("移动笔记失败: %w", err)
 	}
+	s.moveSnapshots(rel, candidate)
 	return Note{Rel: candidate, Title: base, Group: target}, nil
 }
 

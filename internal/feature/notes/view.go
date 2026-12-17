@@ -51,21 +51,29 @@ type Feature struct {
 	active     string
 	listHidden bool
 
-	draft      string
-	saved      string
-	openedAt   time.Time
-	openedSize int64
-
 	// viewMode 是三态视图：viewEdit / viewSplit / viewPreview。
 	viewMode int
-	conflict bool
 	// index 是全文搜索的正文缓存：rel → 小写正文（前 64KB）。
 	// 增量维护：reload 补缺失项、flush 直接用草稿更新当前项。
 	index map[string]string
 
-	saveQueued bool
-	status     string
-	err        string
+	// sessions 按篇保存编辑会话（独立编辑器 + 独立撤销/重做历史 + 未保存草稿）。
+	// 切换笔记时各篇保持自己的撤销栈与草稿，撤销/恢复只作用于当前选中笔记。
+	sessions map[string]*noteSession
+	// autoSave 是自动保存开关（配置记忆，缺省关闭）；关闭时只有显式保存才落盘。
+	autoSave bool
+
+	// 历史快照弹窗：historyRel 是打开弹窗时的笔记，snapshots 是当时的快照列表。
+	historyOpen bool
+	historyRel  string
+	snapshots   []Snapshot
+
+	// 保存告警弹窗：删除内容超过最近快照 40% 时拦截显式保存。
+	saveWarnOpen bool
+	saveWarnRel  string
+	saveWarnPct  int
+
+	err string
 
 	// 重命名弹窗：只改当前笔记的文件名，不改所在目录。
 	renameOpen bool
@@ -120,6 +128,7 @@ func New(d Deps) *Feature {
 	f := &Feature{
 		deps:          d,
 		index:         map[string]string{},
+		sessions:      map[string]*noteSession{},
 		treeExpanded:  map[string]bool{},
 		codeCopiedIdx: -1,
 	}
@@ -150,13 +159,16 @@ func (f *Feature) Receive(p handoff.Payload) error {
 // OnShow 每次切到笔记页时重扫一次目录。
 //
 // 外部改动（聊天里「保存到我的笔记」新建的文件、编辑器里手动存盘的 md）
-// 只有重扫才看得到；顺带把当前未落盘的草稿先存了，避免重扫覆盖编辑内容。
+// 只有重扫才看得到。自动保存开启时沿用旧行为先把草稿落盘；关闭时保留各篇草稿，
+// 不静默写盘。
 func (f *Feature) OnShow() {
 	if !f.loaded {
 		return
 	}
-	if f.draft != f.saved {
-		f.flush()
+	if f.autoSave {
+		if s := f.cur(); s != nil && s.dirty() {
+			f.flush()
+		}
 	}
 	f.reload()
 }
@@ -176,6 +188,11 @@ func (f *Feature) View(c ui.C) {
 	i18n := f.deps.I18n
 	theme := c.Theme()
 
+	// Ctrl/⌘+S 保存当前笔记：走与保存图标一致的 40% 删除告警检查。
+	if f.active != "" && ui.Shortcut(c, ui.Primary, "s") {
+		f.requestSave()
+	}
+
 	ui.Row(c).Fill().Children(func() {
 		if !f.listHidden {
 			f.list(c)
@@ -186,15 +203,20 @@ func (f *Feature) View(c ui.C) {
 			f.header(c)
 			ui.Divider(c)
 
-			if f.conflict {
+			if f.cur() != nil {
+				f.toolbar(c)
+				ui.Divider(c)
+			}
+
+			if s := f.cur(); s != nil && s.conflict {
 				ui.Row(c).FillWidth().PadX(16).PadY(8).Gap(8).Items(ui.Center).Background(theme.Muted).Children(func() {
 					ui.Text(c, i18n.T("notes.conflict")).FontSize(12).Grow(1)
 					if ui.Button(c, i18n.T("notes.overwrite")).Outline().Clicked() {
-						f.conflict = false
+						s.conflict = false
 						f.flush()
 					}
 					if ui.Button(c, i18n.T("notes.reload")).Outline().Clicked() {
-						f.open(f.active)
+						f.reloadActiveFromDisk()
 					}
 				})
 			}
@@ -227,9 +249,12 @@ func (f *Feature) View(c ui.C) {
 	f.groupDialog(c)
 	f.moveDialog(c)
 	f.confirmDeleteDialog(c)
+	f.historyDialog(c)
+	f.saveWarnDialog(c)
 
-	// 内容变了就排一次保存；回调在窗口线程执行。
-	if !f.conflict && f.draft != f.saved && !f.saveQueued {
+	// 自动保存开启时：内容变了就排一次保存；告警弹窗未决时先挂起，避免绕过确认。
+	if s := f.cur(); s != nil && f.autoSave && !s.conflict && s.dirty() && !s.saveQueued &&
+		!(f.saveWarnOpen && f.saveWarnRel == f.active) {
 		f.scheduleSave()
 	}
 
@@ -246,10 +271,22 @@ func (f *Feature) documentInset() float32 {
 }
 
 func (f *Feature) editor(c ui.C) {
+	s := f.cur()
+	if s == nil {
+		return
+	}
 	i18n, theme := f.deps.I18n, c.Theme()
-	ui.TextArea(c, &f.draft, i18n.T("notes.body"), i18n.T("notes.placeholder")).
+	area := ui.TextArea(c, &s.field, i18n.T("notes.body"), i18n.T("notes.placeholder")).
 		FillWidth().Grow(1).PadX(f.documentInset()).PadY(22).FontSize(15).
 		Background(theme.Card).Radius(0).Border(0, theme.Card).Shadow(gfx.ShadowNone)
+	// 撤销/恢复控件级快捷键：只在焦点位于当前笔记编辑器内时接管，
+	// 不会抢走左侧搜索框的撤销；切换笔记后编辑器已换成另一篇自己的，历史互不串。
+	if area.Shortcut(ui.Primary, "z") {
+		f.undo()
+	}
+	if area.Shortcut(ui.Primary, "y") || area.Shortcut(ui.Primary|ui.Shift, "z") {
+		f.redo()
+	}
 }
 
 // list 声明左侧目录树。
@@ -628,10 +665,11 @@ func (f *Feature) modeSwitch(c ui.C) {
 
 // statusColor 返回保存状态对应的语义色。
 func (f *Feature) statusColor(theme *gfx.Theme) gfx.Color {
+	s := f.cur()
 	switch {
-	case f.conflict:
+	case s != nil && s.conflict:
 		return theme.Danger
-	case f.draft != f.saved:
+	case s != nil && s.dirty():
 		return theme.WarningColor()
 	default:
 		return theme.Success
@@ -696,6 +734,7 @@ func (f *Feature) bootstrap() {
 	f.loaded = true
 	if f.deps.Cfg != nil {
 		f.listHidden = f.deps.Cfg.Notes.HideList
+		f.autoSave = f.deps.Cfg.Notes.AutoSave
 		switch f.deps.Cfg.Notes.View {
 		case "split":
 			f.viewMode = viewSplit
@@ -815,10 +854,11 @@ func (f *Feature) applyRename() {
 		return
 	}
 	// 重命名会换路径，先把当前草稿写到旧文件，避免丢改动。
-	if f.draft != f.saved {
+	s := f.cur()
+	if s != nil && s.dirty() {
 		f.flush()
-		if f.draft != f.saved {
-			if f.conflict {
+		if s.dirty() {
+			if s.conflict {
 				f.renameErr = i18n.T("notes.renameConflict")
 			} else if f.err != "" {
 				f.renameErr = f.err
@@ -829,10 +869,16 @@ func (f *Feature) applyRename() {
 		}
 	}
 
-	note, err := f.deps.Store.Rename(f.active, f.renameText)
+	oldRel := f.active
+	note, err := f.deps.Store.Rename(oldRel, f.renameText)
 	if err != nil {
 		f.renameErr = err.Error()
 		return
+	}
+	// 会话（含撤销栈与未保存草稿）跟随新路径。
+	if s := f.sessions[oldRel]; s != nil {
+		delete(f.sessions, oldRel)
+		f.sessions[note.Rel] = s
 	}
 	f.renameOpen = false
 	f.renameErr = ""
@@ -938,10 +984,19 @@ func (f *Feature) remapAfterGroupMove(oldPath, newPath string) {
 	}
 	f.treeExpanded = expanded
 
+	// 会话键（含撤销栈与草稿）跟着目录路径一起迁移。
+	if len(f.sessions) > 0 {
+		migrated := make(map[string]*noteSession, len(f.sessions))
+		for rel, s := range f.sessions {
+			migrated[remap(rel)] = s
+		}
+		f.sessions = migrated
+	}
 	if f.active != "" {
-		oldGroup, _ := splitRel(f.active)
-		if oldGroup == oldPath || strings.HasPrefix(oldGroup+"/", prefix) {
-			f.open(remap(f.active))
+		if remapped := remap(f.active); remapped != f.active {
+			f.active = remapped
+			f.clearSelection()
+			f.rememberLastOpened(remapped)
 		}
 	}
 }
@@ -985,18 +1040,26 @@ func (f *Feature) applyMoveDialog() {
 	}
 	target := f.moveChoices[f.moveSelected]
 	if f.moveIsNote {
-		note, err := f.deps.Store.MoveNote(f.moveSource, target)
+		oldRel := f.moveSource
+		note, err := f.deps.Store.MoveNote(oldRel, target)
 		if err != nil {
 			f.moveErr = err.Error()
 			return
+		}
+		// 会话（含撤销栈与未保存草稿）跟随新路径，避免写回旧路径或丢撤销历史。
+		if s := f.sessions[oldRel]; s != nil {
+			delete(f.sessions, oldRel)
+			f.sessions[note.Rel] = s
 		}
 		f.moveOpen = false
 		f.reload()
 		if f.treeExpanded != nil && target != "" {
 			f.treeExpanded[target] = true
 		}
-		if f.active == f.moveSource {
-			f.open(note.Rel)
+		if f.active == oldRel {
+			f.active = note.Rel
+			f.clearSelection()
+			f.rememberLastOpened(note.Rel)
 		}
 		return
 	}
@@ -1043,6 +1106,7 @@ func (f *Feature) applyConfirmDelete() {
 			f.toaster.Show(i18n.T("notes.deleteFailed")+": "+kit.Humanize(err), "", ui.ToastError)
 			return
 		}
+		delete(f.sessions, f.confirmPath)
 	} else {
 		group, _ := splitRel(f.active)
 		wasActive = group == f.confirmPath || strings.HasPrefix(group+"/", f.confirmPath+"/")
@@ -1054,13 +1118,20 @@ func (f *Feature) applyConfirmDelete() {
 			f.toaster.Show(i18n.T("notes.deleteFailed")+": "+kit.Humanize(err), "", ui.ToastError)
 			return
 		}
+		// 目录内的会话一并丢弃（撤销栈不再有意义）。
+		prefix := f.confirmPath + "/"
+		for rel := range f.sessions {
+			group, _ := splitRel(rel)
+			if group == f.confirmPath || strings.HasPrefix(group+"/", prefix) {
+				delete(f.sessions, rel)
+			}
+		}
 	}
 	f.confirmOpen = false
 	f.reload()
 	if wasActive {
 		// 被删的正是当前笔记或其所在目录：回落到第一篇（没有就空态）。
 		f.active = ""
-		f.draft, f.saved = "", ""
 		if len(f.notes) > 0 {
 			f.open(f.notes[0].Rel)
 		}
@@ -1193,13 +1264,29 @@ func (f *Feature) confirmDeleteDialog(c ui.C) {
 		})
 }
 
-// open 打开一篇笔记；切走前先把当前内容落盘。
+// open 打开一篇笔记。每篇笔记有独立会话（编辑器撤销栈 + 未保存草稿）：
+// 已有会话直接切过去并保留内容；自动保存开启时沿用旧行为，切走前先把当前草稿落盘。
 func (f *Feature) open(rel string) {
 	if rel == "" {
 		return
 	}
-	if f.draft != f.saved {
-		f.flush()
+	if f.autoSave && f.active != "" && f.active != rel {
+		if s := f.cur(); s != nil && s.dirty() {
+			f.flush()
+		}
+	}
+	if s, ok := f.sessions[rel]; ok && s != nil {
+		if f.active != rel {
+			f.active = rel
+			f.clearSelection()
+		}
+		f.err = ""
+		// 干净会话若磁盘被外部改过，重新读盘刷新（保留/重置快照基线）。
+		if !s.dirty() {
+			f.refreshSessionFromDisk(rel, s)
+		}
+		f.rememberLastOpened(rel)
+		return
 	}
 
 	content, info, err := f.deps.Store.Read(rel)
@@ -1208,41 +1295,103 @@ func (f *Feature) open(rel string) {
 		f.active = rel
 		return
 	}
-	f.err = ""
+	s := newNoteSession(content)
+	s.openedAt = info.ModTime()
+	s.openedSize = info.Size()
+	f.sessions[rel] = s
 	f.active = rel
-	f.draft = content
-	f.saved = content
-	f.conflict = false
-	f.openedAt = info.ModTime()
-	f.openedSize = info.Size()
-	f.saveQueued = false
-	f.status = "saved"
+	f.err = ""
 	f.clearSelection()
+	// 种子快照：让「最近一份快照」立刻等于当前磁盘内容，同时保留历史。
+	_ = f.deps.Store.AddSnapshot(rel, content)
+	f.rememberLastOpened(rel)
+}
 
-	if f.deps.Cfg != nil && f.deps.Cfg.Notes.LastOpened != rel {
-		f.deps.Cfg.Notes.LastOpened = rel
-		if f.deps.SaveConfig != nil {
-			_ = f.deps.SaveConfig()
-		}
+// rememberLastOpened 把上次打开的笔记写回配置（有变化才写盘）。
+func (f *Feature) rememberLastOpened(rel string) {
+	if f.deps.Cfg == nil || f.deps.Cfg.Notes.LastOpened == rel {
+		return
+	}
+	f.deps.Cfg.Notes.LastOpened = rel
+	if f.deps.SaveConfig != nil {
+		_ = f.deps.SaveConfig()
 	}
 }
 
-// scheduleSave 排一次延后保存。每次只排一个；期间又有输入则排新的。
+// refreshSessionFromDisk 在重新打开干净会话时比对磁盘状态，外部改过就重读。
+func (f *Feature) refreshSessionFromDisk(rel string, s *noteSession) {
+	path, err := f.deps.Store.path(rel)
+	if err != nil {
+		return
+	}
+	if info, statErr := os.Stat(path); statErr == nil &&
+		info.ModTime().Equal(s.openedAt) && info.Size() == s.openedSize {
+		return
+	}
+	content, info, readErr := f.deps.Store.Read(rel)
+	if readErr != nil {
+		return
+	}
+	s.replaceEditor(content)
+	s.saved = content
+	s.openedAt = info.ModTime()
+	s.openedSize = info.Size()
+	s.conflict = false
+	_ = f.deps.Store.AddSnapshot(rel, content)
+}
+
+// reloadActiveFromDisk 放弃当前草稿，重新从磁盘载入当前笔记（冲突条「重新载入」）。
+func (f *Feature) reloadActiveFromDisk() {
+	if f.active == "" {
+		return
+	}
+	content, info, err := f.deps.Store.Read(f.active)
+	if err != nil {
+		f.err = err.Error()
+		return
+	}
+	s := f.cur()
+	if s == nil {
+		s = newNoteSession(content)
+		f.sessions[f.active] = s
+	} else {
+		s.replaceEditor(content)
+	}
+	s.saved = content
+	s.openedAt = info.ModTime()
+	s.openedSize = info.Size()
+	s.conflict = false
+	f.err = ""
+	f.clearSelection()
+	_ = f.deps.Store.AddSnapshot(f.active, content)
+	f.validate()
+}
+
+// scheduleSave 排一次延后保存（仅自动保存开启时进入）。每次只排一个；
+// 期间又有输入则排新的；切走笔记或关掉自动保存就放弃。
 func (f *Feature) scheduleSave() {
-	snapshot := f.draft
-	f.saveQueued = true
+	s := f.cur()
+	if s == nil {
+		return
+	}
+	rel := f.active
+	snapshot := s.draft()
+	s.saveQueued = true
 	if f.application == nil {
 		// 无头测试或页面未挂到应用：直接落盘，不依赖定时器。
 		f.flush()
-		f.saveQueued = false
+		s.saveQueued = false
 		return
 	}
 	f.application.PostAfter(saveDebounce, func() {
-		f.saveQueued = false
-		if f.conflict {
+		s.saveQueued = false
+		if !f.autoSave || f.active != rel || s.conflict {
 			return
 		}
-		if f.draft != snapshot {
+		if f.saveWarnOpen && f.saveWarnRel == rel {
+			return
+		}
+		if s.draft() != snapshot {
 			f.scheduleSave()
 			return
 		}
@@ -1250,38 +1399,42 @@ func (f *Feature) scheduleSave() {
 	})
 }
 
-// flush 落盘并把「已保存」基准更新为当前内容。
+// flush 落盘并把「已保存」基准更新为当前内容，同时记录一份历史快照。
 func (f *Feature) flush() {
-	if f.active == "" || f.conflict {
+	s := f.cur()
+	if s == nil || s.conflict {
 		return
 	}
-	if f.draft == f.saved {
+	draft := s.draft()
+	if draft == s.saved {
 		return
 	}
 
 	// 外部修改检测：文件被别人改过就别静默覆盖。
 	if path, err := f.deps.Store.path(f.active); err == nil {
 		if info, statErr := os.Stat(path); statErr == nil {
-			if info.ModTime().After(f.openedAt) && info.Size() != f.openedSize {
-				f.conflict = true
+			if info.ModTime().After(s.openedAt) && info.Size() != s.openedSize {
+				s.conflict = true
 				f.validate()
 				return
 			}
 		}
 	}
 
-	if err := f.deps.Store.Write(f.active, f.draft); err != nil {
+	if err := f.deps.Store.Write(f.active, draft); err != nil {
 		f.err = fmt.Sprintf("保存失败: %v", err)
 		return
 	}
-	f.saved = f.draft
-	f.status = "saved"
+	s.saved = draft
+	s.saveQueued = false
+	f.err = ""
 	// 索引里的正文直接用草稿更新，省一次磁盘重读。
-	f.index[f.active] = strings.ToLower(f.draft)
+	f.index[f.active] = strings.ToLower(draft)
 	if info, err := os.Stat(mustPath(f)); err == nil {
-		f.openedAt = info.ModTime()
-		f.openedSize = info.Size()
+		s.openedAt = info.ModTime()
+		s.openedSize = info.Size()
 	}
+	_ = f.deps.Store.AddSnapshot(f.active, draft)
 	f.reload()
 	f.validate()
 }
@@ -1423,7 +1576,7 @@ func (f *Feature) exportCurrent() {
 		return
 	}
 	name := filepath.Base(filepath.FromSlash(f.active))
-	draft := f.draft
+	draft := f.draftText()
 	kit.OpenSavePicker(kit.SaveFilePickerOptions{
 		Title:            i18n.T("notes.export"),
 		SuggestedName:    name,
@@ -1443,7 +1596,7 @@ func (f *Feature) exportCurrent() {
 // exportAll 把全部笔记打成 zip（先落盘当前草稿，保证内容一致）。
 func (f *Feature) exportAll() {
 	i18n := f.deps.I18n
-	if f.draft != f.saved && !f.conflict {
+	if s := f.cur(); s != nil && s.dirty() && !s.conflict {
 		f.flush()
 	}
 	kit.OpenSavePicker(kit.SaveFilePickerOptions{
@@ -1465,10 +1618,11 @@ func (f *Feature) exportAll() {
 // statusText 返回保存状态文案。
 func (f *Feature) statusText() string {
 	i18n := f.deps.I18n
+	s := f.cur()
 	switch {
-	case f.conflict:
+	case s != nil && s.conflict:
 		return i18n.T("notes.conflictShort")
-	case f.draft != f.saved:
+	case s != nil && s.dirty():
 		return i18n.T("notes.unsaved")
 	default:
 		return i18n.T("notes.saved")

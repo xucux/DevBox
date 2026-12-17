@@ -1,13 +1,12 @@
 package notes
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/headless"
+	"github.com/vivaui/viva/text"
 	"github.com/vivaui/viva/ui"
 
 	"github.com/xucux/devbox/internal/core"
@@ -119,13 +118,16 @@ func TestFilteredContentSearch(t *testing.T) {
 	}
 
 	// flush 落盘后索引要跟着当前草稿走，不需要重读磁盘。
-	// openedAt/openedSize 与磁盘现状对齐，绕开外部修改冲突检测。
-	f.active = "待办.md"
-	f.saved = "# 购物清单\n\n牛奶、鸡蛋\n"
-	f.draft = "# 购物清单\n\n牛奶、鸡蛋、路由器\n"
-	if info, err := os.Stat(filepath.Join(root, "待办.md")); err == nil {
-		f.openedAt = info.ModTime()
-		f.openedSize = info.Size()
+	f.open("待办.md")
+	s := f.cur()
+	if s == nil {
+		t.Fatal("打开笔记应建立编辑会话")
+	}
+	if err := s.editor.ReplaceRanges([]text.Replacement{{
+		Range: text.Range{Start: 0, End: s.editor.RuneCount()},
+		Text:  "# 购物清单\n\n牛奶、鸡蛋、路由器\n",
+	}}); err != nil {
+		t.Fatal(err)
 	}
 	f.flush()
 	f.query = "路由器"

@@ -45,12 +45,12 @@ func (f *Feature) previewView(c ui.C) {
 	i18n := f.deps.I18n
 	theme := c.Theme()
 
-	if strings.TrimSpace(f.draft) == "" {
+	if strings.TrimSpace(f.draftText()) == "" {
 		ui.Paragraph(c, i18n.T("notes.emptyPreview"), 3).FontSize(13).Muted().PadX(f.documentInset()).PadY(22)
 		return
 	}
 
-	f.md.Source = f.draft
+	f.md.Source = f.draftText()
 	f.md.Style = mdview.Style{
 		Size:       15,
 		LineHeight: previewLineHeight,
