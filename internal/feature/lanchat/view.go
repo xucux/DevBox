@@ -275,8 +275,13 @@ type Feature struct {
 	annOpen      bool
 	annConv      string
 
-	// 个人头像选择：本地图片选择器之外，另开一个预设头像弹窗。
-	avatarPickerOpen bool
+	// 头像选择：预设头像弹窗（个人 / 群共用）与裁剪编辑弹窗（avatar_editor.go）。
+	avatarPickerOpen     bool
+	avatarPickerGroup    string // 非空表示正在给该群会话选预设头像
+	avatarPickerCategory string // 当前系列 ID
+	avatarPickerDark     bool   // 预设弹窗的明/暗预览
+	avatarEditorOpen     bool
+	avatarEditor         *avatarEditor
 
 	localAvatar      []byte
 	avatarCache      map[string]avatarBitmapEntry
@@ -613,6 +618,7 @@ func (f *Feature) View(c ui.C) {
 	f.botRuleDialog(c)
 	f.announcementDialog(c)
 	f.avatarPickerDialog(c)
+	f.avatarEditorDialog(c)
 	f.aliasDialog(c)
 	f.scanDialog(c)
 	ui.Toasts(c, &f.toaster)
@@ -1292,43 +1298,98 @@ func (f *Feature) groupAnnouncementBar(c ui.C, group Group, text string) {
 	})
 }
 
-// avatarPickerDialog 是个人预设头像选择弹窗。
+// avatarPickerDialog 是预设头像选择弹窗（个人 / 群共用）：
+// 五个系列分段 + 明/暗预览开关 + 可滚动网格。
 func (f *Feature) avatarPickerDialog(c ui.C) {
 	if !f.avatarPickerOpen {
 		return
 	}
 	i18n := f.deps.I18n
 	theme := c.Theme()
-	ui.Modal(c, &f.avatarPickerOpen, i18n.T("lanchat.avatarPresetTitle"),
-		ui.ModalSpec{Width: 560, Height: 434},
+	if f.avatarPickerCategory == "" {
+		f.avatarPickerCategory = avatarCategories[0].ID
+	}
+	title := i18n.T("lanchat.avatarPresetTitle")
+	current := ""
+	if f.avatarPickerGroup != "" {
+		title = i18n.T("lanchat.group.avatarPresetTitle")
+		if group, ok := f.groupForConv(f.avatarPickerGroup); ok {
+			current = group.Avatar
+		}
+	}
+	categoryIDs := make([]string, 0, len(avatarCategories))
+	for _, cat := range avatarCategories {
+		categoryIDs = append(categoryIDs, cat.ID)
+	}
+	ui.Modal(c, &f.avatarPickerOpen, title, ui.ModalSpec{Width: 600, Height: 400},
 		func() {
-			// 20 个预设分 5 列、自己滚动：固定高度弹窗里不能靠行数硬撑。
-			ui.Scroll(c).Grow(1).FillWidth().Scrollbars().Children(func() {
-				ui.Column(c).FillWidth().Gap(6).Children(func() {
-					for start := 0; start < len(avatarPresets); start += 5 {
-						end := min(start+5, len(avatarPresets))
-						rowKey := c.Key("lanchat.avatar.presets." + strconv.Itoa(start))
-						ui.Row(rowKey).Gap(6).Children(func() {
-							for _, preset := range avatarPresets[start:end] {
-								key := rowKey.Key("lanchat.avatar.preset." + preset.ID)
-								box := ui.Column(key).Pad(4).Radius(8).Items(ui.Center).Gap(4).
-									Hit(ui.ID(key), i18n.T(preset.NameKey)).Hover(ui.Look{}.Background(theme.Hover))
-								box.Children(func() {
-									if bitmap := presetAvatarBitmap(preset.ID, 56); bitmap != nil {
-										ui.Image(key, *bitmap).Size(56, 56)
-									}
-									ui.Text(key, i18n.T(preset.NameKey)).FontSize(9).Muted()
-								})
-								if box.Clicked() {
-									f.choosePresetAvatar(preset.ID)
-								}
+			ui.Column(c).Fill().Gap(10).Children(func() {
+				ui.Row(c).FillWidth().Items(ui.Center).Gap(10).Children(func() {
+					ui.Choice(c, &f.avatarPickerCategory, categoryIDs, func(id string) string {
+						for _, cat := range avatarCategories {
+							if cat.ID == id {
+								return i18n.T(cat.NameKey)
 							}
-						})
-					}
+						}
+						return id
+					}).Width(360)
+					ui.Spacer(c)
+					ui.Switch(c, &f.avatarPickerDark, i18n.T("lanchat.avatar.darkPreview"))
+				})
+				ui.Scroll(c).Grow(1).FillWidth().Scrollbars().Children(func() {
+					ui.Flow(c).Gap(8).LineGap(8).Children(func() {
+						for _, preset := range avatarPresets {
+							if preset.Category != f.avatarPickerCategory {
+								continue
+							}
+							key := c.Key("lanchat.avatar.preset." + preset.ID)
+							box := ui.Column(key).Width(88).Pad(6).Radius(8).Items(ui.Center).Gap(4).
+								Hit(ui.ID(key), i18n.T(preset.NameKey)).Hover(ui.Look{}.Background(theme.Hover))
+							if current == preset.ID {
+								box = box.Background(theme.Secondary)
+							}
+							box.Children(func() {
+								if bitmap := presetAvatarBitmap(preset.ID, 56, f.avatarPickerDark); bitmap != nil {
+									ui.Image(key, *bitmap).Size(56, 56)
+								}
+								ui.Text(key, i18n.T(preset.NameKey)).FontSize(9).Muted()
+							})
+							if box.Clicked() {
+								f.selectPresetAvatar(preset.ID, f.avatarPickerDark)
+							}
+						}
+					})
 				})
 			})
 		},
 		nil)
+	// 通过 ×、Esc、遮罩关闭时清掉群目标，避免下次误改上一个群。
+	if !f.avatarPickerOpen {
+		f.avatarPickerGroup = ""
+	}
+}
+
+// openAvatarPresetPicker 打开预设头像弹窗；groupConv 为空表示改个人头像。
+func (f *Feature) openAvatarPresetPicker(groupConv string, dark bool) {
+	f.avatarPickerOpen = true
+	f.avatarPickerGroup = groupConv
+	f.avatarPickerDark = dark
+	if f.avatarPickerCategory == "" {
+		f.avatarPickerCategory = avatarCategories[0].ID
+	}
+	f.invalidate()
+}
+
+// selectPresetAvatar 在弹窗里选中一个预设：个人落 PNG，群提交群头像操作。
+func (f *Feature) selectPresetAvatar(id string, dark bool) {
+	if f.avatarPickerGroup != "" {
+		f.setGroupAvatar(id)
+		f.avatarPickerOpen = false
+		f.avatarPickerGroup = ""
+		f.invalidate()
+		return
+	}
+	f.choosePresetAvatar(id, dark)
 }
 
 // announcementDialog 展示群公告详情。
@@ -1948,29 +2009,18 @@ func (f *Feature) groupSettingsDialog(c ui.C) {
 	}
 }
 
-// groupAvatarSection 是群头像选择：群主点预设即时生效。
+// groupAvatarSection 是群头像设置：群主可选图片（裁剪）或预设头像（弹窗）。
 func (f *Feature) groupAvatarSection(c ui.C, group Group, owner bool) {
 	i18n := f.deps.I18n
-	theme := c.Theme()
 	ui.Text(c, i18n.T("lanchat.group.avatar")).FontSize(10).Muted()
-	// 20 个预设横排会溢出，用自动换行的 Flow；每格 26px + 间隔，两行放得下。
-	ui.Flow(c).Gap(6).LineGap(6).Children(func() {
-		for _, preset := range avatarPresets {
-			key := c.Key("lanchat.group.avatar." + preset.ID)
-			box := ui.Column(key).Pad(2).Radius(6)
-			if group.Avatar == preset.ID {
-				box = box.Background(theme.Accent)
+	ui.Row(c).Items(ui.Center).Gap(10).Children(func() {
+		f.groupBadge(c, group, 48)
+		if owner {
+			if ui.Button(c, i18n.T("lanchat.avatar.pickImage")).Outline().Small().Clicked() {
+				f.pickGroupAvatar()
 			}
-			if owner {
-				box = box.Hit(ui.ID(key), i18n.T(preset.NameKey)).Hover(ui.Look{}.Background(theme.Hover))
-			}
-			box.Children(func() {
-				if bitmap := presetAvatarBitmap(preset.ID, 26); bitmap != nil {
-					ui.Image(key, *bitmap).Size(26, 26)
-				}
-			})
-			if owner && box.Clicked() {
-				f.setGroupAvatar(preset.ID)
+			if ui.Button(c, i18n.T("lanchat.avatarPreset")).Outline().Small().Clicked() {
+				f.openAvatarPresetPicker(f.groupDialogConv, kit.IsDark(*c.Theme()))
 			}
 		}
 	})
@@ -3103,7 +3153,7 @@ func (f *Feature) groupsView(c ui.C) {
 
 // 群聊名片中的头像、群名和人数在「我的群聊」与公开群之间保持对齐。
 func (f *Feature) groupContactInfo(c ui.C, group Group, name string, count int, last string) {
-	if bitmap := f.groupAvatarBitmap(group, contactAvatarSize); bitmap != nil {
+	if bitmap := f.groupAvatarBitmap(group, contactAvatarSize, kit.IsDark(*c.Theme())); bitmap != nil {
 		ui.Image(c, *bitmap).Size(contactAvatarSize, contactAvatarSize)
 	} else {
 		f.avatarBadge(c, "", name, contactAvatarSize)
@@ -3454,8 +3504,7 @@ func (f *Feature) profileSection(c ui.C) {
 			f.pickAvatar()
 		}
 		if ui.Button(c, i18n.T("lanchat.avatarPreset")).Outline().Small().Clicked() {
-			f.avatarPickerOpen = true
-			f.invalidate()
+			f.openAvatarPresetPicker("", kit.IsDark(*c.Theme()))
 		}
 	})
 	ui.Text(c, i18n.T("lanchat.avatarHint")).FontSize(10).Muted()

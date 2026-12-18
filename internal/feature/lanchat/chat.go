@@ -227,7 +227,11 @@ func (f *Feature) HandleGroupOp(op groupOpMsg) Group {
 		if !exists || !group.IsOwner(op.Actor) {
 			return Group{}
 		}
-		group.Avatar = strings.TrimSpace(op.Group.Avatar)
+		avatar, valid := normalizeGroupAvatar(op.Group.Avatar)
+		if !valid {
+			return Group{}
+		}
+		group.Avatar = avatar
 	case GroupOpKick:
 		if !exists || !group.IsOwner(op.Actor) {
 			return Group{}
@@ -547,6 +551,7 @@ func (f *Feature) reloadChat() {
 	}
 	f.conversations = visible
 	f.convAvatars = nil
+	f.groupAvatarCache = nil
 	// 机器人头像快照跟着群资料一起刷：消息行、成员行、@ 候选每帧都读它。
 	f.refreshBotAvatars()
 	// 成员/备注可能变了：@ 渲染用的昵称表跟着失效。
@@ -1498,6 +1503,24 @@ func (f *Feature) setGroupAvatar(preset string) {
 	}
 	group.Avatar = preset
 	f.submitGroupOp(group, GroupOpAvatar, Group{Avatar: preset})
+}
+
+// setGroupAvatarImage 群主设置自定义群头像（裁剪后的 256×256 PNG）。
+// 返回是否真正提交了变更（非群主/群不存在/图片非法时为 false）。
+func (f *Feature) setGroupAvatarImage(groupConv string, data []byte) bool {
+	group, ok := f.groupForConv(groupConv)
+	if !ok || !group.IsOwner(f.ident.NodeID) {
+		return false
+	}
+	if _, valid := decodeGroupAvatarImage(groupAvatarImageValue(data)); !valid {
+		return false
+	}
+	value := groupAvatarImageValue(data)
+	if group.Avatar == value {
+		return true
+	}
+	group.Avatar = value
+	return f.submitGroupOp(group, GroupOpAvatar, Group{Avatar: value})
 }
 
 // startReply 记录待引用的消息快照，并把焦点交回输入框。

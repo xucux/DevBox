@@ -160,13 +160,18 @@ func TestMahjongClaimPassAdvancesTurn(t *testing.T) {
 
 func TestPresetAvatarPNG(t *testing.T) {
 	for _, preset := range avatarPresets {
-		data, err := presetAvatarPNG(preset.ID)
-		if err != nil || len(data) == 0 {
-			t.Fatalf("preset %s: err=%v len=%d", preset.ID, err, len(data))
+		for _, dark := range []bool{false, true} {
+			data, err := presetAvatarPNG(preset.ID, dark)
+			if err != nil || len(data) == 0 {
+				t.Fatalf("preset %s dark=%v: err=%v len=%d", preset.ID, dark, err, len(data))
+			}
 		}
 	}
-	if _, err := presetAvatarPNG("missing"); err == nil {
+	if _, err := presetAvatarPNG("missing", false); err == nil {
 		t.Fatal("unknown preset should fail")
+	}
+	if !isPresetAvatar("slate") {
+		t.Fatal("legacy alias slate should stay valid")
 	}
 }
 

@@ -287,7 +287,7 @@ func (f *Feature) conversationAvatar(c ui.C, conv Conversation, title string, si
 }
 
 func (f *Feature) groupBadge(c ui.C, group Group, size float32) {
-	if bitmap := f.groupAvatarBitmap(group, int(size)); bitmap != nil {
+	if bitmap := f.groupAvatarBitmap(group, int(size), kit.IsDark(*c.Theme())); bitmap != nil {
 		ui.Image(c, *bitmap).Size(size, size).Shrink(0)
 		return
 	}

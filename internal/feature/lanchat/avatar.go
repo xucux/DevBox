@@ -2,15 +2,18 @@ package lanchat
 
 import (
 	"bytes"
+	"encoding/base64"
 	"fmt"
+	"hash/fnv"
 	"image"
 	"image/draw"
 	_ "image/gif"
 	"image/jpeg"
 	"image/png"
 	"math"
-	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 
 	"github.com/vivaui/viva/gfx"
 
@@ -27,33 +30,21 @@ type avatarBitmapEntry struct {
 }
 
 // makeAvatarPNG 解码任意图片、居中裁成正方形并压缩成 256×256 PNG。
+//
+// 旧的「选中即居中裁剪」入口，保留给测试与不需要交互的调用方；
+// 界面上的选图走裁剪弹窗（avatar_editor.go）。
 func makeAvatarPNG(path string) ([]byte, error) {
-	raw, err := os.ReadFile(path)
+	src, err := loadAvatarSource(path)
 	if err != nil {
-		return nil, fmt.Errorf("读取头像失败: %w", err)
+		return nil, err
 	}
-	img, _, err := image.Decode(bytes.NewReader(raw))
-	if err != nil {
-		return nil, fmt.Errorf("头像格式不支持: %w", err)
-	}
-	bounds := img.Bounds()
-	width, height := bounds.Dx(), bounds.Dy()
-	if width <= 0 || height <= 0 {
+	bounds := src.Bounds()
+	img := renderAvatarCrop(src, 1, float64(bounds.Dx())/2, float64(bounds.Dy())/2, avatarSize, false)
+	if img == nil {
 		return nil, fmt.Errorf("头像尺寸无效")
 	}
-	side := min(width, height)
-	crop := image.Rect(
-		bounds.Min.X+(width-side)/2,
-		bounds.Min.Y+(height-side)/2,
-		bounds.Min.X+(width-side)/2+side,
-		bounds.Min.Y+(height-side)/2+side,
-	)
-	square := image.NewRGBA(image.Rect(0, 0, side, side))
-	draw.Draw(square, square.Bounds(), img, crop.Min, draw.Src)
-	resized := resizeBilinear(square, avatarSize, avatarSize)
-
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, resized); err != nil {
+	if err := png.Encode(&buf, img); err != nil {
 		return nil, fmt.Errorf("编码头像失败: %w", err)
 	}
 	return buf.Bytes(), nil
@@ -119,22 +110,12 @@ func resizeBilinear(src image.Image, width, height int) *image.RGBA {
 	return dst
 }
 
-// pickAvatar 打开自绘图片选择器，压缩后保存并广播新版本。
+// pickAvatar 打开自绘图片选择器，选完进入裁剪弹窗。
 func (f *Feature) pickAvatar() {
 	kit.OpenImagePicker(kit.ImagePickerOptions{
 		Title: f.deps.I18n.T("lanchat.avatarPick"),
 		OnPick: func(path string) {
-			go func() {
-				data, encodeErr := makeAvatarPNG(path)
-				if encodeErr != nil {
-					f.post(func() {
-						f.toastError(encodeErr.Error())
-						f.invalidate()
-					})
-					return
-				}
-				f.post(func() { f.applyAvatarPNG(data) })
-			}()
+			f.openAvatarEditorFromPath(path, avatarEditorTargetPersonal, "")
 		},
 	})
 }
@@ -161,8 +142,9 @@ func (f *Feature) applyAvatarPNG(data []byte) {
 }
 
 // choosePresetAvatar 选中一个预设头像：编码 PNG 后走与本地选图相同的保存链路。
-func (f *Feature) choosePresetAvatar(id string) {
-	data, err := presetAvatarPNG(id)
+// dark 是弹窗里预览的明/暗套，保存的 PNG 与预览一致。
+func (f *Feature) choosePresetAvatar(id string, dark bool) {
+	data, err := presetAvatarPNG(id, dark)
 	if err != nil {
 		f.toastError(err.Error())
 		f.invalidate()
@@ -173,16 +155,82 @@ func (f *Feature) choosePresetAvatar(id string) {
 	f.invalidate()
 }
 
-// groupAvatarBitmap 返回群的预设头像位图；没有头像时返回 nil（调用方回落首字占位）。
-func (f *Feature) groupAvatarBitmap(group Group, size int) *gfx.Bitmap {
-	if group.Avatar == "" || !isPresetAvatar(group.Avatar) || size <= 0 {
+// 群头像自定义图片：Group.Avatar 用 "img:<base64 PNG>" 表示，其余按预设 ID 解析。
+// 只接受 ≤512KB、边长 ≤512 的 PNG；旧客户端不认识该前缀时回落首字占位。
+const (
+	groupAvatarImagePrefix = "img:"
+	groupAvatarMaxBytes    = 512 << 10
+	groupAvatarMaxDim      = 512
+)
+
+// groupAvatarImageValue 把 PNG 字节编码成群头像存储值。
+func groupAvatarImageValue(data []byte) string {
+	return groupAvatarImagePrefix + base64.StdEncoding.EncodeToString(data)
+}
+
+// decodeGroupAvatarImage 解析并校验 "img:<base64 PNG>"，返回 PNG 字节。
+func decodeGroupAvatarImage(value string) ([]byte, bool) {
+	if !strings.HasPrefix(value, groupAvatarImagePrefix) {
+		return nil, false
+	}
+	encoded := strings.TrimPrefix(value, groupAvatarImagePrefix)
+	if encoded == "" || base64.StdEncoding.DecodedLen(len(encoded)) > groupAvatarMaxBytes+3 {
+		return nil, false
+	}
+	data, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || len(data) == 0 || len(data) > groupAvatarMaxBytes {
+		return nil, false
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > groupAvatarMaxDim || cfg.Height > groupAvatarMaxDim {
+		return nil, false
+	}
+	return data, true
+}
+
+// normalizeGroupAvatar 校验群头像值：空串（回落首字）、预设 ID（含别名）或合法自定义图片。
+func normalizeGroupAvatar(value string) (string, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" || isPresetAvatar(value) {
+		return value, true
+	}
+	if _, ok := decodeGroupAvatarImage(value); ok {
+		return value, true
+	}
+	return "", false
+}
+
+// groupAvatarBitmap 返回群头像位图（预设或自定义图片）；没有头像时返回 nil（调用方回落首字占位）。
+func (f *Feature) groupAvatarBitmap(group Group, size int, dark bool) *gfx.Bitmap {
+	if group.Avatar == "" || size <= 0 {
 		return nil
 	}
-	key := fmt.Sprintf("%s@%d", group.Avatar, size)
+	if isPresetAvatar(group.Avatar) {
+		key := fmt.Sprintf("preset:%s@%d@%t", group.Avatar, size, dark)
+		if bitmap, ok := f.groupAvatarCache[key]; ok {
+			return bitmap
+		}
+		bitmap := presetAvatarBitmap(group.Avatar, size, dark)
+		if bitmap == nil {
+			return nil
+		}
+		if f.groupAvatarCache == nil {
+			f.groupAvatarCache = map[string]*gfx.Bitmap{}
+		}
+		f.groupAvatarCache[key] = bitmap
+		return bitmap
+	}
+	data, ok := decodeGroupAvatarImage(group.Avatar)
+	if !ok {
+		return nil
+	}
+	h := fnv.New64a()
+	_, _ = h.Write(data)
+	key := "img:" + strconv.FormatUint(h.Sum64(), 16) + "@" + strconv.Itoa(size)
 	if bitmap, ok := f.groupAvatarCache[key]; ok {
 		return bitmap
 	}
-	bitmap := presetAvatarBitmap(group.Avatar, size)
+	bitmap := avatarBitmap(data, size)
 	if bitmap == nil {
 		return nil
 	}
