@@ -49,7 +49,9 @@ func (f *Feature) chatView(c ui.C) {
 			f.sessionPanel(c)
 		})
 		ui.Divider(c)
-		ui.Column(c).Grow(1).FillHeight().Children(func() {
+		// Container：宽度只来自放置，不来自内容——否则消息列表里的长文本（受测内容宽）
+		// 会把这一列的最小宽度顶大，把外层 Row 的左会话栏挤扁、输入区挤出窗口。
+		ui.Container(c).Grow(1).FillHeight().Children(func() {
 			f.chatHeader(c)
 			ui.Divider(c)
 			if len(f.messages) == 0 {
@@ -237,8 +239,9 @@ func (f *Feature) messageRow(row ui.ListRow) {
 				ui.Spacer(row.C).Grow(1)
 				ui.Column(row.C).MaxWidthPercent(78).PadX(11).PadY(7).Radius(10).
 					Background(theme.Primary).Children(func() {
-					ui.Text(row.C, msg.Content).FontSize(12.5).Color(theme.PrimaryForeground).
-						OverflowWrap(ui.OverflowWrapAnywhere)
+					// 必须用可折行的 Wrap：OverflowWrap 对单行 Text 不生效，长内容会把整行撑宽。
+					ui.Wrap(row.C, msg.Content).FontSize(12.5).LineHeight(19).
+						Color(theme.PrimaryForeground).OverflowWrap(ui.OverflowWrapAnywhere)
 				})
 			})
 		})
@@ -527,6 +530,12 @@ func (f *Feature) chatComposer(c ui.C) {
 			}
 			f.toolPickerButton(c)
 			ui.Spacer(c).Grow(1)
+			traceLabel := i18n.Tf("aichat.trace.title", "n", strconv.Itoa(f.trace.len()))
+			if ui.Button(c, traceLabel).Ghost().Small().Clicked() {
+				f.resetTraceList()
+				f.traceOpen = true
+				f.invalidate()
+			}
 			if !f.sending {
 				if ui.Button(c, i18n.T("aichat.chat.clear")).Ghost().Small().Icon(kit.IconActionDelete).Clicked() {
 					f.clearChat()
@@ -836,7 +845,6 @@ func (f *Feature) sendChat() {
 		return
 	}
 
-	history := chatMessages(f.messages)
 	now := time.Now()
 	userMsg := Message{ID: newID("m"), Role: roleUser, Content: text, At: now}
 	assistMsg := Message{ID: newID("m"), Role: roleAssistant, Model: m.ID, At: now}
@@ -855,6 +863,10 @@ func (f *Feature) sendChat() {
 		}
 	}
 	f.messages = append(f.messages, userMsg, assistMsg)
+	// 历史必须在写入本轮消息之后取：chatMessages 会跳过空占位的助手消息与失败/停止的消息，
+	// 因此本轮 user 一定在、占位 assistant 一定不在。先前取历史会让每次请求都带上上一轮，
+	// 首条消息更是空 messages（服务端直接 400）。
+	history := chatMessages(f.messages)
 	f.input = ""
 	f.sending = true
 	f.runID++
@@ -883,6 +895,7 @@ func (f *Feature) sendChat() {
 		Confirm:          f.askToolConfirm,
 		Executor:         executor,
 		Hooks:            f.chatHooks(run, assistMsg.ID),
+		Trace:            f.recordTrace,
 	}
 	go func() {
 		result, chatErr := aiagent.Run(ctx, f.client(), req)
@@ -1094,7 +1107,9 @@ func (f *Feature) toolCallRows(c ui.C, msg Message) {
 				ui.Text(cc, args).FontSize(9).Muted().Mono().Ellipsis()
 			}
 			if preview := firstLines(call.Text, 3); preview != "" {
-				ui.Text(cc, preview).FontSize(10).Muted()
+				// 结果预览可能含长串无空格文本：用 Wrap + 任意位置断行，避免撑宽聊天区。
+				ui.Wrap(cc, preview).FontSize(10).Muted().
+					OverflowWrap(ui.OverflowWrapAnywhere)
 			}
 		})
 	}
@@ -1138,11 +1153,33 @@ func (f *Feature) stopChat() {
 	}
 }
 
+// abortRun 取消在途发送并让旧请求的回调失效、立即释放 sending。
+//
+// 用于切换/新建/清空会话：旧请求的 post 回调都带着 runID 校验，runID 递增后
+// 迟到结果一律丢弃，不会写进新载入的工作副本。
+func (f *Feature) abortRun() {
+	if f.cancel != nil {
+		f.cancel()
+		f.cancel = nil
+	}
+	if f.sending {
+		// 本轮的空占位助手消息标记为已停止，重新打开旧会话时不显示空白气泡。
+		for i := len(f.messages) - 1; i >= 0; i-- {
+			if f.messages[i].Role == roleAssistant {
+				if strings.TrimSpace(f.messages[i].Content) == "" && !f.messages[i].Error {
+					f.messages[i].Stopped = true
+				}
+				break
+			}
+		}
+		f.sending = false
+		f.runID++
+	}
+}
+
 // clearChat 清空当前会话（会话本身保留，标题不变）。
 func (f *Feature) clearChat() {
-	if f.sending {
-		f.stopChat()
-	}
+	f.abortRun()
 	f.messages = nil
 	f.mdStates = map[string]*mdview.State{}
 	f.reasonOpen = map[string]bool{}

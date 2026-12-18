@@ -3,6 +3,9 @@ package shell_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
+	"net/url"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -61,17 +64,61 @@ func (u *autoUpdater) settings() []updatecore.Settings {
 // waitCalls 推帧直到假后端被调够 want 次：定时器与投递都在后台，不泵帧回调不会执行。
 func waitCalls(t *testing.T, driver *app.Driver, up *autoUpdater, want int32) {
 	t.Helper()
+	waitCallCount(t, driver, up.calls.Load, want)
+}
+
+func waitCallCount(t *testing.T, driver *app.Driver, count func() int32, want int32) {
+	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		if err := driver.Pump(); err != nil {
 			t.Fatal(err)
 		}
-		if up.calls.Load() >= want {
+		if count() >= want {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatalf("静默检查只跑了 %d 次，期望至少 %d 次", up.calls.Load(), want)
+	t.Fatalf("静默检查只跑了 %d 次，期望至少 %d 次", count(), want)
+}
+
+// flakyUpdater 前 failCount 次返回 err（默认是网络不通），之后返回「已是最新」。
+// 记录每次调用时刻，用来验证重试确实隔了一段时间而不是立刻重跑。
+type flakyUpdater struct {
+	failCount int
+	err       error
+
+	calls atomic.Int32
+	mu    sync.Mutex
+	stamp []time.Time
+}
+
+func (u *flakyUpdater) Check(context.Context) (*updatecore.Release, error) {
+	call := u.calls.Add(1)
+	u.mu.Lock()
+	u.stamp = append(u.stamp, time.Now())
+	u.mu.Unlock()
+	if int(call) <= u.failCount {
+		if u.err != nil {
+			return nil, u.err
+		}
+		return nil, fmt.Errorf("拉取更新信息失败：%w", &url.Error{
+			Op:  "Get",
+			URL: "https://ghfast.top/https://github.com/xucux/DevBox/releases/latest/download/latest.json",
+			Err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("network is unreachable")},
+		})
+	}
+	return nil, nil
+}
+
+func (u *flakyUpdater) Download(context.Context, *updatecore.Release, string, func(float32)) (string, error) {
+	return "", errors.New("用例不该走到下载")
+}
+
+func (u *flakyUpdater) stamps() []time.Time {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return append([]time.Time(nil), u.stamp...)
 }
 
 // pumpFor 在闸门时间内反复推帧并让出 CPU：给「已经在途的后台检查」一个收敛窗口。
@@ -255,5 +302,74 @@ func TestAutoCheckToastsSameVersionOnce(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("同一个版本的 Toast 出现了 %d 次，期望 1 次", count)
+	}
+}
+
+// 网络不通时隔重试延迟再试，每轮最多尝试 3 次（含首次），用完不再追着重试。
+func TestAutoCheckRetriesNetworkFailureAtMostThreeTimes(t *testing.T) {
+	up := &flakyUpdater{failCount: 99}
+	sh, driver, _ := openWith(t, func(deps *shell.Deps) {
+		deps.AutoUpdateDelay = 5 * time.Millisecond
+		deps.AutoUpdateRetryDelay = 30 * time.Millisecond
+		deps.AutoUpdateInterval = time.Hour
+		deps.NewUpdateBackend = func(updatecore.Settings) (shell.UpdateBackend, error) {
+			return up, nil
+		}
+	})
+	defer sh.StopAutoCheckUpdate()
+	sh.AutoCheckUpdate()
+
+	waitCallCount(t, driver, up.calls.Load, 3)
+	pumpFor(t, driver, 120*time.Millisecond)
+	if got := up.calls.Load(); got != 3 {
+		t.Fatalf("网络不通每轮最多尝试 3 次，实际 %d 次", got)
+	}
+	stamps := up.stamps()
+	for i := 1; i < len(stamps); i++ {
+		if gap := stamps[i].Sub(stamps[i-1]); gap < 20*time.Millisecond {
+			t.Fatalf("第 %d 次与上一次只隔 %v，期望按重试延迟（30ms）等待", i+1, gap)
+		}
+	}
+}
+
+// 重试期间某次检查成功，就不再继续重试。
+func TestAutoCheckNetworkRetryStopsAfterSuccess(t *testing.T) {
+	up := &flakyUpdater{failCount: 1}
+	sh, driver, _ := openWith(t, func(deps *shell.Deps) {
+		deps.AutoUpdateDelay = 5 * time.Millisecond
+		deps.AutoUpdateRetryDelay = 30 * time.Millisecond
+		deps.AutoUpdateInterval = time.Hour
+		deps.NewUpdateBackend = func(updatecore.Settings) (shell.UpdateBackend, error) {
+			return up, nil
+		}
+	})
+	defer sh.StopAutoCheckUpdate()
+	sh.AutoCheckUpdate()
+
+	waitCallCount(t, driver, up.calls.Load, 2)
+	pumpFor(t, driver, 100*time.Millisecond)
+	if got := up.calls.Load(); got != 2 {
+		t.Fatalf("检查成功后不该再重试：实际 %d 次", got)
+	}
+}
+
+// 非网络原因（验签失败、feed 契约不符等）重试无益：不进入 30 秒重试链。
+func TestAutoCheckNonNetworkFailureDoesNotRetry(t *testing.T) {
+	up := &flakyUpdater{failCount: 99, err: errors.New("更新包签名校验失败")}
+	sh, driver, _ := openWith(t, func(deps *shell.Deps) {
+		deps.AutoUpdateDelay = 5 * time.Millisecond
+		deps.AutoUpdateRetryDelay = 20 * time.Millisecond
+		deps.AutoUpdateInterval = time.Hour
+		deps.NewUpdateBackend = func(updatecore.Settings) (shell.UpdateBackend, error) {
+			return up, nil
+		}
+	})
+	defer sh.StopAutoCheckUpdate()
+	sh.AutoCheckUpdate()
+
+	waitCallCount(t, driver, up.calls.Load, 1)
+	pumpFor(t, driver, 120*time.Millisecond)
+	if got := up.calls.Load(); got != 1 {
+		t.Fatalf("非网络失败不该重试：实际 %d 次", got)
 	}
 }

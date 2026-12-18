@@ -59,6 +59,8 @@ type RunRequest struct {
 	// Executor 为 nil 时只发工具声明、不执行（用于「只让模型看看有哪些工具」的场景）。
 	Executor ToolExecutor
 	Hooks    RunHooks
+	// Trace 非空时记录每次模型 HTTP 交换（工具循环每一轮都记）。
+	Trace func(TraceEntry)
 }
 
 // RunHooks 是循环过程中的回调；都在调用方 goroutine 上执行。
@@ -129,6 +131,7 @@ func Run(ctx context.Context, client *http.Client, req RunRequest) (RunResult, e
 			ThinkingBudget:   req.ThinkingBudget,
 			ReasoningSummary: req.ReasoningSummary,
 			Tools:            defs,
+			Trace:            req.Trace,
 		}, TurnHooks{OnDelta: req.Hooks.OnText, OnReasoning: req.Hooks.OnReasoning})
 		if err != nil {
 			return result, err

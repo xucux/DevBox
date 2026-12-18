@@ -563,7 +563,8 @@ func Boot(o Options) error {
 			}
 			lanchatFeature.SetLANShare(enabled)
 		},
-		// 静默检查更新的失败只写日志（启动 30 秒后一次、之后每 3 小时一次，走镜像通道）。
+		// 静默检查更新的失败只写日志（启动 3 秒后一次、网络不通隔 30 秒最多重试 3 次、
+		// 之后每 3 小时一次，走镜像通道）。
 		Log:  o.Logger,
 		Post: func(fn func()) bool { return invalidator.Post(fn) },
 		Unread: func(id string) int {

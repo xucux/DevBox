@@ -191,7 +191,7 @@ func (f *Feature) botRuntimeBanner(c ui.C) {
 		Border(1, theme.Danger).Children(func() {
 		ui.Row(c).FillWidth().Gap(6).Items(ui.Center).Children(func() {
 			ui.Icon(c, kit.IconInfo).Size(13, 13).Color(theme.Danger)
-			ui.Text(c, f.deps.I18n.Tf("aichat.bot.lastError", "err", text)).
+			ui.Wrap(c, f.deps.I18n.Tf("aichat.bot.lastError", "err", text)).
 				FontSize(10).Color(theme.Danger).OverflowWrap(ui.OverflowWrapAnywhere).Grow(1)
 		})
 	})
@@ -1033,7 +1033,7 @@ func (f *Feature) botTestDialog(c ui.C) {
 								ui.Spacer(cc).Grow(1)
 								ui.Column(cc).MaxWidthPercent(80).PadX(9).PadY(6).Radius(9).
 									Background(theme.Primary).Children(func() {
-									ui.Text(cc, line.Text).FontSize(12).Color(theme.PrimaryForeground).
+									ui.Wrap(cc, line.Text).FontSize(12).Color(theme.PrimaryForeground).
 										OverflowWrap(ui.OverflowWrapAnywhere)
 								})
 							})
@@ -1042,7 +1042,7 @@ func (f *Feature) botTestDialog(c ui.C) {
 						ui.Row(cc).FillWidth().Children(func() {
 							ui.Column(cc).MaxWidthPercent(86).PadX(9).PadY(6).Radius(9).
 								Background(theme.Card).Border(1, theme.Border).Children(func() {
-								ui.Text(cc, line.Text).FontSize(12).OverflowWrap(ui.OverflowWrapAnywhere)
+								ui.Wrap(cc, line.Text).FontSize(12).OverflowWrap(ui.OverflowWrapAnywhere)
 							})
 						})
 					}
@@ -1055,7 +1055,7 @@ func (f *Feature) botTestDialog(c ui.C) {
 					if f.botTestErr != "" {
 						ui.Column(c).FillWidth().PadX(9).PadY(6).Radius(8).Background(theme.Card).
 							Border(1, theme.Danger).Children(func() {
-							ui.Text(c, f.botTestErr).FontSize(10).Color(theme.Danger).
+							ui.Wrap(c, f.botTestErr).FontSize(10).Color(theme.Danger).
 								OverflowWrap(ui.OverflowWrapAnywhere)
 						})
 					}

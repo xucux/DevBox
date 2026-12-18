@@ -62,6 +62,7 @@ func (f *Feature) dialogs(c ui.C) {
 	f.importDialog(c)
 	f.exportDialog(c)
 	f.promptDialog(c)
+	f.traceDialog(c)
 }
 
 // deleteDialog 是删除供应商确认框。

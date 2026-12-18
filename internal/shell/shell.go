@@ -71,10 +71,12 @@ type Deps struct {
 	OnLANShare func(bool)
 	// InstallUpdate 供测试注入安装动作；为 nil 时走 updatecore.Install。
 	InstallUpdate func(*updatecore.Release, string, func()) error
-	// AutoUpdateDelay / AutoUpdateInterval 是静默自动检查的首次延迟与间隔；0 表示用默认值
-	// （30 秒 / 3 小时）。测试注入毫秒级的值就能跑真实定时循环。
-	AutoUpdateDelay    time.Duration
-	AutoUpdateInterval time.Duration
+	// AutoUpdateDelay / AutoUpdateInterval / AutoUpdateRetryDelay 是静默自动检查的
+	// 首次延迟、轮询间隔与网络不通后的重试间隔；0 表示用默认值
+	// （3 秒 / 3 小时 / 30 秒）。测试注入毫秒级的值就能跑真实定时循环。
+	AutoUpdateDelay      time.Duration
+	AutoUpdateInterval   time.Duration
+	AutoUpdateRetryDelay time.Duration
 	// Log 是日志（可为 nil，测试）；静默检查的失败只写这里，不进界面。
 	Log *core.Logger
 	// NewUpdateBackend 供测试注入；为 nil 时走 internal/core/update。

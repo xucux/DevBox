@@ -2,7 +2,11 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"net"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,11 +33,14 @@ const (
 	updateInstalling                     // 已交给安装程序，等待退出
 )
 
-// 静默自动检查的节奏：启动后先等一会儿（避开首屏与用户刚点开的设置页），之后每 3 小时一次。
-// 两者都可以由 shell.Deps 注入（测试用毫秒级间隔跑真实循环）。
+// 静默自动检查的节奏：启动后 3 秒先查一次，之后每 3 小时一轮；
+// 网络不通（超时/断网/DNS 失败等传输错误）隔 30 秒重试，每轮最多尝试 3 次（含首次）。
+// 首次延迟、间隔与重试延迟都可以由 shell.Deps 注入（测试用毫秒级值）。
 const (
-	autoUpdateCheckDelay = 30 * time.Second
-	autoUpdateEvery      = 3 * time.Hour
+	autoUpdateCheckDelay  = 3 * time.Second
+	autoUpdateRetryDelay  = 30 * time.Second
+	autoUpdateMaxAttempts = 3
+	autoUpdateEvery       = 3 * time.Hour
 )
 
 // UpdateBackend 是更新检查与下载的最小接口；internal/core/update.Manager 实现它，
@@ -120,7 +127,7 @@ func (s *Shell) updatePane(c ui.C) {
 		check := ui.Button(c.KeyInt(keyUpdateCheck), i18n.T("settings.update.check")).Outline().
 			Disabled(s.updateBusy())
 		if check.Clicked() {
-			s.checkUpdate(false)
+			s.checkUpdate(false, nil)
 		}
 		if s.updState == updateChecking || s.updState == updateDownloading {
 			ui.Spinner(c)
@@ -401,8 +408,9 @@ func (s *Shell) updateNotesView(c ui.C, source string) {
 	})
 }
 
-// AutoCheckUpdate 启动静默检查的定时循环：启动后 30 秒一次，之后每 3 小时一次，
-// 直到进程退出或 StopAutoCheckUpdate。命中新版本时弹 Toast 并点亮顶栏图标。
+// AutoCheckUpdate 启动静默检查的定时循环：启动后 3 秒先查一次，之后每 3 小时一次，
+// 直到进程退出或 StopAutoCheckUpdate。网络不通时隔 30 秒重试，每轮最多尝试 3 次
+// （含首次）。命中新版本时弹 Toast 并点亮顶栏图标。
 func (s *Shell) AutoCheckUpdate() {
 	s.StopAutoCheckUpdate()
 	delay := s.deps.AutoUpdateDelay
@@ -413,32 +421,57 @@ func (s *Shell) AutoCheckUpdate() {
 	if every <= 0 {
 		every = autoUpdateEvery
 	}
-	gen := s.autoGen
-	s.autoStop = autoCheckLoop(delay, every, func() {
-		// 定时器跑在它自己的 goroutine 上：这里只投递，界面状态一律回窗口线程改。
-		// 投递时带上代次，Stop 之后排队的那一轮就不会再开新检查（见 autoCheckRound）。
-		s.post(func() { s.autoCheckRound(gen) })
-	}, func(crashed any) {
-		s.logUpdate("静默检查更新崩溃", "panic", crashed)
-	})
-}
-
-// autoCheckRound 执行一轮已经投递到窗口线程的静默检查。
-//
-// gen 是投递时的代次。StopAutoCheckUpdate 会把 s.autoGen 加一，于是「已经排队、
-// 还没执行」的那一轮在这里被丢掉——否则 Stop 之后仍会凭空多出一次检查
-// （macOS CI 上 TestAutoCheckStops 就是栽在这个窗口：停掉之后计数还在涨）。
-// 定时器自己的 stopped 标记拦不住这种情况：那一轮在 Stop 之前就通过了它的检查。
-func (s *Shell) autoCheckRound(gen int) {
-	if gen != s.autoGen {
-		return
+	retry := s.deps.AutoUpdateRetryDelay
+	if retry <= 0 {
+		retry = autoUpdateRetryDelay
 	}
-	s.CheckUpdate(true)
+	gen := s.autoGen
+	retries := &autoRetryTimer{}
+	onCrash := func(crashed any) {
+		s.logUpdate("静默检查更新崩溃", "panic", crashed)
+	}
+
+	var run func(attempt int)
+	var scheduleRetry func(attempt int)
+	// scheduleRetry 在 retry 后把 attempt 那一轮投递到窗口线程；队列满时再等一轮，
+	// 不让重试链因为一次投递失败断掉。
+	scheduleRetry = func(attempt int) {
+		retries.after(retry, func() {
+			guardTick(func() {
+				if !s.postOk(func() { run(attempt) }) {
+					scheduleRetry(attempt)
+				}
+			}, onCrash)
+		})
+	}
+	// run 只在窗口线程执行：代次对不上说明循环已被 Stop/重开，作废这一轮。
+	// attempt 从 1 起，网络不通时由 scheduleRetry 递增，直到 autoUpdateMaxAttempts。
+	run = func(attempt int) {
+		if gen != s.autoGen {
+			return
+		}
+		s.checkUpdate(true, func() {
+			if gen != s.autoGen || attempt >= autoUpdateMaxAttempts {
+				return
+			}
+			scheduleRetry(attempt + 1)
+		})
+	}
+
+	loopStop := autoCheckLoop(delay, every, func() {
+		// 定时器跑在它自己的 goroutine 上：这里只投递，界面状态一律回窗口线程改。
+		// 投递时带上代次，Stop 之后排队的那一轮就不会再开新检查（见 run）。
+		s.post(func() { run(1) })
+	}, onCrash)
+	s.autoStop = func() {
+		loopStop()
+		retries.stop()
+	}
 }
 
-// StopAutoCheckUpdate 停掉静默检查的定时循环；没启动过时是空操作。
+// StopAutoCheckUpdate 停掉静默检查的定时循环与在途的重试定时器；没启动过时是空操作。
 func (s *Shell) StopAutoCheckUpdate() {
-	// 先让代次前进：已投递但还没执行的那一轮会在 autoCheckRound 里作废。
+	// 先让代次前进：已投递但还没执行的那一轮会在 run 里作废。
 	// 注意不能把它放进 autoStop 的 if 里——没启动过也要让在途的那轮失效。
 	s.autoGen++
 	if s.autoStop == nil {
@@ -446,6 +479,37 @@ func (s *Shell) StopAutoCheckUpdate() {
 	}
 	s.autoStop()
 	s.autoStop = nil
+}
+
+// autoRetryTimer 是静默检查网络失败后的重试定时器：同一时刻只留一个待触发的 timer，
+// 重复排期替换旧的；stop 可在任意线程调用（退出/测试收尾时取消尚未触发的重试）。
+type autoRetryTimer struct {
+	mu      sync.Mutex
+	timer   *time.Timer
+	stopped bool
+}
+
+// after 在 d 之后触发 fn；已经 stop 过则忽略。
+func (t *autoRetryTimer) after(d time.Duration, fn func()) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.stopped {
+		return
+	}
+	if t.timer != nil {
+		t.timer.Stop()
+	}
+	t.timer = time.AfterFunc(d, fn)
+}
+
+func (t *autoRetryTimer) stop() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.stopped = true
+	if t.timer != nil {
+		t.timer.Stop()
+		t.timer = nil
+	}
 }
 
 // autoCheckLoop 首次延迟 first、之后每 every 调一次 tick，返回停止函数。
@@ -509,18 +573,20 @@ func (s *Shell) logUpdate(msg string, keyvals ...any) {
 	s.deps.Log.Warn(msg, keyvals...)
 }
 
-// CheckUpdate 立即检查一次更新；auto 为真表示来自静默检查（启动后 30 秒与每 3 小时那一轮，
+// CheckUpdate 立即检查一次更新；auto 为真表示来自静默检查（启动后 3 秒与每 3 小时那一轮，
 // 走镜像通道、命中后弹 Toast）；设置页与托盘的手动检查用 auto=false。
-func (s *Shell) CheckUpdate(auto bool) { s.checkUpdate(auto) }
+func (s *Shell) CheckUpdate(auto bool) { s.checkUpdate(auto, nil) }
 
 // checkUpdate 在后台拉取 latest.json；结果回窗口线程。
 //
-// auto 为真时是静默检查（启动后 30 秒与每 3 小时那一轮）：固定走镜像通道，
+// auto 为真时是静默检查（启动后 3 秒与每 3 小时那一轮）：固定走镜像通道，
 // 失败只记日志——不动界面、也不抹掉已经发现的版本。
+// onNetworkFailure 只给静默检查的调度用：检查因网络不通失败时在窗口线程回调一次，
+// 用来排 30 秒后的重试（其余失败重试无益，不回调）。
 //
 // 静默检查不占 updState（只在途标记 updAutoPending）：否则每 3 小时就会把设置页/弹窗
 // 翻成「正在检查」，顶栏图标也跟着闪一下，而用户根本没要求这次检查。
-func (s *Shell) checkUpdate(auto bool) {
+func (s *Shell) checkUpdate(auto bool, onNetworkFailure func()) {
 	if s.updateBusy() {
 		return
 	}
@@ -584,6 +650,9 @@ func (s *Shell) checkUpdate(auto bool) {
 			if err != nil {
 				s.settleCheckFailed(auto, prevState, prevRelease, err)
 				s.invalidate()
+				if auto && onNetworkFailure != nil && isNetworkError(err) {
+					onNetworkFailure()
+				}
 				return
 			}
 			if release == nil {
@@ -633,6 +702,27 @@ func (s *Shell) settleCheckFailed(auto bool, prevState updateState, prevRelease 
 	}
 	s.updState = updateIdle
 	s.updErr = kit.Humanize(err)
+}
+
+// isNetworkError 判断一次检查失败是不是「网络不通」：超时、DNS 失败、断网、
+// 连接被拒/重置、读到一半断开等传输层错误。这类失败隔一会儿重试有可能恢复；
+// 验签失败、feed 契约不符、配置错误（重定向到非 HTTPS 等）重试无益，不算。
+func isNetworkError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) {
+		return true
+	}
+	// url.Error 本身实现了 net.Error，但它也包着「重定向到非 HTTPS」这类配置错误，
+	// 必须先拆出底层错误再判断，不能直接当传输错误。
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return isNetworkError(urlErr.Err)
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr)
 }
 
 // updateSettings 组装一次检查/下载的配置。
@@ -1022,7 +1112,7 @@ func (s *Shell) updateDialogOptions(c ui.C) {
 			// 检查/下载中不切通道：Choice 的链式 Disabled 不生效（AGENTS 铁律 6）。
 			if sourceChoice.Changed() && source != s.updateSource && !s.updateBusy() {
 				s.setUpdateSource(source)
-				s.checkUpdate(false)
+				s.checkUpdate(false, nil)
 			}
 		})
 		ui.Row(c).Items(ui.Center).Gap(8).Children(func() {
@@ -1043,7 +1133,7 @@ func (s *Shell) updateDialogOptions(c ui.C) {
 				if beta != s.betaUpdates {
 					s.betaUpdates = beta
 					s.setBetaUpdates()
-					s.checkUpdate(false)
+					s.checkUpdate(false, nil)
 				}
 			}
 		})
@@ -1186,4 +1276,14 @@ func (s *Shell) post(fn func()) {
 		return
 	}
 	fn()
+}
+
+// postOk 同 post，但把「是否成功入队」告诉调用方：重试定时器靠它判断要不要补投，
+// 否则一次队列满就会让重试链断掉。测试没有 Post 时直接执行并视为成功。
+func (s *Shell) postOk(fn func()) bool {
+	if s.deps.Post != nil {
+		return s.deps.Post(fn)
+	}
+	fn()
+	return true
 }

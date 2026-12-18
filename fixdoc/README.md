@@ -33,3 +33,5 @@
 | 2026-12-16 | [发送与预览图片不支持 GIF 动图](./2026-12-16-发送与预览图片不支持GIF动图.md) | internal/feature/lanchat 发送图片保留 GIF、气泡与预览逐帧播放动图 |
 | 2026-12-17 | [笔记撤销串篇与自动保存默认开启](./2026-12-17-笔记撤销串篇与自动保存默认开启.md) | internal/feature/notes 按篇独立编辑器/撤销栈、手动保存默认关闭自动保存、历史快照与 40% 删除告警 |
 | 2026-12-17 | [更新下载跨线程读界面状态](./2026-12-17-更新下载跨线程读界面状态.md) | internal/shell 更新下载快照开关字段、internal/core/update ShareStore 版本校验与扫描刷新 |
+| 2026-12-18 | [AI 聊天区域被长内容挤宽](./2026-12-18-AI聊天被长消息挤宽.md) | internal/feature/aichat 聊天右列改 ui.Container、气泡/工具卡/机器人试聊的 ui.Text+OverflowWrap 改 ui.Wrap 折行 |
+| 2026-12-18 | [AI 聊天上下文滞后一轮与首条 400](./2026-12-18-AI聊天上下文滞后一轮.md) | internal/feature/aichat sendChat 先写本轮消息再取历史；切换/新建会话 abortRun 取消在途请求并递增 runID |

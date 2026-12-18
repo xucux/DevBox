@@ -83,6 +83,12 @@ type Feature struct {
 	sessDeleteOpen bool
 	sessDeleteID   string
 
+	// 追踪日志：最近 200 条 HTTP/SSE 请求响应明文（仅内存；traceExpanded 记录展开的条目）。
+	trace         traceRing
+	traceOpen     bool
+	traceList     ui.ListState
+	traceExpanded map[uint64]bool
+
 	// 快速翻译。
 	src              string
 	dst              string
@@ -205,12 +211,13 @@ type modelForm struct {
 // New 构造 AI 助手页。
 func New(d Deps) *Feature {
 	return &Feature{
-		deps:        d,
-		mdStates:    map[string]*mdview.State{},
-		reasonOpen:  map[string]bool{},
-		msgMenuOpen: map[string]bool{},
-		keyState:    map[string]bool{},
-		keyChecked:  map[string]bool{},
+		deps:          d,
+		mdStates:      map[string]*mdview.State{},
+		reasonOpen:    map[string]bool{},
+		msgMenuOpen:   map[string]bool{},
+		keyState:      map[string]bool{},
+		keyChecked:    map[string]bool{},
+		traceExpanded: map[uint64]bool{},
 	}
 }
 

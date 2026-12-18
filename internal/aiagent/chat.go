@@ -10,8 +10,10 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/xucux/devbox/internal/core"
+	"github.com/xucux/devbox/internal/mcpkit"
 )
 
 // 消息角色。
@@ -55,6 +57,8 @@ type ChatRequest struct {
 	ReasoningSummary string
 	// Tools 非空时请求会带上 tools 与 tool_choice:auto；Tools 为空则不带。
 	Tools []ToolDef
+	// Trace 非空时记录每次 HTTP 交换（请求与响应明文）；由调用方决定怎么存。
+	Trace func(TraceEntry)
 }
 
 // TokenUsage 是一次回复的 token 用量（三种协议统一后的字段）。
@@ -227,9 +231,49 @@ func postPayload(ctx context.Context, client *http.Client, endpoint string, req 
 			httpReq.Header.Set(k, v)
 		}
 	}
+	started := time.Now()
+	traceURL := ""
+	trace := req.Trace
+	if trace != nil {
+		traceURL = mcpkit.RedactURL(endpoint)
+		// 只记 URL 与明文请求体；Authorization / x-api-key 头不进日志。
+		trace(TraceEntry{
+			At:     started,
+			Dir:    TraceRequest,
+			Method: http.MethodPost,
+			URL:    traceURL,
+			Bytes:  len(rawBody),
+			Body:   TraceRequestBody(rawBody),
+		})
+	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
+		if trace != nil {
+			trace(TraceEntry{
+				At:        started,
+				Dir:       TraceResponse,
+				Method:    http.MethodPost,
+				URL:       traceURL,
+				ElapsedMS: time.Since(started).Milliseconds(),
+				Err:       err.Error(),
+			})
+		}
 		return nil, fmt.Errorf("网络请求失败: %w", err)
+	}
+	if trace != nil {
+		status := resp.StatusCode
+		resp.Body = newTraceBody(resp.Body, func(head string, total int) {
+			trace(TraceEntry{
+				At:        started,
+				Dir:       TraceResponse,
+				Method:    http.MethodPost,
+				URL:       traceURL,
+				Status:    status,
+				ElapsedMS: time.Since(started).Milliseconds(),
+				Bytes:     total,
+				Body:      TraceResponseBody(head, total),
+			})
+		})
 	}
 	return resp, nil
 }

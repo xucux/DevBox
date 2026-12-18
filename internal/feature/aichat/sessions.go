@@ -68,6 +68,12 @@ func (f *Feature) activateSession(id string) {
 	if idx < 0 {
 		return
 	}
+	// 发送中切走：先取消在途请求（末尾空占位会标成已停止）并释放 sending，再把当前会话
+	// （含已流式写入的部分）落盘；否则旧请求完成时会改写当前工作副本/挡住新会话发送。
+	if f.sending {
+		f.abortRun()
+		f.persistSession()
+	}
 	f.sessionID = id
 	f.messages = cloneMessages(f.sessions[idx].Messages)
 	f.mdStates = map[string]*mdview.State{}
@@ -104,9 +110,7 @@ func (f *Feature) newSessionRecord() *ChatSession {
 
 // newSession 开一段新对话：先把当前这段存下来，再切到新的空会话。
 func (f *Feature) newSession() {
-	if f.sending {
-		f.stopChat()
-	}
+	f.abortRun()
 	f.persistSession()
 	session := f.newSessionRecord()
 	f.sessions = append([]*ChatSession{session}, f.sessions...)
@@ -149,6 +153,9 @@ func (f *Feature) deleteSession(id string) {
 		return
 	}
 	deletedActive := f.sessions[idx].ID == f.sessionID
+	if deletedActive {
+		f.abortRun()
+	}
 	f.sessions = append(f.sessions[:idx], f.sessions[idx+1:]...)
 	if deletedActive {
 		if len(f.sessions) > 0 {
