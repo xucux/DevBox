@@ -1332,16 +1332,13 @@ func (f *Feature) avatarPickerDialog(c ui.C) {
 							}
 						}
 						return id
-					}).Width(360)
+					}).Width(400)
 					ui.Spacer(c)
 					ui.Switch(c, &f.avatarPickerDark, i18n.T("lanchat.avatar.darkPreview"))
 				})
 				ui.Scroll(c).Grow(1).FillWidth().Scrollbars().Children(func() {
 					ui.Flow(c).Gap(8).LineGap(8).Children(func() {
-						for _, preset := range avatarPresets {
-							if preset.Category != f.avatarPickerCategory {
-								continue
-							}
+						for _, preset := range presetsForCategory(f.avatarPickerCategory) {
 							key := c.Key("lanchat.avatar.preset." + preset.ID)
 							box := ui.Column(key).Width(88).Pad(6).Radius(8).Items(ui.Center).Gap(4).
 								Hit(ui.ID(key), i18n.T(preset.NameKey)).Hover(ui.Look{}.Background(theme.Hover))

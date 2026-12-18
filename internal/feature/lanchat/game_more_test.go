@@ -167,6 +167,12 @@ func TestPresetAvatarPNG(t *testing.T) {
 			}
 		}
 	}
+	for _, preset := range classicAvatarPresets {
+		data, err := presetAvatarPNG(preset.ID, false)
+		if err != nil || len(data) == 0 {
+			t.Fatalf("classic preset %s: err=%v len=%d", preset.ID, err, len(data))
+		}
+	}
 	if _, err := presetAvatarPNG("missing", false); err == nil {
 		t.Fatal("unknown preset should fail")
 	}

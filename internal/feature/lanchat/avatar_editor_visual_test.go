@@ -76,4 +76,9 @@ func TestRenderAvatarPresetPicker(t *testing.T) {
 	renderAvatarDialog(t, "lanchat-avatar-preset-picker.png", true, func(c ui.C) {
 		feature.avatarPickerDialog(c)
 	})
+	feature.avatarPickerCategory = "classic"
+	feature.avatarPickerDark = false
+	renderAvatarDialog(t, "lanchat-avatar-preset-picker-classic.png", false, func(c ui.C) {
+		feature.avatarPickerDialog(c)
+	})
 }

@@ -109,6 +109,8 @@ var avatarCategories = []avatarCategory{
 			0xFFDD80, 0xD9A84A, 0xF06E92, 0xC4426A,
 		),
 	},
+	// 经典矢量插画：20 个旧图案保留，作为独立系列继续可选（不走像素调色板）。
+	{ID: "classic", NameKey: "lanchat.avatar.category.classic"},
 }
 
 // avatarCategoryPalette 按系列与明暗取调色板；未知系列回落游戏系列。
@@ -149,6 +151,8 @@ type avatarPreset struct {
 	// Palette 可覆盖调色板来源（默认跟 Category 走）：鲸鱼借赛博蓝、青蛙借植物绿。
 	Palette string
 	Rows    []string
+	// Art 非空表示经典矢量插画（avatar_classic.go），不走像素网格渲染。
+	Art *avatarArt
 }
 
 // paletteID 返回渲染该预设使用的系列调色板。

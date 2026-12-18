@@ -1,6 +1,8 @@
 package lanchat
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -39,6 +41,29 @@ func TestAvatarPresetData(t *testing.T) {
 				}
 			}
 		}
+	}
+	// 经典矢量系列：20 个旧图案必须都在，且 classic-<旧ID> 与旧 ID 都能解析。
+	for _, preset := range classicAvatarPresets {
+		if preset.Category != "classic" || preset.Art == nil {
+			t.Fatalf("classic preset %s invalid", preset.ID)
+		}
+		if seen[preset.ID] {
+			t.Fatalf("duplicate classic preset id %q", preset.ID)
+		}
+		seen[preset.ID] = true
+		if !strings.HasPrefix(preset.ID, "classic-") {
+			t.Fatalf("classic preset id %q should be prefixed", preset.ID)
+		}
+		oldID := strings.TrimPrefix(preset.ID, "classic-")
+		if !isPresetAvatar(oldID) {
+			t.Fatalf("legacy id %q not recognized", oldID)
+		}
+		if img := presetAvatarImage(preset.ID, 64, false); img == nil {
+			t.Fatalf("classic preset %s render failed", preset.ID)
+		}
+	}
+	if len(classicAvatarPresets) != 20 {
+		t.Fatalf("classic presets = %d, want 20", len(classicAvatarPresets))
 	}
 	// 旧版本 20 个 ID 必须全部可解析，否则老群头像会掉成首字占位。
 	legacy := []string{
@@ -107,7 +132,8 @@ h1 { margin: 0 0 6px; font-size: 24px; }
 .tile.dark { background: #1F2025; border: 1px solid #34353C; color: #ECEEF2; }
 .tile span { font-size: 10px; opacity: .7; }
 .avatar { width: 72px; height: 72px; border-radius: 22%; overflow: hidden; line-height: 0; }
-.avatar svg { display: block; width: 100%; height: 100%; shape-rendering: crispEdges; }
+.avatar svg, .avatar img { display: block; width: 100%; height: 100%; }
+.avatar svg { shape-rendering: crispEdges; }
 .sizes { display: flex; gap: 8px; align-items: center; justify-content: center; margin-top: 8px; }
 .sizes .avatar { border-radius: 22%; }
 .meta { margin-top: 8px; text-align: center; }
@@ -119,24 +145,27 @@ h1 { margin: 0 0 6px; font-size: 24px; }
 </head>
 <body>
 <h1>DevBox 像素预设头像</h1>
-<p class="lead">18×18 像素网格，最近邻放大，五套系列调色板各带明/暗两套。每个预设并排展示「明色」「暗色」两种主题下的效果。</p>
+<p class="lead">18×18 像素网格，最近邻放大，五套系列调色板各带明/暗两套；另保留 20 个经典矢量插画头像（「经典」系列）。每个预设并排展示「明色」「暗色」两种主题下的效果。</p>
 `)
 	for _, cat := range avatarCategories {
 		title := label(cat.NameKey, cat.ID)
 		fmt.Fprintf(&b, "<section class=\"cat\">\n<h2>%s <small>%s · %d 个预设</small></h2>\n<div class=\"grid\">\n", title, cat.ID, countPresetsInCategory(cat.ID))
-		for _, preset := range avatarPresets {
-			if preset.Category != cat.ID {
-				continue
-			}
+		for _, preset := range presetsForCategory(cat.ID) {
 			name := label(preset.NameKey, preset.ID)
 			fmt.Fprintf(&b, "<article class=\"card\">\n<div class=\"pair\">\n")
-			fmt.Fprintf(&b, "<div class=\"tile light\"><div class=\"avatar\">%s</div><span>明色</span></div>\n", pixelAvatarSVG(preset, false))
-			fmt.Fprintf(&b, "<div class=\"tile dark\"><div class=\"avatar\">%s</div><span>暗色</span></div>\n", pixelAvatarSVG(preset, true))
+			if preset.Art != nil {
+				tag := avatarPreviewImageTag(preset)
+				fmt.Fprintf(&b, "<div class=\"tile light\"><div class=\"avatar\">%s</div><span>明色</span></div>\n", tag)
+				fmt.Fprintf(&b, "<div class=\"tile dark\"><div class=\"avatar\">%s</div><span>暗色</span></div>\n", tag)
+			} else {
+				fmt.Fprintf(&b, "<div class=\"tile light\"><div class=\"avatar\">%s</div><span>明色</span></div>\n", pixelAvatarSVG(preset, false))
+				fmt.Fprintf(&b, "<div class=\"tile dark\"><div class=\"avatar\">%s</div><span>暗色</span></div>\n", pixelAvatarSVG(preset, true))
+			}
 			fmt.Fprintf(&b, "</div>\n<div class=\"meta\"><b>%s</b><code>%s</code></div>\n</article>\n", name, preset.ID)
 		}
 		b.WriteString("</div>\n</section>\n")
 	}
-	b.WriteString(`<p class="foot">旧版 20 个预设 ID 全部保留；其中 <code>slate</code> 作为兼容别名映射到 <code>mountain</code>。该页面由 <code>AVATAR_PREVIEW_OUT=docs/avatar-presets-preview.html go test ./internal/feature/lanchat -run TestWriteAvatarPresetPreview</code> 生成。</p>
+	b.WriteString(`<p class="foot">旧版 20 个预设 ID 全部保留并指向像素系列；其中 <code>slate</code> 作为兼容别名映射到 <code>mountain</code>。原矢量插画以 <code>classic-&lt;旧ID&gt;</code> 保留在「经典」系列。该页面由 <code>AVATAR_PREVIEW_OUT=docs/avatar-presets-preview.html go test ./internal/feature/lanchat -run TestWriteAvatarPresetPreview</code> 生成。</p>
 </body>
 </html>
 `)
@@ -144,13 +173,20 @@ h1 { margin: 0 0 6px; font-size: 24px; }
 }
 
 func countPresetsInCategory(category string) int {
-	n := 0
-	for _, preset := range avatarPresets {
-		if preset.Category == category {
-			n++
-		}
+	return len(presetsForCategory(category))
+}
+
+// avatarPreviewImageTag 把经典矢量头像渲染成 72px PNG 内联展示。
+func avatarPreviewImageTag(preset avatarPreset) string {
+	img := presetAvatarImage(preset.ID, 72, false)
+	if img == nil {
+		return ""
 	}
-	return n
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return ""
+	}
+	return `<img src="data:image/png;base64,` + base64.StdEncoding.EncodeToString(buf.Bytes()) + `" alt="">`
 }
 
 // pixelAvatarSVG 把像素网格按行合并同色块输出成内联 SVG（crispEdges）。

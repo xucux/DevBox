@@ -27,7 +27,27 @@ func presetByID(id string) (avatarPreset, bool) {
 			return preset, true
 		}
 	}
+	for _, preset := range classicAvatarPresets {
+		if preset.ID == id {
+			return preset, true
+		}
+	}
 	return avatarPreset{}, false
+}
+
+// presetsForCategory 返回某个系列在预设选择弹窗里要展示的全部预设。
+// 经典矢量系列单独一张表，其余系列过滤像素预设。
+func presetsForCategory(category string) []avatarPreset {
+	if category == "classic" {
+		return classicAvatarPresets
+	}
+	out := make([]avatarPreset, 0, 8)
+	for _, preset := range avatarPresets {
+		if preset.Category == category {
+			out = append(out, preset)
+		}
+	}
+	return out
 }
 
 // isPresetAvatar 报告 id 是否是当前版本认识的预设头像（含旧 ID 别名）。
@@ -36,9 +56,16 @@ func isPresetAvatar(id string) bool {
 	return ok
 }
 
-// render 把 18×18 网格按最近邻放大到 size×size，硬边像素不糊。
+// render 把 18×18 网格按最近邻放大到 size×size，硬边像素不糊；
+// 经典矢量预设走 avatarArt.render（自带渐变底，不分明暗）。
 func (p avatarPreset) render(size int, dark bool) image.Image {
-	if size <= 0 || len(p.Rows) != avatarPixelGrid {
+	if size <= 0 {
+		return nil
+	}
+	if p.Art != nil {
+		return p.Art.render(size)
+	}
+	if len(p.Rows) != avatarPixelGrid {
 		return nil
 	}
 	pal := avatarCategoryPalette(p.paletteID(), dark)
