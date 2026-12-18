@@ -25,6 +25,9 @@ const app = createApp({
     let retry = 1000;
     let refetchTimer = 0;
     let toastTimer = 0;
+    // 骰子翻滚起点：消息 ID → 本地毫秒时间戳（0 表示历史消息直接定格）。
+    // 网页端刷新会整表替换消息，靠这张表保证同一条骰子不重播，也不会在刷新中丢失动画。
+    const diceStarts = new Map();
 
     // 表情与表情包：清单从 /emoji、/sticker 静态路由拉取，标记解析规则与桌面端一致。
     const emojiOpen = ref(false);
@@ -369,6 +372,7 @@ const app = createApp({
       localStorage.removeItem('devbox.conv');
       conversations.value = [];
       messages.value = [];
+      diceStarts.clear();
       activeId.value = '';
       wsState.value = 'offline';
       if (ws) {
@@ -410,7 +414,9 @@ const app = createApp({
         const { data } = await http.get('/api/messages', {
           params: { conv: activeId.value, limit: 300 },
         });
-        messages.value = Array.isArray(data) ? data : [];
+        const list = Array.isArray(data) ? data : [];
+        noteDiceStarts(list);
+        messages.value = list;
         if (stick) {
           nextTick(scrollBottom);
         }
@@ -419,6 +425,23 @@ const app = createApp({
           showToast('消息加载失败');
         }
       }
+    }
+
+    // noteDiceStarts 给刚看到的骰子登记动画起点：只有时间在本地当前时刻附近（±15 秒）的
+    // 新消息才播 3 秒翻滚，历史消息与离线补同步直接定格（与桌面端 diceRollWindow 同规则）。
+    function noteDiceStarts(list) {
+      if (diceStarts.size > 400) diceStarts.clear();
+      const now = Date.now();
+      for (const msg of list) {
+        if (!msg || msg.kind !== 'dice' || diceStarts.has(msg.id)) continue;
+        const ts = Number(msg.ts) || 0;
+        const age = now - ts;
+        diceStarts.set(msg.id, age >= -15000 && age <= 15000 ? now : 0);
+      }
+    }
+
+    function diceStartAt(msg) {
+      return (msg && diceStarts.get(msg.id)) || 0;
     }
 
     function nearBottom() {
@@ -599,9 +622,13 @@ const app = createApp({
       emojiOpen, emojiTab, emojiSub, visibleChars, subTabs, currentSub,
       visibleEmojis, visibleStickers, panelEmpty,
       segments, subLabel, toggleEmojiPanel, pickEmoji, pickChar, sendSticker,
-      emojiSrc, stickerSrc, knownKind,
+      emojiSrc, stickerSrc, knownKind, diceStartAt,
     };
   },
 });
+
+if (window.DevBoxDice && window.DevBoxDice.component) {
+  app.component('dice-3d', window.DevBoxDice.component);
+}
 
 app.mount('#app');

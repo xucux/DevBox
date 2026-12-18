@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -15,6 +16,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"github.com/xucux/devbox/assets"
 )
 
 func TestH5PairingChatAndFile(t *testing.T) {
@@ -379,5 +382,40 @@ func TestH5EmojiAndStickerAssets(t *testing.T) {
 	_ = health.Body.Close()
 	if health.StatusCode != http.StatusOK {
 		t.Fatalf("health status = %d", health.StatusCode)
+	}
+}
+
+// H5 三维骰子资源接线：模板用 <dice-3d> 组件（不再用平面文字/emoji 兜底），
+// 脚本先于 app.js 加载并注册组件，dice.js 随静态资源一起内嵌。
+func TestH5DiceAssets(t *testing.T) {
+	read := func(name string) string {
+		t.Helper()
+		data, err := fs.ReadFile(assets.H5, "h5/"+name)
+		if err != nil {
+			t.Fatalf("读取 H5 资源 %s 失败: %v", name, err)
+		}
+		return string(data)
+	}
+	index := read("index.html")
+	if !strings.Contains(index, `<dice-3d`) || !strings.Contains(index, `:start="diceStartAt(msg)"`) {
+		t.Fatal("index.html 的骰子消息应渲染 <dice-3d> 组件并传入动画起点")
+	}
+	if strings.Contains(index, `🎲 骰子`) {
+		t.Fatal("index.html 不应再保留平面骰子文字")
+	}
+	if strings.Index(index, `/dice.js`) < 0 || strings.Index(index, `/dice.js`) > strings.Index(index, `/app.js`) {
+		t.Fatal("dice.js 必须在 app.js 之前加载")
+	}
+	script := read("dice.js")
+	for _, want := range []string{"function rollPose", "function createDiceController", "function renderDice"} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("dice.js 缺少 %q", want)
+		}
+	}
+	app := read("app.js")
+	for _, want := range []string{"app.component('dice-3d'", "noteDiceStarts", "diceStartAt"} {
+		if !strings.Contains(app, want) {
+			t.Fatalf("app.js 缺少 %q", want)
+		}
 	}
 }
