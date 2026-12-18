@@ -36,3 +36,4 @@
 | 2026-12-18 | [AI 聊天区域被长内容挤宽](./2026-12-18-AI聊天被长消息挤宽.md) | internal/feature/aichat 聊天右列改 ui.Container、气泡/工具卡/机器人试聊的 ui.Text+OverflowWrap 改 ui.Wrap 折行 |
 | 2026-12-18 | [AI 聊天上下文滞后一轮与首条 400](./2026-12-18-AI聊天上下文滞后一轮.md) | internal/feature/aichat sendChat 先写本轮消息再取历史；切换/新建会话 abortRun 取消在途请求并递增 runID |
 | 2026-12-18 | [运行期内存占用偏大](./2026-12-18-运行期内存占用偏大.md) | internal/feature/lanchat 图片/缩略图/GIF 位图缓存加 LRU 与字节预算、Messages/Files 改游标倒序扫描；cmd/devbox 设 GOMEMLIMIT=300MB |
+| 2026-12-18 | [机器人失败气泡覆盖用例在 CI 假失败](./2026-12-18-机器人失败气泡覆盖用例CI假失败.md) | internal/feature/lanchat 测试：失败→再触发用例改挂起第二次生成消除瞬态竞态；botE2EFeature 用序列化 Post 模拟窗口线程消除数据竞争 |

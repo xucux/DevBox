@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,6 +27,32 @@ func (g *gatingRunner) Generate(ctx context.Context, req aiagent.BotGenerateRequ
 	}
 	return g.fakeBotRunner.Generate(ctx, req)
 }
+
+// firstFailsThenHangsRunner 第一次 Generate 立即失败，第二次挂起直到 release。
+//
+// 用于「失败气泡被再次触发覆盖」的用例：第二次必须停在思考态且不再失败，
+// 这样断言才是在观测稳定的中间态，而不是和 5ms 轮询赛跑（CI 上失败态会在
+// 轮询看到之前就被二次失败覆盖，导致用例假红）。
+type firstFailsThenHangsRunner struct {
+	failingRunner
+	calls atomic.Int32
+	hold  chan struct{}
+	once  sync.Once
+}
+
+func (f *firstFailsThenHangsRunner) Generate(ctx context.Context, req aiagent.BotGenerateRequest) (aiagent.BotGenerateResult, error) {
+	if f.calls.Add(1) == 1 {
+		return f.failingRunner.Generate(ctx, req)
+	}
+	select {
+	case <-f.hold:
+	case <-ctx.Done():
+		return aiagent.BotGenerateResult{}, ctx.Err()
+	}
+	return aiagent.BotGenerateResult{Text: "恢复正常", Rounds: 1}, nil
+}
+
+func (f *firstFailsThenHangsRunner) release() { f.once.Do(func() { close(f.hold) }) }
 
 // 触发后立刻出现占位、真实回复落库后占位消失。
 //
@@ -130,8 +157,12 @@ func TestBotPendingMarksFailure(t *testing.T) {
 }
 
 // 失败气泡被新一次触发覆盖：同一个机器人再次被触发时重新回到思考态。
+//
+// 第二次生成特意挂住不返回：思考态是稳定的中间态，断言才不会和 5ms 轮询赛跑
+// （早期版本第二次立刻失败，CI 上还没轮询到就被重新覆盖成失败态，用例假红）。
 func TestBotFailureReplacedByNewPending(t *testing.T) {
-	runner := &failingRunner{}
+	runner := &firstFailsThenHangsRunner{hold: make(chan struct{})}
+	t.Cleanup(runner.release)
 	bot := triggerBot(core.BotTriggerAll)
 	feature := botE2EFeature(t, runner, bot)
 	convID := GroupConvID("g1")
@@ -145,18 +176,30 @@ func TestBotFailureReplacedByNewPending(t *testing.T) {
 		t.Fatalf("第一次失败后应有失败气泡，实际 %+v", feature.botPendingFor(convID))
 	}
 
-	// 第二次触发：限频 Take 会因在飞去重外的冷却拒绝吗？failingRunner 的
-	// Take 恒真、Done 是空实现（没有真实限流），所以占位直接被覆盖为思考态。
+	// 第二次触发：refresh 占位把失败气泡覆盖回思考态。
 	feature.maybeReplyAsBots(botMsg("第二次再试"))
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	waitForBots(t, func() bool {
 		got := feature.botPendingFor(convID)
-		if len(got) == 1 && !got[0].Failed {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
+		return len(got) == 1 && !got[0].Failed
+	})
+	if got := feature.botPendingFor(convID); len(got) != 1 || got[0].Failed {
+		t.Fatalf("再次触发后应回到思考态，实际 %+v", feature.botPendingFor(convID))
 	}
-	t.Fatalf("再次触发后应回到思考态，实际 %+v", feature.botPendingFor(convID))
+
+	// 放行第二次生成，等回复落库后再结束：避免 goroutine 在 t.TempDir 数据库关闭后写库。
+	runner.release()
+	waitForBots(t, func() bool {
+		ms, err := feature.chat.Messages(convID, 50)
+		if err != nil {
+			return false
+		}
+		for _, m := range ms {
+			if m.Bot != nil && m.Bot.ID == bot.ID {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // 空回复也算「结果到了」：占位摘掉，且不发消息。

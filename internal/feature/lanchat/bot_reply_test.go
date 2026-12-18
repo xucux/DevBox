@@ -68,6 +68,43 @@ func (f *fakeBotRunner) snapshot() (takes, dones int) {
 	return f.takes, f.dones
 }
 
+// serializedPost 给无头测试模拟「窗口线程」：后台 goroutine 只投递回调，
+// 由测试 goroutine 在 drain 时串行执行，避免 botPending 等界面状态被并发读写。
+// 用 deps.Post 内联执行会让回调跑在生成 goroutine 上，-race 直接报数据竞争。
+type serializedPost struct {
+	q    chan func()
+	done chan struct{}
+}
+
+func newSerializedPost(t *testing.T) *serializedPost {
+	t.Helper()
+	h := &serializedPost{q: make(chan func(), 256), done: make(chan struct{})}
+	t.Cleanup(func() { close(h.done) })
+	return h
+}
+
+func (h *serializedPost) post(fn func()) bool {
+	select {
+	case h.q <- fn:
+		return true
+	case <-h.done:
+		return false
+	}
+}
+
+// drain 把已投递的回调全部执行完（在调用者 goroutine 上），返回执行条数。
+func (h *serializedPost) drain() (n int) {
+	for {
+		select {
+		case fn := <-h.q:
+			fn()
+			n++
+		default:
+			return n
+		}
+	}
+}
+
 // botE2EFeature 造一个「群里已邀请机器人 + 有 BotRunner」的 feature。
 //
 // 不用 newGroupTestFeature：它为了避开并发问题把 Post 全部丢弃，
@@ -75,6 +112,8 @@ func (f *fakeBotRunner) snapshot() (takes, dones int) {
 // 回复只需要落库，sendBotMessage 对 nil 引擎是安全的。
 func botE2EFeature(t *testing.T, runner BotRunner, bot core.AIBot) *Feature {
 	t.Helper()
+	sp := newSerializedPost(t)
+	botPosts.Store(t, sp)
 	i18n, err := kit.NewI18n(kit.LangZH)
 	if err != nil {
 		t.Fatal(err)
@@ -89,7 +128,7 @@ func botE2EFeature(t *testing.T, runner BotRunner, bot core.AIBot) *Feature {
 		I18n:      i18n,
 		Bots:      func() []core.AIBot { return []core.AIBot{bot} },
 		BotRunner: runner,
-		// Post 留 nil = 内联执行：测试没有窗口线程，回调必须当场跑。
+		Post:      sp.post,
 	})
 	feature.loaded = true
 	feature.ident = Identity{NodeID: "self-node"}
@@ -432,11 +471,20 @@ type errNoKeyForTest struct{}
 
 func (errNoKeyForTest) Error() string { return "供应商没有配置密钥" }
 
+// botPosts 按测试登记序列化 Post 队列，供 waitForBots 在检查条件前先跑完回调。
+var botPosts sync.Map // map[*testing.T]*serializedPost
+
 // waitForBots 等一个异步条件成立；超时则失败。
+//
+// 每轮先 drain 已投递的回调（模拟窗口线程处理消息），再判断条件；
+// 这样回调里的落库/占位写入与断言在同一 goroutine，-race 干净且结果确定。
 func waitForBots(t *testing.T, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
+		if sp, ok := botPosts.Load(t); ok {
+			sp.(*serializedPost).drain()
+		}
 		if cond() {
 			return
 		}
