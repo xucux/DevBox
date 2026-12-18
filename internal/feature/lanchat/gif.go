@@ -25,6 +25,9 @@ const (
 	gifMinDelay       = 20 * time.Millisecond
 	gifDefaultDelay   = 100 * time.Millisecond
 	gifMaxCacheItems  = 8
+	// gifMaxCacheBytes 是全部缓存动图的总字节预算。
+	// 条数上限（8）乘以单条上限（32MB）理论上能到 224MB，必须再用字节预算压住。
+	gifMaxCacheBytes = 48 << 20
 )
 
 type gifFrame struct {
@@ -38,6 +41,18 @@ type gifAnimation struct {
 	total  time.Duration
 }
 
+// bytes 返回这份动画全部帧位图占用的像素缓冲字节数。
+func (a *gifAnimation) bytes() int64 {
+	if a == nil {
+		return 0
+	}
+	var total int64
+	for _, frame := range a.frames {
+		total += bitmapBytes(frame.bitmap)
+	}
+	return total
+}
+
 // gifCacheEntry 缓存一条消息解码好的动图；path/mod/size/maxDim 任一变化即失效。
 type gifCacheEntry struct {
 	path   string
@@ -47,6 +62,7 @@ type gifCacheEntry struct {
 	anim   *gifAnimation
 	start  time.Duration // 动画起点（画布时钟）
 	seq    int           // 写入序号，缓存满时淘汰最早的
+	bytes  int64         // 该条目位图字节数，用于总预算淘汰
 }
 
 func (a *gifAnimation) animated() bool {
@@ -261,34 +277,62 @@ func (f *Feature) localGIFState(key, path string, maxDim int, now time.Duration)
 	}
 	entry := gifCacheEntry{
 		path: path, mod: info.ModTime(), size: info.Size(), maxDim: maxDim,
-		anim: anim, start: now,
+		anim: anim, start: now, bytes: anim.bytes(),
 	}
 	f.storeGIFCache(key, entry)
 	return entry.anim, entry.start
 }
 
-// storeGIFCache 写入缓存；超出上限时淘汰最早写入的非预览项。
+// storeGIFCache 写入缓存，按「条数上限 + 总字节预算」淘汰最早写入的条目。
+//
+// 正在写入的这一条永远保留（它是调用方这一帧要播的）；淘汰不跳过预览项——
+// 预览动图往往最大，跳过它等于把预算放空。
 func (f *Feature) storeGIFCache(key string, entry gifCacheEntry) {
 	if f.gifCache == nil {
 		f.gifCache = map[string]gifCacheEntry{}
 	}
-	if _, exists := f.gifCache[key]; !exists && len(f.gifCache) >= gifMaxCacheItems {
-		oldestKey, oldestSeq := "", 0
-		for candidate, cached := range f.gifCache {
-			if strings.HasPrefix(candidate, "preview:") {
-				continue
-			}
-			if oldestKey == "" || cached.seq < oldestSeq {
-				oldestKey, oldestSeq = candidate, cached.seq
-			}
-		}
-		if oldestKey != "" {
-			delete(f.gifCache, oldestKey)
-		}
-	}
 	f.gifSeq++
 	entry.seq = f.gifSeq
 	f.gifCache[key] = entry
+	f.evictGIFCache(key)
+}
+
+// evictGIFCache 淘汰除 keep 以外最久写入的条目，直到条数与总字节都满足上限。
+func (f *Feature) evictGIFCache(keep string) {
+	for {
+		overItems := len(f.gifCache) > gifMaxCacheItems
+		overBytes := f.gifCacheBytes() > gifMaxCacheBytes
+		if !overItems && !overBytes {
+			return
+		}
+		victimKey, victimSeq := "", 0
+		for candidate, cached := range f.gifCache {
+			if candidate == keep {
+				continue
+			}
+			if victimKey == "" || cached.seq < victimSeq {
+				victimKey, victimSeq = candidate, cached.seq
+			}
+		}
+		if victimKey == "" {
+			return
+		}
+		delete(f.gifCache, victimKey)
+	}
+}
+
+// gifCacheBytes 返回全部缓存动图的位图总字节数。
+func (f *Feature) gifCacheBytes() int64 {
+	var total int64
+	for _, cached := range f.gifCache {
+		total += cached.bytes
+	}
+	return total
+}
+
+// dropGIFCache 删除一条缓存（关闭预览、阅后即焚销毁时调用）。
+func (f *Feature) dropGIFCache(key string) {
+	delete(f.gifCache, key)
 }
 
 // gifImageFrame 返回一条图片消息此刻应显示的帧；多帧动图按画布时钟预约下一帧。

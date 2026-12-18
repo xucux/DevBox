@@ -297,7 +297,7 @@ type Feature struct {
 	imagePreview    *imagepreview.Preview
 	previewBMP      *gfx.Bitmap
 	previewMsg      Message // 当前预览的图片消息；GIF 动图逐帧取它的画面
-	localImageCache map[string]localImageEntry
+	localImageCache *bitmapLRU
 	// gifCache 缓存解码好的 GIF 动图（键为 bubble:<id> / preview:<id>）；只在窗口线程读写。
 	gifCache map[string]gifCacheEntry
 	gifSeq   int
@@ -323,7 +323,7 @@ type Feature struct {
 	incoming        map[string]*incomingTransfer
 	outgoing        map[string]*outgoingTransfer
 	fileProgress    map[string]int64
-	thumbCache      map[string]thumbBitmapEntry
+	thumbCache      *bitmapLRU
 	autoAccept      atomic.Int64
 	autoAcceptImage atomic.Int64
 	imagesManual    atomic.Bool
@@ -378,7 +378,7 @@ func New(d Deps) *Feature {
 		incoming:         map[string]*incomingTransfer{},
 		outgoing:         map[string]*outgoingTransfer{},
 		fileProgress:     map[string]int64{},
-		thumbCache:       map[string]thumbBitmapEntry{},
+		thumbCache:       newBitmapLRU(thumbCacheItems, thumbCacheBytes),
 		rooms:            map[string]GameRoom{},
 		gameSelected:     map[int]bool{},
 		annCollapsed:     map[string]bool{},
@@ -387,7 +387,7 @@ func New(d Deps) *Feature {
 		requestAttention: d.RequestAttention,
 
 		imagePreview:    imagepreview.New(),
-		localImageCache: map[string]localImageEntry{},
+		localImageCache: newBitmapLRU(localImageCacheItems, localImageCacheBytes),
 		gifCache:        map[string]gifCacheEntry{},
 		burnPending:     map[string]bool{},
 		burnTimers:      map[string]*time.Timer{},

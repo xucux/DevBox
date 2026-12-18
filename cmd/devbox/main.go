@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"runtime/debug"
 
 	devapp "github.com/xucux/devbox/internal/app"
 	"github.com/xucux/devbox/internal/core"
@@ -21,7 +22,25 @@ import (
 // 「0.1.1-dev.<sha>」这类字符串；发行版保持与清单一致。
 var version = "0.2.8"
 
+// memoryLimitBytes 是进程软内存上限（GOMEMLIMIT）。
+//
+// 聊天图片/GIF 位图与文本光栅化会制造瞬时峰值，默认 GOGC=100 时堆目标 = 2× 存活量，
+// RSS 峰值后长期停在高位。300MB 相对空载基线（约 88MB）有 3 倍余量，
+// 只让 GC 在接近上限时更积极，不改变任何业务行为。
+const memoryLimitBytes = 300 << 20
+
+// applyMemoryLimit 设置进程软内存上限；用户显式设了 GOMEMLIMIT 环境变量时尊重它。
+//
+// debug.SetMemoryLimit 会覆盖环境变量，所以这里先判断环境变量是否存在。
+func applyMemoryLimit() {
+	if os.Getenv("GOMEMLIMIT") != "" {
+		return
+	}
+	debug.SetMemoryLimit(memoryLimitBytes)
+}
+
 func main() {
+	applyMemoryLimit()
 	// -version 在启动界面之前返回：构建脚本与排查都靠它确认版本真的进了二进制。
 	showVersion := flag.Bool("version", false, "打印版本后退出")
 	// -autostart 由开机自启项传入：启动后隐藏主窗口，只留在托盘。

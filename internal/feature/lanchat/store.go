@@ -140,6 +140,9 @@ func (s *ChatStore) saveMessageTx(tx *corestore.Tx, msg Message, incrementUnread
 }
 
 // Messages 返回某会话最近的 limit 条消息，按时间升序。
+//
+// 倒序游标扫描：只反序列化真正要的 limit 条，不再全量扫完整个桶再截断
+// （大群会话上千条、每条带缩略图时，全量反序列化一次就是十几 MB 临时对象）。
 func (s *ChatStore) Messages(convID string, limit int) ([]Message, error) {
 	if !s.Available() {
 		return nil, errNoChatStore
@@ -148,10 +151,7 @@ func (s *ChatStore) Messages(convID string, limit int) ([]Message, error) {
 	err := s.db.View(func(tx *corestore.Tx) error {
 		bucket := tx.Bucket(bucketMessages)
 		prefix := convID + "|"
-		return bucket.Each(func(key string, val []byte) error {
-			if !strings.HasPrefix(key, prefix) {
-				return nil
-			}
+		return bucket.EachPrefixDesc(prefix, limit, func(_ string, val []byte) error {
 			var msg Message
 			if err := json.Unmarshal(val, &msg); err == nil {
 				out = append(out, msg)
@@ -162,13 +162,16 @@ func (s *ChatStore) Messages(convID string, limit int) ([]Message, error) {
 	if err != nil {
 		return nil, err
 	}
-	if limit > 0 && len(out) > limit {
-		out = out[len(out)-limit:]
+	// 游标是新的在前，接口约定是时间升序。
+	for left, right := 0, len(out)-1; left < right; left, right = left+1, right-1 {
+		out[left], out[right] = out[right], out[left]
 	}
 	return out, nil
 }
 
 // Files 返回某会话的文件/图片消息，按时间倒序（最近的在前）。
+//
+// 同样走倒序游标：凑够 limit 条文件消息就停，不把整段历史读进内存。
 func (s *ChatStore) Files(convID string, limit int) ([]Message, error) {
 	if !s.Available() {
 		return nil, errNoChatStore
@@ -177,25 +180,20 @@ func (s *ChatStore) Files(convID string, limit int) ([]Message, error) {
 	err := s.db.View(func(tx *corestore.Tx) error {
 		bucket := tx.Bucket(bucketMessages)
 		prefix := convID + "|"
-		return bucket.Each(func(key string, val []byte) error {
-			if !strings.HasPrefix(key, prefix) {
+		return bucket.EachPrefixDesc(prefix, 0, func(_ string, val []byte) error {
+			var msg Message
+			if err := json.Unmarshal(val, &msg); err != nil || msg.File == nil {
 				return nil
 			}
-			var msg Message
-			if err := json.Unmarshal(val, &msg); err == nil && msg.File != nil {
-				out = append(out, msg)
+			out = append(out, msg)
+			if limit > 0 && len(out) >= limit {
+				return corestore.ErrStop
 			}
 			return nil
 		})
 	})
 	if err != nil {
 		return nil, err
-	}
-	for left, right := 0, len(out)-1; left < right; left, right = left+1, right-1 {
-		out[left], out[right] = out[right], out[left]
-	}
-	if limit > 0 && len(out) > limit {
-		out = out[:limit]
 	}
 	return out, nil
 }

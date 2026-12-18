@@ -10,6 +10,7 @@
 package store
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"time"
@@ -129,6 +130,10 @@ func (b *Bucket) Len() int {
 	return b.b.Stats().KeyN
 }
 
+// ErrStop 由回调返回，表示「已经拿到足够的数据，立即停止遍历」。
+// 它不是错误：调用方拿到 nil 返回值，遍历在当前位置结束。
+var ErrStop = errors.New("停止遍历")
+
 // Each 按键的字节序（也就是写入时的可排序 key）遍历；fn 返回错误时中止。
 //
 // bbolt 在遍历中允许删除当前键，其它写操作要等事务结束后再做。
@@ -137,4 +142,57 @@ func (b *Bucket) Each(fn func(key string, val []byte) error) error {
 		return nil
 	}
 	return b.b.ForEach(func(k, v []byte) error { return fn(string(k), v) })
+}
+
+// EachPrefixDesc 按 key 字节序倒序（新 → 旧）遍历以 prefix 开头的键，最多 limit 条。
+//
+// 用于「取最近 N 条」：正序 Each 必须扫完整个桶再截断，前缀很长时（聊天消息按会话分前缀）
+// 会把整段历史全量反序列化一遍。这里用游标从 prefix 上界往回走，够数就停。
+// limit <= 0 表示不限条数。fn 返回 ErrStop 时提前结束且不视为错误。
+func (b *Bucket) EachPrefixDesc(prefix string, limit int, fn func(key string, val []byte) error) error {
+	if b == nil || b.b == nil {
+		return nil
+	}
+	cursor := b.b.Cursor()
+	start := []byte(prefix)
+	var k, v []byte
+	if upper := prefixUpperBound(start); upper != nil {
+		k, v = cursor.Seek(upper)
+		if k != nil {
+			k, v = cursor.Prev()
+		} else {
+			k, v = cursor.Last()
+		}
+	} else {
+		k, v = cursor.Last()
+	}
+	count := 0
+	for k != nil && bytes.HasPrefix(k, start) {
+		if err := fn(string(k), v); err != nil {
+			if errors.Is(err, ErrStop) {
+				return nil
+			}
+			return err
+		}
+		count++
+		if limit > 0 && count >= limit {
+			return nil
+		}
+		k, v = cursor.Prev()
+	}
+	return nil
+}
+
+// prefixUpperBound 返回「所有以 prefix 开头的键」的最小上界（严格大于它们）。
+// prefix 全是 0xff 时没有上界，返回 nil（调用方改用 Last 起点）。
+func prefixUpperBound(prefix []byte) []byte {
+	upper := make([]byte, len(prefix))
+	copy(upper, prefix)
+	for i := len(upper) - 1; i >= 0; i-- {
+		if upper[i] < 0xff {
+			upper[i]++
+			return upper[:i+1]
+		}
+	}
+	return nil
 }

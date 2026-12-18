@@ -35,3 +35,4 @@
 | 2026-12-17 | [更新下载跨线程读界面状态](./2026-12-17-更新下载跨线程读界面状态.md) | internal/shell 更新下载快照开关字段、internal/core/update ShareStore 版本校验与扫描刷新 |
 | 2026-12-18 | [AI 聊天区域被长内容挤宽](./2026-12-18-AI聊天被长消息挤宽.md) | internal/feature/aichat 聊天右列改 ui.Container、气泡/工具卡/机器人试聊的 ui.Text+OverflowWrap 改 ui.Wrap 折行 |
 | 2026-12-18 | [AI 聊天上下文滞后一轮与首条 400](./2026-12-18-AI聊天上下文滞后一轮.md) | internal/feature/aichat sendChat 先写本轮消息再取历史；切换/新建会话 abortRun 取消在途请求并递增 runID |
+| 2026-12-18 | [运行期内存占用偏大](./2026-12-18-运行期内存占用偏大.md) | internal/feature/lanchat 图片/缩略图/GIF 位图缓存加 LRU 与字节预算、Messages/Files 改游标倒序扫描；cmd/devbox 设 GOMEMLIMIT=300MB |

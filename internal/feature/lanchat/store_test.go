@@ -719,3 +719,72 @@ func TestChatStoreDeleteMessages(t *testing.T) {
 		t.Fatalf("delete empty = %d, %v", deleted, err)
 	}
 }
+
+// TestMessagesCursorLimit 守住倒序游标扫描的两个语义：只取最近 limit 条、返回仍是升序。
+func TestMessagesCursorLimit(t *testing.T) {
+	store := openTestStore(t, "self")
+	convID := DirectConvID("self", "peer")
+	base := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	for i := 0; i < 1000; i++ {
+		msg := Message{
+			ID: fmt.Sprintf("m%04d", i), ConvID: convID,
+			From: "peer", Kind: MsgKindText, Text: fmt.Sprintf("t%04d", i),
+			TS: base.Add(time.Duration(i) * time.Second), State: MsgStateReceive,
+		}
+		if _, err := store.SaveMessage(msg, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 别的会话插一条，验证前缀不串。
+	if _, err := store.SaveMessage(Message{
+		ID: "other", ConvID: DirectConvID("self", "third"),
+		From: "third", Kind: MsgKindText, Text: "other",
+		TS: base.Add(2000 * time.Second), State: MsgStateReceive,
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := store.Messages(convID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 10 {
+		t.Fatalf("len = %d, want 10", len(got))
+	}
+	if got[0].ID != "m0990" || got[9].ID != "m0999" {
+		t.Fatalf("first/last = %s/%s, want m0990/m0999", got[0].ID, got[9].ID)
+	}
+	for i := 1; i < len(got); i++ {
+		if got[i-1].TS.After(got[i].TS) {
+			t.Fatalf("结果不是升序: %v > %v", got[i-1].TS, got[i].TS)
+		}
+	}
+
+	// limit 大于总数：返回全部，仍是升序。
+	all, err := store.Messages(convID, 5000)
+	if err != nil || len(all) != 1000 || all[0].ID != "m0000" {
+		t.Fatalf("all = %d, %v", len(all), err)
+	}
+}
+
+// TestMessagesCursorSameTimestamp 守住同一时间戳下的稳定顺序（key 由 msgID 定序）。
+func TestMessagesCursorSameTimestamp(t *testing.T) {
+	store := openTestStore(t, "self")
+	convID := DirectConvID("self", "peer")
+	ts := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	for _, id := range []string{"a", "b", "c", "d", "e"} {
+		if _, err := store.SaveMessage(Message{
+			ID: id, ConvID: convID, From: "peer", Kind: MsgKindText, Text: id,
+			TS: ts, State: MsgStateReceive,
+		}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := store.Messages(convID, 3)
+	if err != nil || len(got) != 3 {
+		t.Fatalf("got = %d, %v", len(got), err)
+	}
+	if got[0].ID != "c" || got[1].ID != "d" || got[2].ID != "e" {
+		t.Fatalf("got = %v", []string{got[0].ID, got[1].ID, got[2].ID})
+	}
+}

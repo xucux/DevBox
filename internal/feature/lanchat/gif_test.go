@@ -322,3 +322,32 @@ func TestGIFCacheEvictsOldest(t *testing.T) {
 		t.Fatal("second oldest entry should be evicted")
 	}
 }
+
+// TestGIFCacheByteBudget 守住「条数没超但字节超了也要淘汰」，且预览项同样参与淘汰。
+func TestGIFCacheByteBudget(t *testing.T) {
+	feature := New(Deps{})
+	// 每条 20MB：两条就到 40MB（没超 48MB），三条就超预算必须淘汰最早的那条。
+	each := int64(20 << 20)
+	for i := 0; i < 3; i++ {
+		key := "bubble:" + string(rune('a'+i))
+		if i == 2 {
+			key = "preview:a" // 预览项不豁免
+		}
+		feature.storeGIFCache(key, gifCacheEntry{bytes: each})
+	}
+	if len(feature.gifCache) != 2 {
+		t.Fatalf("cache size = %d, want 2 (48MB 预算 / 20MB 每条)", len(feature.gifCache))
+	}
+	if _, ok := feature.gifCache["bubble:a"]; ok {
+		t.Fatal("oldest entry should be evicted by byte budget")
+	}
+	if _, ok := feature.gifCache["bubble:b"]; !ok {
+		t.Fatal("newer entry should stay")
+	}
+	if _, ok := feature.gifCache["preview:a"]; !ok {
+		t.Fatal("the entry being stored must stay")
+	}
+	if got := feature.gifCacheBytes(); got != 2*each {
+		t.Fatalf("cache bytes = %d, want %d", got, 2*each)
+	}
+}

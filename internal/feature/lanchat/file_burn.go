@@ -225,10 +225,10 @@ func (f *Feature) burnDestroy(msgID string) {
 	if err := f.chat.UpdateMessage(msg); err != nil {
 		f.logWarn("销毁阅后即焚消息", err)
 	}
-	delete(f.localImageCache, msgID)
-	delete(f.thumbCache, msgID)
-	delete(f.gifCache, "bubble:"+msgID)
-	delete(f.gifCache, "preview:"+msgID)
+	f.localImageCache.remove(msgID)
+	f.thumbCache.remove(msgID)
+	f.dropGIFCache("bubble:" + msgID)
+	f.dropGIFCache("preview:" + msgID)
 	f.reloadChat()
 	f.invalidate()
 }

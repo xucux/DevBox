@@ -38,19 +38,9 @@ type outgoingTransfer struct {
 	cancel chan struct{}
 }
 
-type thumbBitmapEntry struct {
-	hash   string
-	bitmap *gfx.Bitmap
-}
-
-type localImageEntry struct {
-	path   string
-	mod    time.Time
-	size   int64
-	bitmap *gfx.Bitmap
-}
-
 // localImageBitmap 读取已下载到本机的图片，按 1400 长边缓存。
+//
+// 缓存有界（条数 + 字节预算，LRU）：滚动浏览过的图片不再永久常驻内存。
 func (f *Feature) localImageBitmap(msg Message) *gfx.Bitmap {
 	if msg.File == nil || msg.File.LocalPath == "" {
 		return nil
@@ -59,17 +49,15 @@ func (f *Feature) localImageBitmap(msg Message) *gfx.Bitmap {
 	if err != nil || info.IsDir() {
 		return nil
 	}
-	if entry, ok := f.localImageCache[msg.ID]; ok &&
-		entry.path == msg.File.LocalPath && entry.size == info.Size() && entry.mod.Equal(info.ModTime()) {
-		return entry.bitmap
+	tag := bitmapTag{path: msg.File.LocalPath, mod: info.ModTime(), size: info.Size()}
+	if bitmap := f.localImageCache.get(msg.ID, tag); bitmap != nil {
+		return bitmap
 	}
 	bitmap := decodeLocalImage(msg.File.LocalPath, 1400)
 	if bitmap == nil {
 		return nil
 	}
-	f.localImageCache[msg.ID] = localImageEntry{
-		path: msg.File.LocalPath, mod: info.ModTime(), size: info.Size(), bitmap: bitmap,
-	}
+	f.localImageCache.put(msg.ID, tag, bitmap)
 	return bitmap
 }
 
@@ -132,7 +120,7 @@ func (f *Feature) imagePreviewModal(c ui.C) {
 	})
 	if !f.imagePreview.IsOpen() {
 		if f.previewMsg.ID != "" {
-			delete(f.gifCache, "preview:"+f.previewMsg.ID)
+			f.dropGIFCache("preview:" + f.previewMsg.ID)
 		}
 		f.previewBMP = nil
 		f.previewMsg = Message{}
@@ -1076,13 +1064,14 @@ func (f *Feature) thumbBitmap(msg Message) *gfx.Bitmap {
 		return nil
 	}
 	hash := hashBytes(msg.File.Thumb)
-	if entry, ok := f.thumbCache[msg.ID]; ok && entry.hash == hash {
-		return entry.bitmap
+	tag := bitmapTag{hash: hash}
+	if bitmap := f.thumbCache.get(msg.ID, tag); bitmap != nil {
+		return bitmap
 	}
 	bitmap := decodeThumbBitmap(msg.File.Thumb, 200)
 	if bitmap == nil {
 		return nil
 	}
-	f.thumbCache[msg.ID] = thumbBitmapEntry{hash: hash, bitmap: bitmap}
+	f.thumbCache.put(msg.ID, tag, bitmap)
 	return bitmap
 }
