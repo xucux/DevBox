@@ -1431,6 +1431,7 @@
   "lanchat.dice.label": "{n} pips",
   "lanchat.dice.rolling": "Rolling…",
   "lanchat.dice.hint": "Random roll",
+  "lanchat.message.upgradeRequired": "Your version is too old to view this message. Please upgrade.",
   "lanchat.burn.plain": "Send photo",
   "lanchat.burn.option": "Burn after reading · {n}s",
   "lanchat.burn.tapToView": "Tap to view · burns in {n}s",

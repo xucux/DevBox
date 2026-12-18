@@ -2356,11 +2356,7 @@ func (f *Feature) bubble(row ui.ListRow, msg Message, own bool, menuAnchor *ui.B
 						if msg.ReplyToID != "" {
 							f.replyQuote(c, msg)
 						}
-						if msg.File != nil {
-							f.fileContent(c, msg, own)
-						} else {
-							f.richContent(c, msg)
-						}
+						f.bubbleContent(c, msg, own)
 					})
 				})
 			}
@@ -2597,16 +2593,44 @@ func (f *Feature) savePendingImage(att pendingAttachment) {
 	f.invalidate()
 }
 
-// richContent 把消息正文按表情标记切段后混排：文本可换行，emoji 行内显示，表情包成卡片。
-func (f *Feature) richContent(c ui.C, msg Message) {
-	// 骰子不是文字：正文只存点数，界面画拟物骰子。
-	if msg.Kind == MsgKindDice {
-		f.diceContent(c, msg)
+// bubbleContent 按消息类型分派气泡正文；不认识的类型（未来版本新增）走升级提示兜底。
+func (f *Feature) bubbleContent(c ui.C, msg Message, own bool) {
+	if !knownMsgKind(msg.Kind) {
+		f.unsupportedContent(c, msg)
 		return
 	}
-	// 笔记不是普通文本：标题 + md 预览 + 「查看全文」。
-	if msg.Kind == MsgKindNote {
+	if msg.File != nil {
+		f.fileContent(c, msg, own)
+		return
+	}
+	f.richContent(c, msg)
+}
+
+// unsupportedContent 渲染当前版本不认识的消息类型：只提示升级，不读取未知载荷。
+func (f *Feature) unsupportedContent(c ui.C, msg Message) {
+	text := f.deps.I18n.T("lanchat.message.upgradeRequired")
+	theme := c.Theme()
+	ui.Row(c).FillWidth().Items(ui.Center).Gap(6).Children(func() {
+		ui.Icon(c, kit.IconInfo).Size(14, 14).Shrink(0).Color(theme.MutedForeground)
+		ui.Wrap(c, text).FontSize(12).LineHeight(18).Muted().OverflowWrap(ui.OverflowWrapAnywhere).Grow(1)
+	})
+}
+
+// richContent 把消息正文按表情标记切段后混排：文本可换行，emoji 行内显示，表情包成卡片。
+func (f *Feature) richContent(c ui.C, msg Message) {
+	switch msg.Kind {
+	case MsgKindDice:
+		// 骰子不是文字：正文只存点数，界面画三维骰子。
+		f.diceContent(c, msg)
+		return
+	case MsgKindNote:
+		// 笔记不是普通文本：标题 + md 预览 + 「查看全文」。
 		f.noteContent(c, msg)
+		return
+	case MsgKindText, MsgKindFile, MsgKindImage:
+		// 常规文本；缺少 File 元数据的文件消息也退化为文本，与旧逻辑一致。
+	default:
+		f.unsupportedContent(c, msg)
 		return
 	}
 	segments := parseSegmentsWithMentions(msg.Text, f.mentionMatcherFor(msg.ConvID))

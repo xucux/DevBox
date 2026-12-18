@@ -287,8 +287,13 @@ const app = createApp({
       done(legacyCopy(text));
     }
 
+    // knownKind 与桌面端 knownMsgKind 对齐：未知类型不渲染载荷，只提示升级。
+    function knownKind(kind) {
+      return ['text', 'note', 'file', 'image', 'dice'].includes(kind);
+    }
+
     // plainText 与桌面端 copyMessage 一致：文本消息取原文（含表情标记），
-    // 文件/图片消息退化成「类型 + 名称」。
+    // 文件/图片消息退化成「类型 + 名称」，未知类型提示升级。
     function plainText(msg) {
       if (msg.kind === 'system') return msg.text || '';
       if (msg.revoked) return '消息已撤回';
@@ -299,6 +304,7 @@ const app = createApp({
         const size = humanSize(msg.file.size);
         return '[文件] ' + name + (size ? ' (' + size + ')' : '');
       }
+      if (!knownKind(msg.kind)) return '您的版本过低，请升级版本后查看该消息';
       return msg.text || '';
     }
 
@@ -593,7 +599,7 @@ const app = createApp({
       emojiOpen, emojiTab, emojiSub, visibleChars, subTabs, currentSub,
       visibleEmojis, visibleStickers, panelEmpty,
       segments, subLabel, toggleEmojiPanel, pickEmoji, pickChar, sendSticker,
-      emojiSrc, stickerSrc,
+      emojiSrc, stickerSrc, knownKind,
     };
   },
 });

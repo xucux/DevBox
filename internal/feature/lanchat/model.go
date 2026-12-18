@@ -40,6 +40,23 @@ const systemSender = "system"
 // previewRevoked 是会话列表里已撤销消息的预览文案，与 "[文件]"/"[图片]" 风格一致。
 const previewRevoked = "[消息已撤回]"
 
+// previewUnsupported 是会话列表/检索摘要里未知消息类型的预览：旧版本收到新版本新增的
+// 消息类型时不展示载荷，只提示升级。
+const previewUnsupported = "[版本过低，请升级后查看]"
+
+// knownMsgKind 报告本版本能否渲染这种消息类型。
+//
+// 新增消息类型时必须同步在这里登记；未登记的 kind 一律按「版本过低」兜底渲染，
+// 旧客户端不会把未来消息的载荷误当正文展示。
+func knownMsgKind(kind string) bool {
+	switch kind {
+	case MsgKindText, MsgKindFile, MsgKindImage, MsgKindDice, MsgKindSystem, MsgKindNote, MsgKindRevoked:
+		return true
+	default:
+		return false
+	}
+}
+
 // 文件传输状态。
 const (
 	FileStateOffered   = "offered"

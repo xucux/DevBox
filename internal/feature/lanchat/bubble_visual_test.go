@@ -81,8 +81,8 @@ func TestRenderBubbles(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		theme := kit.Build(kit.ThemeDeepSeek, dark)
 		// 浅色那张先截「翻滚中」：无头会话的时钟按帧推进，只有每帧把起点重新钉在
-		// 「开滚后 1260ms」才能保证截到的确实是侧面那一帧（squash≈0.3）。
-		// 这是纯截图手段，不改变产品里的动画逻辑（单测覆盖 diceRollFrame）。
+		// 「开滚后 1260ms」才能保证截到的确实是翻滚到一半的三维姿态（非正面朝前）。
+		// 这是纯截图手段，不改变产品里的动画逻辑（单测覆盖 diceRollPose）。
 		rolling := !dark
 		if dark {
 			// 深色那张要求已定格：给一个远古起点，elapsed 早就超过 3 秒。
@@ -133,6 +133,64 @@ func TestRenderBubbles(t *testing.T) {
 		name := "lanchat-bubbles-light.png"
 		if dark {
 			name = "lanchat-bubbles-dark.png"
+		}
+		shot(t, session, name)
+		session.Close()
+	}
+}
+
+// 未知消息类型目检：旧版本收到未来新增类型时只显示升级提示，载荷不得出现。
+func TestRenderUnsupportedBubble(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	convID := DirectConvID("self-node", "peer-node")
+	feature := New(Deps{I18n: i18n})
+	feature.loaded = true
+	feature.ident = Identity{NodeID: "self-node"}
+	feature.cfg = DefaultConfig()
+	feature.activeConv = convID
+	feature.messages = []Message{
+		{ID: "u1", ConvID: convID, From: "peer-node", FromNick: "小林",
+			Kind: MsgKindText, Text: "下一条是新版功能发来的消息：", TS: now.Add(-time.Minute), State: MsgStateReceive},
+		{ID: "u2", ConvID: convID, From: "peer-node", FromNick: "小林",
+			Kind: "poll", Text: "未来载荷-不应渲染", TS: now.Add(-30 * time.Second), State: MsgStateReceive},
+		{ID: "u3", ConvID: convID, From: "self-node", FromNick: "本机",
+			Kind: "future-kind", Text: "旧版本自己不可能发出这种类型", TS: now.Add(-10 * time.Second), State: MsgStateSent},
+	}
+	for _, dark := range []bool{false, true} {
+		theme := kit.Build(kit.ThemeDeepSeek, dark)
+		page := ui.NewPage(ui.PageConfig{
+			View: func(c ui.C) {
+				ui.Column(c).FillWidth().FillHeight().Pad(16).Background(c.Theme().Background).
+					Children(func() {
+						ui.List(c, &feature.msgList, len(feature.messages), func(row ui.ListRow) {
+							feature.messageRow(row, feature.messages, nil)
+						}).Grow(1).FillWidth()
+					})
+			},
+			Theme: &theme,
+		})
+		cfg := ui.Configure(page, app.Config{Title: "unsupported", Width: 640, Height: 300})
+		session, err := headless.Open(cfg, nil, headless.Options{Scale: 2})
+		if err != nil {
+			t.Fatalf("无头会话打开失败: %v", err)
+		}
+		if err := session.Wait(200 * time.Millisecond); err != nil {
+			session.Close()
+			t.Fatal(err)
+		}
+		for i := 0; i < 2; i++ {
+			if err := session.Frame(); err != nil {
+				session.Close()
+				t.Fatal(err)
+			}
+		}
+		name := "lanchat-unsupported-light.png"
+		if dark {
+			name = "lanchat-unsupported-dark.png"
 		}
 		shot(t, session, name)
 		session.Close()

@@ -103,13 +103,14 @@
                   <span v-else class="file-muted">电脑未下载</span>
                 </div>
               </template>
-              <div v-else class="text">
+              <div v-else-if="knownKind(msg.kind)" class="text">
                 <template v-for="(seg, idx) in segments(msg.text)" :key="idx">
                   <span v-if="seg.kind === 'text'">{{ seg.text }}</span>
                   <img v-else-if="seg.kind === 'emoji'" class="emoji" :src="seg.src" :alt="seg.name">
                   <img v-else class="sticker" :src="seg.src" :alt="seg.id">
                 </template>
               </div>
+              <div v-else class="text file-muted">您的版本过低，请升级版本后查看该消息</div>
             </div>
           </div>
         </section>

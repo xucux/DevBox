@@ -1281,7 +1281,8 @@ func previewText(msg Message) string {
 	case MsgKindSystem:
 		return strings.TrimSpace(msg.Text)
 	default:
-		return ""
+		// 未来版本新增的消息类型：不渲染载荷，预览提示升级。
+		return previewUnsupported
 	}
 }
 
