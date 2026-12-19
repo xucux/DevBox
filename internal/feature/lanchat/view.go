@@ -22,7 +22,6 @@ import (
 	corestore "github.com/xucux/devbox/internal/core/store"
 	updatecore "github.com/xucux/devbox/internal/core/update"
 	"github.com/xucux/devbox/internal/kit"
-	"github.com/xucux/devbox/internal/platform"
 	"github.com/xucux/devbox/internal/platform/clip"
 )
 
@@ -361,6 +360,8 @@ type Feature struct {
 
 	unread           atomic.Int64
 	soundAlert       atomic.Bool
+	soundName        atomic.Value // string：当前提示音（didi / keke）
+	systemNotify     atomic.Bool
 	mute             atomic.Value // muteConfig：供网络线程做免打扰判断
 	unreadMu         sync.RWMutex
 	unreadChange     func(int)
@@ -398,7 +399,16 @@ func New(d Deps) *Feature {
 		updateHub:       newUpdateShareHub(),
 	}
 	f.lanShare.Store(d.LANShare)
+	f.soundName.Store(AlertSoundDidi)
 	return f
+}
+
+// currentSoundName 返回当前提示音名称；尚未加载配置时回落 didi。
+func (f *Feature) currentSoundName() string {
+	if name, ok := f.soundName.Load().(string); ok && name != "" {
+		return normalizeAlertSound(name)
+	}
+	return AlertSoundDidi
 }
 
 // UnreadCount 返回全部会话未读总数，供侧栏与托盘使用。
@@ -445,7 +455,7 @@ func (f *Feature) notifyIncoming(msg Message) {
 		return
 	}
 	if f.soundAlert.Load() {
-		platform.PlayAlertSound()
+		playAlertSound(f.currentSoundName())
 	}
 	// 只有真正聚焦在窗口上才算「看到了」：窗口被遮挡、最小化时也要提醒。
 	if f.windowIsFocused() {
@@ -453,6 +463,10 @@ func (f *Feature) notifyIncoming(msg Message) {
 	}
 	if f.requestAttention != nil {
 		f.requestAttention()
+	}
+	// 系统弹窗通知默认关闭，由设置页单独开启。
+	if !f.systemNotify.Load() {
+		return
 	}
 	f.notifyMu.RLock()
 	notifier := f.notifier
@@ -670,6 +684,8 @@ func (f *Feature) bootstrap() {
 	f.savedVisibility = cfg.Visibility
 	f.savedDownloadDir = cfg.DownloadDir
 	f.soundAlert.Store(cfg.SoundAlert)
+	f.soundName.Store(cfg.SoundName)
+	f.systemNotify.Store(cfg.SystemNotify)
 	f.publishMute()
 	f.autoAcceptText = strconv.Itoa(cfg.AutoAcceptMB)
 	f.imageAutoText = strconv.Itoa(cfg.AutoAcceptImageMB)
@@ -833,6 +849,8 @@ func (f *Feature) applyAndSave(parseAuto bool) bool {
 	f.nick.Store(f.cfg.Nickname)
 	f.visibility.Store(f.cfg.Visibility)
 	f.soundAlert.Store(f.cfg.SoundAlert)
+	f.soundName.Store(f.cfg.SoundName)
+	f.systemNotify.Store(f.cfg.SystemNotify)
 	f.publishMute()
 	f.h5PortText = strconv.Itoa(f.cfg.H5.Port)
 	f.applyTransferSettings()
@@ -3467,8 +3485,18 @@ func (f *Feature) statusSection(c ui.C) {
 		if ui.Checkbox(c, &f.cfg.SoundAlert, i18n.T("lanchat.soundAlert")).Clicked() && f.cfg.SoundAlert != before {
 			f.applyAndSave(false)
 		}
+		if ui.Choice(c, &f.cfg.SoundName, []string{AlertSoundDidi, AlertSoundKeke}, func(v string) string {
+			return i18n.T("lanchat.soundAlert." + v)
+		}).Changed() {
+			f.applyAndSave(false)
+		}
+		notifyBefore := f.cfg.SystemNotify
+		if ui.Checkbox(c, &f.cfg.SystemNotify, i18n.T("lanchat.systemNotify")).Clicked() && f.cfg.SystemNotify != notifyBefore {
+			f.applyAndSave(false)
+		}
 	})
 	ui.Text(c, i18n.T("lanchat.soundAlertHint")).FontSize(10).Muted()
+	ui.Text(c, i18n.T("lanchat.systemNotifyHint")).FontSize(10).Muted()
 
 	if snapshot := f.snapshot(); snapshot.Err != "" {
 		ui.Text(c, snapshot.Err).FontSize(10).Muted()

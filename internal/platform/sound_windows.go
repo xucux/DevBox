@@ -3,41 +3,64 @@
 package platform
 
 import (
-	"os"
-	"path/filepath"
 	"sync"
 	"syscall"
 	"unsafe"
 )
 
-var (
-	alertSoundOnce sync.Once
-	alertSoundPath string
+const alertMciAlias = "devbox_alert"
 
-	playSoundProc = syscall.NewLazyDLL("winmm.dll").NewProc("PlaySoundW")
+var (
+	alertPlayMu       sync.Mutex
+	mciSendStringProc = syscall.NewLazyDLL("winmm.dll").NewProc("mciSendStringW")
 )
 
-// playAlertSound 把合成好的 WAV 写到临时文件，再交给 PlaySound 异步播放。
+// playAlertSoundFile 用 MCI 播放 MP3 文件，连续播放 times 遍。
 //
-// 用文件而不是内存指针：SND_ASYNC 返回后系统仍在读缓冲，Go 的内存可能被回收。
-func playAlertSound() {
-	alertSoundOnce.Do(func() {
-		path := filepath.Join(os.TempDir(), "devbox-alert.wav")
-		if err := os.WriteFile(path, alertWav(), 0o600); err == nil {
-			alertSoundPath = path
+// 放到独立 goroutine 里并串行化：play ... wait 会阻塞到当前这一遍播完，
+// 不能卡住调用方（消息接收线程 / 窗口线程）；「两次不间断」靠播完立即 seek 回开头再播。
+func playAlertSoundFile(path string, times int) {
+	go func() {
+		alertPlayMu.Lock()
+		defer alertPlayMu.Unlock()
+
+		_ = mciSendString("close " + alertMciAlias)
+		if err := mciSendString(`open "` + path + `" type mpegvideo alias ` + alertMciAlias); err != nil {
+			return
 		}
-	})
-	if alertSoundPath == "" {
-		return
+		defer func() { _ = mciSendString("close " + alertMciAlias) }()
+
+		for i := 0; i < times; i++ {
+			if i > 0 {
+				if err := mciSendString("seek " + alertMciAlias + " to start"); err != nil {
+					return
+				}
+			}
+			if err := mciSendString("play " + alertMciAlias + " wait"); err != nil {
+				return
+			}
+		}
+	}()
+}
+
+// mciSendString 发送一条 MCI 字符串命令；返回非 0 表示 MCI 错误码。
+func mciSendString(command string) error {
+	if err := mciSendStringProc.Find(); err != nil {
+		return err
 	}
-	ptr, err := syscall.UTF16PtrFromString(alertSoundPath)
+	ptr, err := syscall.UTF16PtrFromString(command)
 	if err != nil {
-		return
+		return err
 	}
-	const (
-		sndAsync     = 0x0001
-		sndNoDefault = 0x0002
-		sndFilename  = 0x00020000
+	var buf [128]uint16
+	r1, _, _ := mciSendStringProc.Call(
+		uintptr(unsafe.Pointer(ptr)),
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(len(buf)),
+		0,
 	)
-	_, _, _ = playSoundProc.Call(uintptr(unsafe.Pointer(ptr)), 0, sndAsync|sndNoDefault|sndFilename)
+	if r1 != 0 {
+		return syscall.Errno(r1)
+	}
+	return nil
 }

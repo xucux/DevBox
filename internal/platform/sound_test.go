@@ -1,40 +1,51 @@
 package platform
 
 import (
-	"encoding/binary"
+	"os"
+	"strings"
 	"testing"
 )
 
-func TestAlertWavHeaderAndWaveform(t *testing.T) {
-	wav := alertWav()
-	if len(wav) <= 44 {
-		t.Fatalf("wav too short: %d", len(wav))
-	}
-	if string(wav[0:4]) != "RIFF" || string(wav[8:12]) != "WAVE" || string(wav[12:16]) != "fmt " {
-		t.Fatalf("bad RIFF header: %q %q %q", wav[0:4], wav[8:12], wav[12:16])
-	}
-	if got := binary.LittleEndian.Uint32(wav[24:28]); got != 16000 {
-		t.Fatalf("sample rate = %d, want 16000", got)
-	}
-	if got := binary.LittleEndian.Uint16(wav[22:24]); got != 1 {
-		t.Fatalf("channels = %d, want mono", got)
-	}
-	if got := binary.LittleEndian.Uint16(wav[34:36]); got != 16 {
-		t.Fatalf("bits = %d, want 16", got)
-	}
-	dataSize := int(binary.LittleEndian.Uint32(wav[40:44]))
-	if dataSize+44 != len(wav) {
-		t.Fatalf("data size = %d, file = %d", dataSize, len(wav))
-	}
+func TestAlertSoundFileWritesAndCaches(t *testing.T) {
+	name := "test_alert_" + strings.ReplaceAll(t.Name(), "/", "_")
+	data := []byte("fake-mp3-bytes")
 
-	silent := true
-	for _, b := range wav[44:] {
-		if b != 0 {
-			silent = false
-			break
-		}
+	path := alertSoundFile(name, data)
+	if path == "" {
+		t.Fatal("alertSoundFile returned empty path")
 	}
-	if silent {
-		t.Fatal("waveform is silent")
+	t.Cleanup(func() {
+		alertFilesMu.Lock()
+		delete(alertFiles, alertSoundName(name))
+		alertFilesMu.Unlock()
+		_ = os.Remove(path)
+	})
+
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(data) {
+		t.Fatalf("file content = %q, want %q", got, data)
+	}
+	if again := alertSoundFile(name, data); again != path {
+		t.Fatalf("cache path changed: %q vs %q", path, again)
+	}
+	if alertSoundFile("empty", nil) != "" {
+		t.Fatal("empty sound data must not produce a file")
+	}
+}
+
+func TestAlertSoundNameSanitizes(t *testing.T) {
+	cases := map[string]string{
+		"../didi": "didi",
+		"KEKE":    "keke",
+		"":        "alert",
+		"a b":     "ab",
+	}
+	for raw, want := range cases {
+		if got := alertSoundName(raw); got != want {
+			t.Fatalf("alertSoundName(%q) = %q, want %q", raw, got, want)
+		}
 	}
 }

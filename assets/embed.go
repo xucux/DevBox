@@ -51,3 +51,8 @@ var Emoji embed.FS
 //
 //go:embed sticker
 var Sticker embed.FS
+
+// Music 是内置的消息提示音（didi.mp3 / keke.mp3）。
+//
+//go:embed music/*.mp3
+var Music embed.FS

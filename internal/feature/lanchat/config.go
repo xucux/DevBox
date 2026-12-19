@@ -66,6 +66,10 @@ type Config struct {
 	Notify            bool     `json:"notify"`
 	// SoundAlert 控制收到消息时是否播放提示音；默认关闭。
 	SoundAlert bool `json:"soundAlert"`
+	// SoundName 控制提示音种类（didi / keke）；缺省 didi。
+	SoundName string `json:"soundName,omitempty"`
+	// SystemNotify 控制窗口不在前台时是否弹系统通知；默认关闭。
+	SystemNotify bool `json:"systemNotify"`
 	// MuteAll 是全局消息免打扰：所有会话都不弹通知、不响提示音，未读照常累计。
 	MuteAll bool `json:"muteAll,omitempty"`
 	// MutePeers / MuteGroups 是免打扰的指定人（NodeID）与指定群（群 ID），只影响本机提醒。
@@ -105,6 +109,7 @@ func DefaultConfig() Config {
 		DownloadDir:       defaultDownloadDir(),
 		H5:                H5Config{Port: DefaultH5Port},
 		Notify:            true,
+		SoundName:         AlertSoundDidi,
 	}
 }
 
@@ -149,6 +154,7 @@ func (c Config) WithDefaults() Config {
 	}
 	c.ManualPeers = normalizeManualPeers(c.ManualPeers)
 	c.Aliases = normalizeAliases(c.Aliases)
+	c.SoundName = normalizeAlertSound(c.SoundName)
 	c.RecentEmoji = normalizeRecent(c.RecentEmoji, recentEmojiLimit)
 	c.RecentSticker = normalizeRecent(c.RecentSticker, recentStickerLimit)
 	c.MutePeers = normalizeMuteIDs(c.MutePeers)

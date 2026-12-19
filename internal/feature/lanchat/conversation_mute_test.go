@@ -339,6 +339,7 @@ func TestMuteSuppressesNotificationsButKeepsUnread(t *testing.T) {
 	f.chat = NewChatStore(db, "self")
 	var notified []string
 	f.SetNotifier(func(_, _, convID string) { notified = append(notified, convID) })
+	f.systemNotify.Store(true)
 	f.windowFocused = func() bool { return false }
 	attention := 0
 	f.requestAttention = func() { attention++ }

@@ -129,6 +129,12 @@ func TestConfigRoundTrip(t *testing.T) {
 	if cfg.SoundAlert {
 		t.Fatal("sound alert must be off by default")
 	}
+	if cfg.SystemNotify {
+		t.Fatal("system notification must be off by default")
+	}
+	if cfg.SoundName != AlertSoundDidi {
+		t.Fatalf("default alert sound = %q, want %q", cfg.SoundName, AlertSoundDidi)
+	}
 	if len(cfg.Aliases) != 0 {
 		t.Fatalf("aliases should be empty by default: %+v", cfg.Aliases)
 	}
@@ -140,6 +146,8 @@ func TestConfigRoundTrip(t *testing.T) {
 	cfg.UDPPort = 70000
 	cfg.AutoAcceptMB = -1
 	cfg.SoundAlert = true
+	cfg.SoundName = AlertSoundKeke
+	cfg.SystemNotify = true
 	cfg.Aliases = map[string]string{"peer": "阿林"}
 	if err := SaveConfig(root, cfg); err != nil {
 		t.Fatal(err)
@@ -163,6 +171,12 @@ func TestConfigRoundTrip(t *testing.T) {
 	}
 	if !loaded.SoundAlert {
 		t.Fatal("sound alert flag was not persisted")
+	}
+	if loaded.SoundName != AlertSoundKeke {
+		t.Fatalf("alert sound = %q, want %q", loaded.SoundName, AlertSoundKeke)
+	}
+	if !loaded.SystemNotify {
+		t.Fatal("system notification flag was not persisted")
 	}
 	if loaded.Aliases["peer"] != "阿林" {
 		t.Fatalf("aliases = %+v", loaded.Aliases)

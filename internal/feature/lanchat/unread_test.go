@@ -24,6 +24,7 @@ func TestNotifyIncomingWhenUnfocused(t *testing.T) {
 		RequestAttention: func() { flashes++ },
 	})
 	f.ident.NodeID = "self"
+	f.systemNotify.Store(true)
 	var title, body, convID string
 	f.SetNotifier(func(t, b, c string) { title, body, convID = t, b, c })
 
@@ -36,6 +37,34 @@ func TestNotifyIncomingWhenUnfocused(t *testing.T) {
 	}
 	if convID != "d:self:peer" {
 		t.Fatalf("notification convID = %q", convID)
+	}
+	if flashes != 1 {
+		t.Fatalf("taskbar flashes = %d, want 1", flashes)
+	}
+}
+
+// 系统弹窗通知默认关闭：窗口不在前台时只闪任务栏，不调用系统通知回调。
+func TestNotifyIncomingSystemNotifyOffByDefault(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notified, flashes := false, 0
+	f := New(Deps{
+		I18n:             i18n,
+		WindowHidden:     func() bool { return false },
+		WindowFocused:    func() bool { return false },
+		RequestAttention: func() { flashes++ },
+	})
+	f.ident.NodeID = "self"
+	f.SetNotifier(func(string, string, string) { notified = true })
+
+	f.notifyIncoming(Message{
+		ID: "m1", ConvID: "d:self:peer", From: "peer", FromNick: "小林",
+		Kind: MsgKindText, Text: "在吗", TS: time.Now(),
+	})
+	if notified {
+		t.Fatal("system notification must be off by default")
 	}
 	if flashes != 1 {
 		t.Fatalf("taskbar flashes = %d, want 1", flashes)
