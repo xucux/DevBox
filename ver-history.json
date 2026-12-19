@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.2.10",
+      "date": "2026-12-19",
+      "title": "系统弹窗通知开关与提示音切换",
+      "title_en": "System notification toggle and alert sound switch",
+      "notes": "## 本次更新\n\n### 局域网聊天 · 系统弹窗通知\n\n- 设置页「消息声音提醒」右侧新增「系统弹窗通知」开关，默认关闭；关闭时窗口失焦仅闪任务栏、不弹系统通知，开启后才调用系统通知。\n- 免打扰命中的消息仍照常接收、计入未读，但不响提示音、不弹系统通知、不闪任务栏。\n\n### 局域网聊天 · 提示音切换\n\n- 消息提示音改用内嵌的 `didi.mp3` / `keke.mp3`，设置页可切换，默认 didi；咳咳连续播放 2 遍、滴滴播放 1 遍。\n- 提示音由原先代码合成的 WAV 改为系统播放器播放 MP3：Windows 用 MCI，Linux 依次尝试 ffplay / mpg123 / mpv / cvlc，无播放器时静默降级。\n\n### 优化\n\n- 补齐上述功能的中英文案与单元测试，更新相关计划文档。",
+      "notes_en": "## What's new\n\n### LAN chat · system notifications\n\n- A new System notification toggle sits next to Message sound in settings, off by default; when off, an unfocused window only flashes the taskbar without raising a system notification, and notifications are only raised when it is on.\n- Muted messages are still received and counted as unread, but play no sound, raise no system notification, and do not flash the taskbar.\n\n### LAN chat · alert sound switch\n\n- Message alerts now use embedded `didi.mp3` / `keke.mp3`, selectable in settings with didi as the default; cough plays twice back to back while beep plays once.\n- Alerts moved from a code-synthesized WAV to MP3 playback through the system player: MCI on Windows and ffplay / mpg123 / mpv / cvlc in order on Linux, with a silent fallback when none is available.\n\n### Improved\n\n- Added Chinese/English copy and unit tests for the above, and updated the related plan document."
+    },
+    {
       "version": "0.2.9",
       "date": "2026-12-18",
       "title": "三维骰子与未知消息升级提示、运行期内存治理",
