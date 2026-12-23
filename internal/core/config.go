@@ -213,7 +213,7 @@ type UpdateConfig struct {
 	SkippedVersion string `json:"skippedVersion,omitempty"`
 	// Source 是更新源：github（直连 GitHub）或 mirror（用 Mirror 前缀加速）。
 	Source string `json:"source,omitempty"`
-	// Mirror 是镜像加速前缀，默认 https://ghfast.top/。
+	// Mirror 是镜像加速前缀，默认 https://gh-proxy.org/。
 	// 拉取 latest.json 与下载安装包时，把它拼在 GitHub 原始地址前面。
 	Mirror string `json:"mirror,omitempty"`
 	// Proxy 是检查更新与下载更新包时使用的代理：
@@ -239,9 +239,28 @@ const (
 	UpdateSourceGitHub = "github"
 	UpdateSourceMirror = "mirror"
 
-	// DefaultUpdateMirror 是 ghfast.top 加速前缀，用户可在设置里改。
-	DefaultUpdateMirror = "https://ghfast.top/"
+	// DefaultUpdateMirror 是默认镜像加速前缀，用户可在设置里改。
+	DefaultUpdateMirror = "https://gh-proxy.org/"
 )
+
+// UpdateMirrorPreset 是镜像加速地址的一个预设选项：Label 是下拉里显示的短名
+// （主机名），URL 是归一化后的前缀。
+type UpdateMirrorPreset struct {
+	Label string
+	URL   string
+}
+
+// UpdateMirrorPresets 是设置页「镜像加速地址」下拉里的预设，顺序即展示顺序。
+// 第一项与 DefaultUpdateMirror 保持一致。
+var UpdateMirrorPresets = []UpdateMirrorPreset{
+	{Label: "gh-proxy.org", URL: "https://gh-proxy.org/"},
+	{Label: "ghproxy.net", URL: "https://ghproxy.net/"},
+}
+
+// legacyUpdateMirrorHosts 是已下线/不可访问的镜像主机，旧配置命中时回落到默认镜像。
+var legacyUpdateMirrorHosts = map[string]bool{
+	"ghfast.top": true,
+}
 
 // NormalizeUpdateSource 把配置里的更新源归一化；未知值按 GitHub 处理。
 func NormalizeUpdateSource(raw string) string {
@@ -253,8 +272,9 @@ func NormalizeUpdateSource(raw string) string {
 
 // NormalizeUpdateMirror 校验并归一化镜像前缀。
 //
-// 空串用默认 https://ghfast.top/；必须带 https 主机，结尾统一补一个 "/"，
-// 这样拼 GitHub 原始地址时不需要再判断分隔符。
+// 空串用默认镜像；必须带 https 主机，结尾统一补一个 "/"，这样拼 GitHub 原始地址时
+// 不需要再判断分隔符。已下线的旧镜像（如 ghfast.top）自动迁移到默认镜像，
+// 避免升级后还拿着一个打不开的地址。
 func NormalizeUpdateMirror(raw string) (string, error) {
 	value := strings.TrimSpace(raw)
 	if value == "" {
@@ -266,6 +286,9 @@ func NormalizeUpdateMirror(raw string) (string, error) {
 	}
 	if !strings.EqualFold(parsed.Scheme, "https") || parsed.Host == "" {
 		return "", fmt.Errorf("镜像地址必须是 https 地址，例如 %s", DefaultUpdateMirror)
+	}
+	if legacyUpdateMirrorHosts[strings.ToLower(parsed.Hostname())] {
+		return DefaultUpdateMirror, nil
 	}
 	parsed.Path = strings.TrimRight(parsed.Path, "/") + "/"
 	return parsed.String(), nil

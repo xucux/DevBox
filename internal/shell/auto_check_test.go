@@ -104,7 +104,7 @@ func (u *flakyUpdater) Check(context.Context) (*updatecore.Release, error) {
 		}
 		return nil, fmt.Errorf("拉取更新信息失败：%w", &url.Error{
 			Op:  "Get",
-			URL: "https://ghfast.top/https://github.com/xucux/DevBox/releases/latest/download/latest.json",
+			URL: "https://gh-proxy.org/https://github.com/xucux/DevBox/releases/latest/download/latest.json",
 			Err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("network is unreachable")},
 		})
 	}

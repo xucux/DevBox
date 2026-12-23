@@ -90,14 +90,27 @@ func (s *Shell) updatePane(c ui.C) {
 
 	if s.updateSource == core.UpdateSourceMirror {
 		ui.Text(c, i18n.T("settings.update.mirror")).FontSize(13).PadTop(8)
-		beforeMirror := s.mirrorText
-		ui.TextField(c.KeyInt(keyUpdateMirror), &s.mirrorText, "",
-			i18n.T("settings.update.mirrorPlaceholder")).FillWidth().PadTop(4)
-		if s.mirrorText != beforeMirror {
-			s.applyMirrorText()
+		customLabel := i18n.T("settings.update.mirrorCustom")
+		presets := make([]string, 0, len(core.UpdateMirrorPresets)+1)
+		for _, preset := range core.UpdateMirrorPresets {
+			presets = append(presets, preset.Label)
 		}
-		if s.mirrorErr != "" {
-			ui.Text(c, s.mirrorErr).FontSize(11).Color(theme.Danger).PadTop(4)
+		presets = append(presets, customLabel)
+		mirrorChoice := s.mirrorChoiceLabel(customLabel)
+		presetSelect := ui.Select(c.KeyInt(keyUpdateMirrorPreset), &mirrorChoice, presets, nil).FillWidth().PadTop(4)
+		if presetSelect.Changed() && mirrorChoice != s.mirrorChoiceLabel(customLabel) {
+			s.setMirrorChoice(mirrorChoice, customLabel)
+		}
+		if s.mirrorCustom {
+			beforeMirror := s.mirrorText
+			ui.TextField(c.KeyInt(keyUpdateMirror), &s.mirrorText, "",
+				i18n.T("settings.update.mirrorPlaceholder")).FillWidth().PadTop(6)
+			if s.mirrorText != beforeMirror {
+				s.applyMirrorText()
+			}
+			if s.mirrorErr != "" {
+				ui.Text(c, s.mirrorErr).FontSize(11).Color(theme.Danger).PadTop(4)
+			}
 		}
 		ui.Text(c, i18n.T("settings.update.mirrorProxyHint")).FontSize(11).Muted().PadTop(6)
 	}
@@ -1214,7 +1227,61 @@ func (s *Shell) setUpdateSource(source string) {
 	s.invalidate()
 }
 
-// applyMirrorText 校验镜像地址，合法才落盘；非法时保留错误提示。
+// isMirrorPreset 判断镜像前缀是否等于某个预设项。
+func isMirrorPreset(mirror string) bool {
+	for _, preset := range core.UpdateMirrorPresets {
+		if preset.URL == mirror {
+			return true
+		}
+	}
+	return false
+}
+
+// mirrorPresetLabel 返回镜像前缀对应的预设短名；不是预设时返回空串。
+func mirrorPresetLabel(mirror string) string {
+	for _, preset := range core.UpdateMirrorPresets {
+		if preset.URL == mirror {
+			return preset.Label
+		}
+	}
+	return ""
+}
+
+// mirrorChoiceLabel 是镜像地址下拉当前应显示的文案：自定义模式显示「自定义」，
+// 否则显示当前预设的主机名。
+func (s *Shell) mirrorChoiceLabel(customLabel string) string {
+	if s.mirrorCustom {
+		return customLabel
+	}
+	if label := mirrorPresetLabel(s.updateMirror); label != "" {
+		return label
+	}
+	return customLabel
+}
+
+// setMirrorChoice 处理镜像地址下拉的选择：选预设直接切换并落盘；
+// 选「自定义」只切换界面模式（保留当前地址供编辑），等用户改输入框再落盘。
+func (s *Shell) setMirrorChoice(choice, customLabel string) {
+	if choice == customLabel {
+		s.mirrorCustom = true
+		s.mirrorErr = ""
+		s.mirrorText = s.updateMirror
+		s.invalidate()
+		return
+	}
+	for _, preset := range core.UpdateMirrorPresets {
+		if preset.Label != choice {
+			continue
+		}
+		s.mirrorCustom = false
+		s.mirrorErr = ""
+		s.mirrorText = preset.URL
+		s.applyMirrorURL(preset.URL)
+		return
+	}
+}
+
+// applyMirrorText 校验自定义输入框里的镜像地址，合法才落盘；非法时保留错误提示。
 func (s *Shell) applyMirrorText() {
 	mirror, err := core.NormalizeUpdateMirror(s.mirrorText)
 	if err != nil {
@@ -1224,6 +1291,11 @@ func (s *Shell) applyMirrorText() {
 	}
 	s.mirrorErr = ""
 	s.mirrorText = mirror
+	s.applyMirrorURL(mirror)
+}
+
+// applyMirrorURL 把已归一化的镜像前缀落盘并清掉旧镜像下的检查结果。
+func (s *Shell) applyMirrorURL(mirror string) {
 	if mirror == s.updateMirror {
 		s.invalidate()
 		return

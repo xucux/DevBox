@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -256,11 +257,25 @@ func TestNormalizeUpdateSourceAndMirror(t *testing.T) {
 	if err != nil || mirror != DefaultUpdateMirror {
 		t.Fatalf("空镜像应回落默认：%q / %v", mirror, err)
 	}
-	mirror, err = NormalizeUpdateMirror("https://ghfast.top")
-	if err != nil || mirror != "https://ghfast.top/" {
+	mirror, err = NormalizeUpdateMirror("https://gh-proxy.org")
+	if err != nil || mirror != "https://gh-proxy.org/" {
 		t.Fatalf("镜像结尾应补斜杠：%q / %v", mirror, err)
 	}
-	for _, bad := range []string{"http://ghfast.top/", "ghfast.top", "ftp://ghfast.top/"} {
+	// 已下线的 ghfast.top 旧配置自动迁移到默认镜像，避免升级后还指着打不开的地址。
+	for _, legacy := range []string{"https://ghfast.top/", "https://ghfast.top", "https://GHFAST.TOP/"} {
+		if got, err := NormalizeUpdateMirror(legacy); err != nil || got != DefaultUpdateMirror {
+			t.Fatalf("旧镜像 %q 应迁移为默认镜像：%q / %v", legacy, got, err)
+		}
+	}
+	if len(UpdateMirrorPresets) == 0 || UpdateMirrorPresets[0].URL != DefaultUpdateMirror {
+		t.Fatal("默认镜像必须是下拉预设的第一项")
+	}
+	for _, preset := range UpdateMirrorPresets {
+		if preset.Label == "ghfast.top" || strings.Contains(preset.URL, "ghfast.top") {
+			t.Fatal("ghfast.top 已不可访问，不应再出现在镜像预设里")
+		}
+	}
+	for _, bad := range []string{"http://gh-proxy.org/", "gh-proxy.org", "ftp://gh-proxy.org/"} {
 		if _, err := NormalizeUpdateMirror(bad); err == nil {
 			t.Fatalf("非法镜像 %q 应当报错", bad)
 		}

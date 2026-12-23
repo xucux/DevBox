@@ -73,11 +73,12 @@ const (
 	keyUpdateProxy    = 3720
 	keyUpdateProxyOK  = 3721
 	// keyUpdateProxyPreset 起是「快捷填入」的几个本机代理地址按钮。
-	keyUpdateProxyPreset = 3722
-	keyUpdateSource      = 3730
-	keyUpdateMirror      = 3731
-	keyUpdDlgSource      = 3740
-	keyUpdDlgChannel     = 3741
+	keyUpdateProxyPreset  = 3722
+	keyUpdateSource       = 3730
+	keyUpdateMirror       = 3731
+	keyUpdateMirrorPreset = 3732
+	keyUpdDlgSource       = 3740
+	keyUpdDlgChannel      = 3741
 )
 
 // clipEntriesStep 是保留条数每次增减的步长；范围限制在 200–20000。

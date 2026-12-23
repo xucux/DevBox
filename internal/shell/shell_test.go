@@ -374,13 +374,88 @@ func TestUpdateSourceMirrorSettings(t *testing.T) {
 	if p.source != "mirror" {
 		t.Fatalf("切换镜像源没有落盘，得到 %q", p.source)
 	}
-	for _, want := range []string{"镜像加速地址", "https://ghfast.top/", "镜像通道直连"} {
+	for _, want := range []string{"镜像加速地址", "gh-proxy.org", "镜像通道直连"} {
 		if !shows(driver, want) {
 			t.Fatalf("镜像源界面缺少 %q", want)
 		}
 	}
 	if shows(driver, "跟随系统") {
 		t.Fatal("镜像通道不应再显示网络代理控件")
+	}
+}
+
+// 镜像加速地址：下拉可选预设，选「自定义」才出现输入框并可输入；ghfast.top 已剔除。
+func TestUpdateMirrorDropdownAndCustomInput(t *testing.T) {
+	var applied []string
+	_, driver, _ := openWith(t, func(deps *shell.Deps) {
+		deps.OnUpdateMirror = func(value string) { applied = append(applied, value) }
+	})
+	click(t, driver, "设置")
+	click(t, driver, "更新")
+	click(t, driver, "镜像源")
+
+	// 打开下拉：预设里有 gh-proxy.org / ghproxy.net / 自定义，但没有已失效的 ghfast.top。
+	clickMirrorSelect := func() {
+		for _, hit := range driver.Snapshot().Hits {
+			if hit.Role == gfx.RoleCombobox {
+				b := hit.Bounds
+				if err := driver.Click(b.X+b.Width/2, b.Y+b.Height/2); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+		}
+		t.Fatal("界面上找不到镜像地址下拉控件")
+	}
+	clickMirrorSelect()
+	for _, want := range []string{"gh-proxy.org", "ghproxy.net", "自定义"} {
+		if !shows(driver, want) {
+			t.Fatalf("镜像地址下拉缺少 %q", want)
+		}
+	}
+	if shows(driver, "ghfast.top") {
+		t.Fatal("ghfast.top 已无法访问，不应再出现在镜像地址下拉里")
+	}
+
+	click(t, driver, "ghproxy.net")
+	if len(applied) != 1 || applied[0] != "https://ghproxy.net/" {
+		t.Fatalf("选择预设没有落盘，得到 %v", applied)
+	}
+	findInput := func() (gfx.Hit, bool) {
+		for _, hit := range driver.Snapshot().Hits {
+			if hit.Role == gfx.RoleTextField {
+				return hit, true
+			}
+		}
+		return gfx.Hit{}, false
+	}
+	if _, ok := findInput(); ok {
+		t.Fatal("选预设时不该显示自定义输入框")
+	}
+
+	clickMirrorSelect()
+	click(t, driver, "自定义")
+	input, foundInput := findInput()
+	if !foundInput {
+		t.Fatal("自定义模式缺少镜像地址输入框")
+	}
+
+	// 自定义模式下输入框可见且可编辑：全选替换成新的合法地址后应落盘。
+	b := input.Bounds
+	if err := driver.Click(b.X+b.Width/2, b.Y+b.Height/2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := driver.ShortcutChord(ui.Primary, 'a'); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Type("https://mirror.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if len(applied) != 2 || applied[1] != "https://mirror.example.com/" {
+		t.Fatalf("自定义镜像地址没有落盘，得到 %v", applied)
 	}
 }
 

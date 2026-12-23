@@ -175,9 +175,11 @@ type Shell struct {
 	proxyMode string
 	proxyURL  string
 	proxyErr  string
-	// 更新源：github 直连 / mirror 走加速前缀；mirrorText 是输入框里的地址。
+	// 更新源：github 直连 / mirror 走加速前缀；mirrorCustom 表示下拉选了「自定义」，
+	// mirrorText 是自定义输入框里的地址。预设项直接写进 updateMirror。
 	updateSource string
 	updateMirror string
+	mirrorCustom bool
 	mirrorText   string
 	mirrorErr    string
 	updater      UpdateBackend
@@ -241,6 +243,7 @@ func New(d Deps) *Shell {
 		s.updateMirror = core.DefaultUpdateMirror
 	}
 	s.mirrorText = s.updateMirror
+	s.mirrorCustom = !isMirrorPreset(s.updateMirror)
 	s.theme = kit.Build(s.themeID, s.Dark())
 	s.toaster.Position = ui.ToastTopCenter
 	s.toaster.Timeout = 12 * time.Second

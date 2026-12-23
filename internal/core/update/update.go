@@ -241,7 +241,7 @@ func mirrorAsset(asset vivaupdate.Asset, prefix string) vivaupdate.Asset {
 	return asset
 }
 
-// mirrorURL 把镜像前缀拼在 GitHub 原始地址前：https://ghfast.top/ + https://github.com/...
+// mirrorURL 把镜像前缀拼在 GitHub 原始地址前：https://gh-proxy.org/ + https://github.com/...
 func mirrorURL(prefix, target string) string {
 	if prefix == "" || target == "" {
 		return target

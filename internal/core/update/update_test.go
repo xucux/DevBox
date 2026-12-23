@@ -158,13 +158,13 @@ func TestMirrorSourceBuildsPrefixedURLsAndSkipsProxy(t *testing.T) {
 	manager, err := New(Settings{
 		Current: "0.1.4",
 		Source:  core.UpdateSourceMirror,
-		Mirror:  "https://ghfast.top",
+		Mirror:  "https://gh-proxy.org",
 		Proxy:   "socks5://127.0.0.1:1080",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "https://ghfast.top/https://github.com/xucux/DevBox/releases/latest/download/latest.json"
+	want := "https://gh-proxy.org/https://github.com/xucux/DevBox/releases/latest/download/latest.json"
 	if manager.feedURL != want {
 		t.Fatalf("feedURL = %q", manager.feedURL)
 	}
@@ -179,13 +179,13 @@ func TestMirrorSourceBuildsPrefixedURLsAndSkipsProxy(t *testing.T) {
 
 	asset := mirrorAsset(
 		vivaupdate.Asset{URL: "https://github.com/x/releases/download/v1/a.exe"},
-		"https://ghfast.top/",
+		"https://gh-proxy.org/",
 	)
-	if asset.URL != "https://ghfast.top/https://github.com/x/releases/download/v1/a.exe" {
+	if asset.URL != "https://gh-proxy.org/https://github.com/x/releases/download/v1/a.exe" {
 		t.Fatalf("资产地址 = %q", asset.URL)
 	}
 
-	if _, err := New(Settings{Current: "0.1.4", Source: core.UpdateSourceMirror, Mirror: "http://ghfast.top/"}); err == nil {
+	if _, err := New(Settings{Current: "0.1.4", Source: core.UpdateSourceMirror, Mirror: "http://gh-proxy.org/"}); err == nil {
 		t.Fatal("镜像源必须拒绝非 HTTPS 地址")
 	}
 }
