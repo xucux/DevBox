@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.2.11",
+      "date": "2026-12-23",
+      "title": "镜像加速地址预设下拉与 ghfast.top 下线",
+      "title_en": "Mirror preset drop-down and ghfast.top removal",
+      "notes": "## 本次更新\n\n### 更新 · 镜像加速地址\n\n- 设置页「镜像加速地址」改为预设下拉 + 自定义输入：预设提供 `gh-proxy.org`、`ghproxy.net`，选择「自定义」后可填写任意 HTTPS 镜像前缀，输入时即时校验、非法地址保留错误提示。\n- 默认镜像改用 `https://gh-proxy.org/`；已无法访问的 `ghfast.top` 从预设中移除，旧配置里保存的 `ghfast.top` 地址在读取时自动迁移到默认镜像，升级后无需手动修改。\n\n### 优化\n\n- 补齐中英文案、单元测试与故障档案，更新镜像通道文档。",
+      "notes_en": "## What's new\n\n### Updates · mirror prefix\n\n- The Mirror prefix setting in settings is now a preset drop-down plus a custom input: presets offer `gh-proxy.org` and `ghproxy.net`, and choosing Custom lets you enter any HTTPS mirror prefix, validated as you type with errors kept for invalid addresses.\n- The default mirror is now `https://gh-proxy.org/`; the unreachable `ghfast.top` has been removed from the presets, and configurations that still store `ghfast.top` migrate to the default mirror automatically on load, so no manual change is needed after upgrading.\n\n### Improved\n\n- Added Chinese/English copy, unit tests, and a fix doc, and updated the mirror channel documentation."
+    },
+    {
       "version": "0.2.10",
       "date": "2026-12-19",
       "title": "系统弹窗通知开关与提示音切换",
