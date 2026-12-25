@@ -150,8 +150,8 @@ func (f *Feature) persistAutoSave() {
 	}
 }
 
-// toolbarItems 是顶栏左侧的编辑操作：撤销 / 恢复 / 保存 / 自动保存胶囊。
-// 自动保存不显示文字，用胶囊包住图标与开关，悬停提示说明。
+// toolbarItems 是顶栏左侧的编辑操作：撤销 / 恢复 / 保存 / 历史快照 / 自动保存胶囊。
+// 历史快照紧挨保存图标右侧；自动保存不显示文字，用胶囊包住图标与开关，悬停提示说明。
 func (f *Feature) toolbarItems(c ui.C) {
 	i18n, theme := f.deps.I18n, c.Theme()
 	s := f.cur()
@@ -180,6 +180,7 @@ func (f *Feature) toolbarItems(c ui.C) {
 	if save.Clicked() {
 		f.requestSave()
 	}
+	f.historyButton(c)
 
 	ui.Row(c).Width(1).Height(18).Background(theme.Border)
 

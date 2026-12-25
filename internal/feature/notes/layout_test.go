@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/headless"
 	"github.com/vivaui/viva/ui"
 
@@ -156,5 +157,31 @@ func TestNotesSplitDragAndExportContent(t *testing.T) {
 	got, err = f.exportContent("b.md")
 	if err != nil || got != "# B\n\n磁盘内容\n" {
 		t.Fatalf("其他笔记导出内容 = %q, %v", got, err)
+	}
+}
+
+// 顶栏顺序：历史快照紧挨保存图标右侧，在自动保存胶囊之前。
+func TestHistoryButtonRightOfSave(t *testing.T) {
+	f, _, _, _ := newNotesFeature(t, map[string]string{"a.md": "# A\n\n正文\n"})
+	s := openNotesSession(t, f, 1080, 680)
+	// 保存按钮未改动时是禁用态，先改成脏草稿让它可命中。
+	replaceDraft(t, f, "a.md", "# A\n\n改了一行\n")
+	mustNoErr(t, s.Frame())
+	bounds := func(key string) gfx.Rect {
+		t.Helper()
+		hit, ok := s.Hit(f.deps.I18n.T(key))
+		if !ok {
+			t.Fatalf("顶栏找不到 %q", key)
+		}
+		return hit.Bounds
+	}
+	save := bounds("notes.save")
+	history := bounds("notes.history")
+	auto := bounds("notes.autoSave")
+	if history.X < save.X+save.Width {
+		t.Fatalf("历史快照应在保存图标右侧: save=%+v history=%+v", save, history)
+	}
+	if auto.X < history.X+history.Width {
+		t.Fatalf("自动保存应在历史快照右侧: history=%+v auto=%+v", history, auto)
 	}
 }

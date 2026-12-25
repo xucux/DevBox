@@ -639,9 +639,9 @@ func (f *Feature) groupCounts(notes []Note) map[string]int {
 	return counts
 }
 
-// header 是内容区顶部唯一操作栏：目录栏开关 / 撤销恢复保存、自动保存胶囊与历史快照 /
+// header 是内容区顶部唯一操作栏：目录栏开关 / 撤销恢复保存与历史快照、自动保存胶囊 /
 // 保存状态与重命名、导出 / 三态视图切换；不再显示文件名（文件名在左侧列表里）。
-// 自动保存只显示图标 + 开关，历史快照只显示图标；窄窗下状态只留圆点。
+// 自动保存只显示图标 + 开关，历史快照只显示图标（紧挨保存图标右侧）；窄窗下状态只留圆点。
 func (f *Feature) header(c ui.C) {
 	i18n := f.deps.I18n
 	theme := c.Theme()
@@ -668,7 +668,6 @@ func (f *Feature) header(c ui.C) {
 
 		if f.active != "" {
 			f.toolbarItems(c)
-			f.historyButton(c)
 			ui.Spacer(c)
 
 			status := f.statusText()
