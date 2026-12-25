@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.2.13",
+      "date": "2026-12-25",
+      "title": "笔记缩略导航与顶栏按钮顺序优化",
+      "title_en": "Notes minimap and top bar ordering tweak",
+      "notes": "## 本次更新\n\n### 笔记 · 右上角缩略导航\n\n- 编辑 / 分屏 / 预览模式的内容区右上角新增半透明缩略导航，按行结构缩略显示整篇笔记（标题、代码块、引用、列表、分隔线以不同颜色/亮度的细条区分），并用主色视口框标出当前可视范围；覆盖在正文之上、不占布局空间，悬停与拖动时提高不透明度，空白笔记或未打开笔记时不显示。\n- 点击缩略图任意位置可把视口跳到该处，按住视口框可拖动，在缩略图上滚轮也能滚动正文；点击后下一帧把键盘焦点还给编辑器或预览控件，可继续输入或使用预览快捷键。\n- 编辑模式下导航编辑器滚动，预览 / 分屏模式下导航右侧预览滚动区；分屏时缩略图跟随右侧预览。\n\n### 笔记 · 顶栏按钮顺序\n\n- 历史快照按钮从自动保存胶囊之后移至保存图标紧右侧（撤销 / 恢复 / 保存 / 历史快照 | 分隔线 / 自动保存胶囊），仍只显示时钟图标并保留悬停提示。\n\n### 优化\n\n- 补齐中英文案、单元测试、视觉测试与顶栏顺序布局测试，更新相关计划文档。",
+      "notes_en": "## What's new\n\n### Notes · minimap\n\n- A semi-transparent minimap floats in the top-right corner of the content area in edit, split, and preview modes, showing the whole note's line structure (headings, code blocks, quotes, lists, and dividers as thin bars in distinct colors/brightness) with a theme-accent viewport box marking the visible range. It overlays the content without taking layout space, becomes more opaque on hover/drag, and hides for empty or unopened notes.\n- Click anywhere on the minimap to jump the viewport, drag the viewport box to scroll, or use the mouse wheel over the minimap; after clicking, keyboard focus returns to the editor or preview control on the next frame so typing and preview shortcuts keep working.\n- In edit mode it drives the editor's scroll; in preview/split modes it drives the right-hand preview scroll area, following the preview in split mode.\n\n### Notes · top bar button order\n\n- The history snapshot button moves from after the auto-save pill to immediately right of the save icon (Undo / Redo / Save / History | divider / Auto-save pill), keeping its clock icon and tooltip.\n\n### Improved\n\n- Added Chinese/English copy, unit tests, visual tests, and a top bar ordering layout test, and updated the related plan documents."
+    },
+    {
       "version": "0.2.12",
       "date": "2026-12-25",
       "title": "笔记分栏、文章目录与顶栏合并",

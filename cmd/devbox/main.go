@@ -20,7 +20,7 @@ import (
 //
 // 声明成变量而不是常量，开发版构建用 -ldflags "-X main.version=…" 注入
 // 「0.1.1-dev.<sha>」这类字符串；发行版保持与清单一致。
-var version = "0.2.12"
+var version = "0.2.13"
 
 // memoryLimitBytes 是进程软内存上限（GOMEMLIMIT）。
 //
