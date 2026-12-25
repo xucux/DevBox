@@ -66,11 +66,20 @@ func (f *Feature) previewView(c ui.C) {
 		state.ScrollTo(f.tocScrollY)
 		f.tocScrollPending = false
 	}
+	// 缩略导航拖动挂起的滚动目标，同样在这一帧声明完滚动区后应用。
+	if f.miniScrollPending {
+		state.ScrollTo(f.miniScrollY)
+		f.miniScrollPending = false
+	}
 	// 文档高度要排版之后才知道，首帧是 0：把滚动区的内容高度抬到上一帧的文档高度，
 	// 控件高度同时兜到可视区高度，首帧才不会塌成一条缝（照 ui/textview 的做法）。
 	laidOut := f.md.Height()
 	state.Content = max(state.Content, laidOut)
 	height := max(laidOut, state.Viewport)
+	// 记下滚动指标：缩略导航在后面的绘制回调里读这些值画视口框。
+	f.previewViewport = state.Viewport
+	f.previewContent = height
+	f.previewOffset = state.Offset
 	area.Children(func() {
 		// Stack：预览控件在流内，复制按钮绝对定位叠在代码块右上角。
 		// 按钮的坐标取自 State.Codes()——相对文档原点，而文档原点就是 Stack 的内容原点
@@ -78,6 +87,11 @@ func (f *Feature) previewView(c ui.C) {
 		ui.Stack(c).FillWidth().Height(height).Children(func() {
 			control := mdview.View(c, i18n.T("notes.previewBody"), &f.md).
 				FillWidth().Height(height)
+			// 点过缩略导航后把键盘焦点还给预览控件（复制/快捷键仍可用）。
+			if f.viewMode != viewEdit && f.minimap.focusContent {
+				control.RequestFocus()
+				f.minimap.focusContent = false
+			}
 			if control.Shortcut(ui.Primary, "c") {
 				if text := f.md.SelectedText(); text != "" {
 					c.After(func() { _ = app.SetClipboardText(text) })

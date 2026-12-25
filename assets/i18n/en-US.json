@@ -1950,6 +1950,8 @@
   "notes.exportNote": "Export note",
   "notes.toc": "Outline",
   "notes.tocEmpty": "No headings yet — start lines with # to build the outline",
+  "notes.minimap": "Minimap",
+  "notes.minimapHint": "Minimap: click or drag to jump, scroll to move",
   "notes.exportAll": "Export all notes",
   "notes.importDone": "Imported %d note(s)",
   "notes.exportDone": "Exported",

@@ -144,6 +144,16 @@ type Feature struct {
 	mdDownY    float32
 	// toaster 是操作反馈（已复制代码…）。
 	toaster ui.Toaster
+
+	// 缩略透明导航：状态、源码行缓存与挂起的预览滚动目标。
+	minimap           minimapState
+	miniSrc           miniSourceCache
+	miniScrollPending bool
+	miniScrollY       float32
+	// previewView 每帧记下的滚动指标，供缩略导航绘制（预览/分屏模式）。
+	previewOffset   float32
+	previewViewport float32
+	previewContent  float32
 }
 
 // New 构造笔记页。
@@ -157,6 +167,11 @@ func New(d Deps) *Feature {
 	}
 	// 回调只在这里绑一次：每帧新建方法值会分配。
 	f.md.Pointer = f.mdPointer
+	f.minimap.handlers = ui.Handlers{
+		Pointer: f.minimapPointer,
+		Scroll:  f.minimapScroll,
+		Cursor:  gfx.PointerCursorHand,
+	}
 	return f
 }
 
@@ -245,20 +260,26 @@ func (f *Feature) View(c ui.C) {
 				ui.Text(c, f.err).FontSize(12).Muted().Pad(16)
 			} else if f.active == "" {
 				f.emptyState(c)
-			} else if f.viewMode == viewPreview {
-				f.previewView(c)
-			} else if f.viewMode == viewSplit {
-				// 分屏：左右各半，中间一条分隔线。预览复用 previewView，
-				// 它内部的 Scroll 在 Column（纵轴）里正好撑满剩余高度。
-				ui.Row(c).Grow(1).FillWidth().Children(func() {
-					ui.Column(c).Grow(1).Basis(0).FillHeight().Children(func() { f.editor(c) })
-					ui.Divider(c)
-					ui.Column(c).Grow(1).Basis(0).FillHeight().Children(func() {
-						f.previewView(c)
-					})
-				})
 			} else {
-				f.editor(c)
+				// Stack 让缩略导航浮在正文之上（右上角），正文自己占满整个内容区。
+				ui.Stack(c).Grow(1).FillWidth().Children(func() {
+					if f.viewMode == viewPreview {
+						f.previewView(c)
+					} else if f.viewMode == viewSplit {
+						// 分屏：左右各半，中间一条分隔线。预览复用 previewView，
+						// 它内部的 Scroll 在 Column（纵轴）里正好撑满剩余高度。
+						ui.Row(c).Grow(1).FillWidth().Children(func() {
+							ui.Column(c).Grow(1).Basis(0).FillHeight().Children(func() { f.editor(c) })
+							ui.Divider(c)
+							ui.Column(c).Grow(1).Basis(0).FillHeight().Children(func() {
+								f.previewView(c)
+							})
+						})
+					} else {
+						f.editor(c)
+					}
+					f.minimapView(c)
+				})
 			}
 		})
 	})
@@ -300,6 +321,11 @@ func (f *Feature) editor(c ui.C) {
 	area := ui.TextArea(c, &s.field, i18n.T("notes.body"), i18n.T("notes.placeholder")).
 		FillWidth().Grow(1).PadX(f.documentInset()).PadY(22).FontSize(15).
 		Background(theme.Card).Radius(0).Border(0, theme.Card).Shadow(gfx.ShadowNone)
+	// 点过缩略导航后把键盘焦点还给编辑器，避免点击后退回不能打字。
+	if f.viewMode == viewEdit && f.minimap.focusContent {
+		area.RequestFocus()
+		f.minimap.focusContent = false
+	}
 	// 撤销/恢复控件级快捷键：只在焦点位于当前笔记编辑器内时接管，
 	// 不会抢走左侧搜索框的撤销；切换笔记后编辑器已换成另一篇自己的，历史互不串。
 	if area.Shortcut(ui.Primary, "z") {
@@ -1309,6 +1335,8 @@ func (f *Feature) open(rel string) {
 		return
 	}
 	f.tocScrollPending = false
+	f.miniScrollPending = false
+	f.minimap.dragging = false
 	if f.autoSave && f.active != "" && f.active != rel {
 		if s := f.cur(); s != nil && s.dirty() {
 			f.flush()
