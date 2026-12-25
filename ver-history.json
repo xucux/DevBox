@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.2.12",
+      "date": "2026-12-25",
+      "title": "笔记分栏、文章目录与顶栏合并",
+      "title_en": "Notes split layout, outline, and merged top bar",
+      "notes": "## 本次更新\n\n### 笔记 · 分栏与文章目录\n\n- 左侧目录栏与右侧编辑区之间支持左右拖拽调整宽度，宽度写入配置 `notes.listWidth` 并在重启后恢复；窄窗下自动保证编辑区最小宽度。\n- 目录栏底部新增「文章目录」栏，默认折叠；点击展开后在文件/文件夹内容区上方覆盖显示当前笔记的 Markdown 标题大纲，按层级缩进，点击条目标题可把编辑光标移到标题行首，分屏/预览模式同时滚动预览到对应位置；无标题时显示空态提示。\n- 文件/文件夹列表中的名称改用文件名（去掉 `.md`），与顶部标题一致，不再取正文首个大标题；排序与搜索标题匹配同步按文件名。\n- 笔记右键菜单新增「导出笔记」，导出该行对应笔记；当前笔记会带上未保存草稿，其他笔记优先使用会话草稿或读取磁盘内容。\n\n### 笔记 · 顶栏合并\n\n- 撤销、恢复、保存、自动保存与历史快照并入内容区顶部操作栏，删除原来的第二行工具条，顶栏不再显示文件名/路径。\n- 自动保存不再显示文字，改为胶囊元素包裹图标与开关；历史快照移到左侧并只显示图标（悬停有提示）；窄窗下自动收紧状态与胶囊间距，状态只保留颜色圆点。\n\n### 优化\n\n- 补齐上述改动的中英文案、图标与单元测试，更新相关计划文档。",
+      "notes_en": "## What's new\n\n### Notes · resizable split and outline\n\n- The left file pane and right editor area now have a draggable splitter; the width is saved to `notes.listWidth` and restored on restart, while narrow windows keep a minimum editor width.\n- The left pane gains an Outline bar at the bottom, collapsed by default; expanding it overlays the file/folder list with the current note's Markdown headings, indented by level. Clicking an entry moves the editor caret to that heading and, in split/preview modes, scrolls the preview to it; an empty state appears when there are no headings.\n- File and folder rows now display the file name (without `.md`) instead of the first heading in the document, matching the top title; sorting and title search follow the file name too.\n- The note context menu gains Export note, exporting that row's note: the active note includes unsaved draft changes, while other notes use session drafts when present or read from disk.\n\n### Notes · merged top bar\n\n- Undo, redo, save, auto-save, and history snapshots moved into the top action bar of the content area; the separate second toolbar row is removed and the top bar no longer shows the file name or path.\n- Auto-save no longer shows a text label: an icon and switch are wrapped in a pill. History snapshots moved to the left and show only an icon with a tooltip. Compact layouts tighten spacing and show only the status dot.\n\n### Improved\n\n- Added Chinese/English copy, icons, and unit tests for the above, and updated the related plan documents."
+    },
+    {
       "version": "0.2.11",
       "date": "2026-12-23",
       "title": "镜像加速地址预设下拉与 ghfast.top 下线",

@@ -68,11 +68,12 @@ func TestListTitlesAndGroups(t *testing.T) {
 		t.Fatalf("应有 2 篇，得到 %d", len(list))
 	}
 	// 排序：分组在前（空串 group 最先），所以「根目录」的草稿排第一。
-	if list[0].Rel != "草稿.md" || list[0].Title != "随手记一行" {
-		t.Fatalf("根目录笔记标题解析不对: %+v", list[0])
+	// 列表标题用文件名（去掉 .md），不再取正文首个大标题。
+	if list[0].Rel != "草稿.md" || list[0].Title != "草稿" {
+		t.Fatalf("根目录笔记标题应为文件名: %+v", list[0])
 	}
-	if list[1].Title != "API 约定" || list[1].Group != "work" {
-		t.Fatalf("分组/标题解析不对: %+v", list[1])
+	if list[1].Title != "api" || list[1].Group != "work" {
+		t.Fatalf("分组/标题应为文件名: %+v", list[1])
 	}
 }
 

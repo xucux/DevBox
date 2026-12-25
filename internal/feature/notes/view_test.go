@@ -238,7 +238,7 @@ func TestBuildTree(t *testing.T) {
 	for _, r := range rows {
 		depths[r.label] = r.depth
 	}
-	if depths["子级"] != 1 || depths["部署"] != 1 {
+	if depths["子级"] != 1 || depths["b"] != 1 {
 		t.Fatalf("展开后应有子级行: %v", depths)
 	}
 
@@ -247,7 +247,7 @@ func TestBuildTree(t *testing.T) {
 	f.treeExpanded["工作/子级"] = true
 	rows = f.buildTree()
 	for _, r := range rows {
-		if r.label == "子级笔记" || r.label == "子级" {
+		if r.label == "c" || r.label == "子级" {
 			t.Fatalf("父目录收起后不应出现子级行: %+v", rows)
 		}
 	}

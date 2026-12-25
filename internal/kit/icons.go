@@ -609,6 +609,12 @@ var (
 		poly(true, 3, 4, 21, 4, 21, 20, 3, 20),
 		line(12, 4, 12, 20),
 	)...)
+	// IconActionToc 文章目录：三行「圆点 + 横线」的大纲列表。
+	IconActionToc = icon(join(
+		circle(5, 7, 1.3), line(10, 7, 20, 7),
+		circle(5, 12, 1.3), line(10, 12, 20, 12),
+		circle(5, 17, 1.3), line(10, 17, 20, 17),
+	)...)
 )
 
 // 空态。

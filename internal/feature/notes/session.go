@@ -150,53 +150,67 @@ func (f *Feature) persistAutoSave() {
 	}
 }
 
-// toolbar 是内容区的编辑工具条：撤销 / 恢复 / 保存 / 自动保存开关 / 历史快照入口。
-func (f *Feature) toolbar(c ui.C) {
+// toolbarItems 是顶栏左侧的编辑操作：撤销 / 恢复 / 保存 / 自动保存胶囊。
+// 自动保存不显示文字，用胶囊包住图标与开关，悬停提示说明。
+func (f *Feature) toolbarItems(c ui.C) {
 	i18n, theme := f.deps.I18n, c.Theme()
 	s := f.cur()
 	if s == nil {
 		return
 	}
 
-	ui.Row(c).FillWidth().Height(46).PadX(14).Gap(4).Items(ui.Center).Children(func() {
-		undoLabel := i18n.T("notes.undo")
-		if ui.Button(c.Key("notes.undo"), undoLabel).Icon(kit.IconActionUndo).Ghost().Small().IconOnly().
-			Tooltip(undoLabel).Disabled(!s.editor.CanUndo()).Clicked() {
-			f.undo()
-		}
-		redoLabel := i18n.T("notes.redo")
-		if ui.Button(c.Key("notes.redo"), redoLabel).Icon(kit.IconActionRedo).Ghost().Small().IconOnly().
-			Tooltip(redoLabel).Disabled(!s.editor.CanRedo()).Clicked() {
-			f.redo()
-		}
+	undoLabel := i18n.T("notes.undo")
+	if ui.Button(c.Key("notes.undo"), undoLabel).Icon(kit.IconActionUndo).Ghost().Small().IconOnly().
+		Tooltip(undoLabel).Disabled(!s.editor.CanUndo()).Clicked() {
+		f.undo()
+	}
+	redoLabel := i18n.T("notes.redo")
+	if ui.Button(c.Key("notes.redo"), redoLabel).Icon(kit.IconActionRedo).Ghost().Small().IconOnly().
+		Tooltip(redoLabel).Disabled(!s.editor.CanRedo()).Clicked() {
+		f.redo()
+	}
 
-		saveLabel := i18n.T("notes.save")
-		save := ui.Button(c.Key("notes.save"), saveLabel).Icon(kit.IconActionSave).Small().IconOnly().Tooltip(saveLabel)
-		if s.dirty() {
-			save = save.Outline().Color(theme.Primary)
-		} else {
-			save = save.Ghost().Color(theme.MutedForeground).Disabled(true)
-		}
-		if save.Clicked() {
-			f.requestSave()
-		}
+	saveLabel := i18n.T("notes.save")
+	save := ui.Button(c.Key("notes.save"), saveLabel).Icon(kit.IconActionSave).Small().IconOnly().Tooltip(saveLabel)
+	if s.dirty() {
+		save = save.Outline().Color(theme.Primary)
+	} else {
+		save = save.Ghost().Color(theme.MutedForeground).Disabled(true)
+	}
+	if save.Clicked() {
+		f.requestSave()
+	}
 
-		ui.Row(c).Width(1).Height(18).Background(theme.Border)
+	ui.Row(c).Width(1).Height(18).Background(theme.Border)
 
-		autoLabel := i18n.T("notes.autoSave")
-		if ui.Switch(c.Key("notes.autoSave"), &f.autoSave, autoLabel).
-			Tooltip(i18n.T("notes.autoSaveHint")).Changed() {
+	autoLabel := i18n.T("notes.autoSave")
+	cc := c.Key("notes.autoSave.capsule")
+	capsule := ui.Row(cc).Height(34).PadX(8).Gap(6).Items(ui.Center).Radius(17).
+		Background(theme.Muted)
+	capsule.Children(func() {
+		iconColor := theme.MutedForeground
+		if f.autoSave {
+			iconColor = kit.EnsureContrast(theme.Primary, 3, theme.Muted)
+		}
+		ui.Icon(cc, kit.IconActionRefresh).Size(15, 15).Color(iconColor)
+		swKey := c.Key("notes.autoSave")
+		if ui.Switch(swKey, &f.autoSave, "").
+			Hit(ui.ID(swKey), autoLabel).
+			Tooltip(i18n.T("notes.autoSaveHint")).
+			Changed() {
 			f.persistAutoSave()
 		}
-
-		ui.Spacer(c)
-
-		historyLabel := i18n.T("notes.history")
-		if ui.Button(c.Key("notes.history"), historyLabel).Icon(kit.IconActionHistory).Ghost().Small().
-			Tooltip(i18n.Tf("notes.historyHint", "max", strconv.Itoa(MaxSnapshots))).Clicked() {
-			f.openHistory()
-		}
 	})
+}
+
+// historyButton 是顶栏左侧的历史快照入口：只显示图标，悬停提示保留上限说明。
+func (f *Feature) historyButton(c ui.C) {
+	i18n := f.deps.I18n
+	historyLabel := i18n.T("notes.history")
+	if ui.Button(c.Key("notes.history"), historyLabel).Icon(kit.IconActionHistory).Ghost().Small().IconOnly().
+		Tooltip(i18n.Tf("notes.historyHint", "max", strconv.Itoa(MaxSnapshots))).Clicked() {
+		f.openHistory()
+	}
 }
 
 // openHistory 打开历史快照弹窗并读取最新快照列表。

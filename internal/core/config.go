@@ -1083,6 +1083,8 @@ type NotesConfig struct {
 	View string `json:"view,omitempty"`
 	// AutoSave 为真时停手后自动保存当前笔记；缺省关闭，手动点保存图标或 Ctrl/⌘+S 落盘。
 	AutoSave bool `json:"autoSave,omitempty"`
+	// ListWidth 是左侧目录栏宽度（像素），0 表示使用默认宽度；由中间分栏拖拽写入。
+	ListWidth float32 `json:"listWidth,omitempty"`
 }
 
 // UIConfig 是界面偏好。

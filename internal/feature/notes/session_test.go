@@ -378,7 +378,7 @@ func TestUIUndoRedoScopedToActiveNote(t *testing.T) {
 	withX := f.draftText()
 
 	// 切到 B 并输入，撤销 B 不应影响 A 的草稿与撤销栈。
-	mustNoErr(t, s.ClickLabel("Beta"))
+	mustNoErr(t, s.ClickLabel("b"))
 	mustNoErr(t, s.Frame())
 	if f.active != "b.md" {
 		t.Fatalf("应切到 b.md，得到 %q", f.active)
@@ -405,7 +405,7 @@ func TestUIUndoRedoScopedToActiveNote(t *testing.T) {
 	}
 
 	// 切回 A：草稿仍在，继续撤销回到基线。
-	mustNoErr(t, s.ClickLabel("Alpha"))
+	mustNoErr(t, s.ClickLabel("a"))
 	mustNoErr(t, s.Frame())
 	if f.active != "a.md" || f.draftText() != withX {
 		t.Fatalf("切回 A 应保留草稿: active=%q draft=%q", f.active, f.draftText())

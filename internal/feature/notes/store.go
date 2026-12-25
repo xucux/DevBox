@@ -13,7 +13,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/xucux/devbox/internal/core"
 )
@@ -24,7 +23,7 @@ const MaxNoteBytes = 2 << 20 // 2 MiB
 // Note 是列表里的一条。
 type Note struct {
 	Rel     string // 相对 root 的路径，用 / 分隔（跨平台稳定）
-	Title   string // 首个非空行（去掉 #），没有则用文件名
+	Title   string // 文件名（去掉 .md），与顶部标题一致
 	Group   string // 所在目录（"/" 分隔），根目录为空串
 	Size    int64
 	ModTime time.Time
@@ -80,11 +79,7 @@ func (s *Store) List() ([]Note, error) {
 			Size:    info.Size(),
 			ModTime: info.ModTime(),
 		}
-		if info.Size() <= 64<<10 {
-			note.Title = titleOf(path, entry.Name())
-		} else {
-			note.Title = strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
-		}
+		note.Title = strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
 		notes = append(notes, note)
 		return nil
 	})
@@ -623,32 +618,6 @@ func groupOf(rel string) string {
 		return slash[:idx]
 	}
 	return ""
-}
-
-// titleOf 取首个非空行做标题（去掉前导 # 与列表符号），没有则用文件名。
-func titleOf(path, name string) string {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return strings.TrimSuffix(name, filepath.Ext(name))
-	}
-	for _, line := range strings.Split(normalizeNewlines(string(raw)), "\n") {
-		line = strings.TrimSpace(strings.TrimLeft(line, "#"))
-		if line != "" {
-			if utf8.RuneCountInString(line) > 60 {
-				line = truncate(line, 60)
-			}
-			return line
-		}
-	}
-	return strings.TrimSuffix(name, filepath.Ext(name))
-}
-
-func truncate(s string, n int) string {
-	runes := []rune(s)
-	if len(runes) <= n {
-		return s
-	}
-	return string(runes[:n]) + "…"
 }
 
 // normalizeNewlines 统一成 \n：Windows 外部编辑器常写 CRLF。

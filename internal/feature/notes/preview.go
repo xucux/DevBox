@@ -61,6 +61,11 @@ func (f *Feature) previewView(c ui.C) {
 
 	area := ui.Scroll(c).Grow(1).FillWidth().PadX(f.documentInset()).PadY(22).Scrollbars()
 	state := area.ScrollState()
+	// 文章目录点击后挂起的滚动目标：在这一帧声明完滚动区后应用。
+	if f.tocScrollPending {
+		state.ScrollTo(f.tocScrollY)
+		f.tocScrollPending = false
+	}
 	// 文档高度要排版之后才知道，首帧是 0：把滚动区的内容高度抬到上一帧的文档高度，
 	// 控件高度同时兜到可视区高度，首帧才不会塌成一条缝（照 ui/textview 的做法）。
 	laidOut := f.md.Height()
