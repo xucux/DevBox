@@ -38,3 +38,48 @@
 
 - Rust 驱动的多协议下载管理器：HTTP/FTP/BitTorrent 磁力链接、HLS/DASH 流媒体，智能多线程加速与浏览器无缝集成，无广告。
 - 地址：[github.com/zerx-lab/FluxDown](https://github.com/zerx-lab/FluxDown)
+
+### Arke
+
+- Windows 文件管理器：Rust + GPUI 原生 GPU 渲染、单 exe，列目录/排序/缩略图/搜索/文件操作全在后台不卡界面；可选 NTFS 主文件表索引，支持侧栏标签页、分栏与快速预览。
+- 地址：[github.com/Koimsurai/Arke](https://github.com/Koimsurai/Arke)
+
+### rustyfiles
+
+- 不会等磁盘的文件管理器，覆盖 Windows 与 macOS：Rust 异步架构，标签页、双栏、压缩包当文件夹浏览、Quick Look 式预览，打开十万文件的目录约 105 毫秒。
+- 地址：[github.com/gelenmedya/rustyfiles](https://github.com/gelenmedya/rustyfiles)
+
+### Argus
+
+- 现代 Windows 任务管理器：Rust + GPUI Kit 原生绘制，默认保留 30 天资源历史，支持拖入文件查占用、按端口定位连接、硬件传感器读数与 SMART 磁盘健康。
+- 地址：[github.com/Ray-lea/Argus](https://github.com/Ray-lea/Argus)
+
+### Winc
+
+- 用 Rust 和自研 CPUI 渲染的桌面编辑器：冷启动约 95 毫秒，大文件依旧流畅，内置多光标、Vim 模式、LSP、Git、终端与 SSH 远端，支持 Windows/macOS/Linux。
+- 地址：[github.com/DEEIX-AI/Winc](https://github.com/DEEIX-AI/Winc)
+
+### WindInput
+
+- 清风输入法：轻量、快速、可定制的开源中文输入法，专为五笔和码表方案设计，也支持全拼/双拼，覆盖 Windows、macOS 与 Linux。
+- 地址：[github.com/huanfeng/WindInput](https://github.com/huanfeng/WindInput)
+
+### Smooth
+
+- Windows 11 原生桌面 Shell：Rust 编写的悬浮玻璃岛栏与可展开胶囊，可取代任务栏、开始菜单、Alt+Tab 与快速设置；守护进程保证退出后任务栏必然恢复，--try 可并行试用。
+- 地址：[github.com/fursonek/smooth](https://github.com/fursonek/smooth)
+
+### LightC
+
+- Windows C 盘清理与磁盘分析工具（Rust + Tauri）：垃圾/大文件/社交软件缓存/AI 工具清理、系统瘦身、旧驱动与卸载残留、注册表和右键菜单清理，操作前给出风险提示。
+- 地址：[github.com/Chunyu33/light-c](https://github.com/Chunyu33/light-c)
+
+### Plinth
+
+- 本地优先的纯 Rust Markdown 写作软件（与 Winc 同团队，无 WebView）：直接排版页面书写，离线公式与 Mermaid 图表、YAML 属性、拼音搜索，笔记即普通 .md 文件，可导出 PDF/HTML/DOCX/EPUB 等。
+- 地址：[github.com/DEEIX-AI/plinth](https://github.com/DEEIX-AI/plinth)
+
+### magpie
+
+- AI Agent 模型池与本地网关：把已付费的 Claude、ChatGPT、Copilot、GLM、Kimi 等订阅和 API Key 汇到一起，任意 Agent（Claude Code、Codex 等）都能选用；额度用尽自动切换到下一个账号或供应商，记忆、技能与 MCP 跨 Agent 共享。
+- 地址：[github.com/yetone/magpie](https://github.com/yetone/magpie)
