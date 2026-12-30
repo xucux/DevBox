@@ -67,7 +67,7 @@ func (f *Feature) hostsView(c ui.C) {
 
 		switch {
 		case !f.hostsWritable:
-			ui.Text(c, i18n.T("env.hosts.readonly")).FontSize(10).Muted()
+			f.hostsReadonlyBanner(c)
 		case f.hostsEdited():
 			ui.Text(c, i18n.T("env.hosts.dirty")).FontSize(10).Muted()
 		default:
@@ -76,6 +76,22 @@ func (f *Feature) hostsView(c ui.C) {
 
 		ui.TextArea(c, &f.hostsText, "", i18n.T("env.hosts.placeholder")).
 			FillWidth().Grow(1).Mono()
+	})
+}
+
+// hostsReadonlyBanner 在当前进程写不了 hosts 时提示权限，并在平台支持时给出
+// 「以管理员身份重启」入口——和路由页同一套做法，不让用户自己去关掉程序重开。
+//
+// 已提权或 Linux/macOS（需要 root 启动）时 RelaunchElevated 为 nil，只保留提示文案。
+func (f *Feature) hostsReadonlyBanner(c ui.C) {
+	i18n := f.deps.I18n
+	ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+		ui.Text(c, i18n.T("env.hosts.readonly")).FontSize(10).Color(c.Theme().Warning).Grow(1)
+		if f.deps.RelaunchElevated != nil {
+			if ui.Button(c, i18n.T("env.relaunchElevated")).Outline().Small().Clicked() {
+				f.deps.RelaunchElevated()
+			}
+		}
 	})
 }
 

@@ -868,6 +868,7 @@
   "env.hosts.revert": "Revert",
   "env.hosts.save": "Save",
   "env.hosts.readonly": "This process cannot write the hosts file: run DevBox as administrator (root on Linux) and try again.",
+  "env.relaunchElevated": "Restart as administrator",
   "env.hosts.dirty": "Unsaved changes",
   "env.hosts.clean": "In sync with disk",
   "env.hosts.saved": "hosts saved",

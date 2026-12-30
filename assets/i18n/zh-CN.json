@@ -868,6 +868,7 @@
   "env.hosts.revert": "还原",
   "env.hosts.save": "保存",
   "env.hosts.readonly": "当前进程没有写入权限：请以管理员身份（Linux 为 root）运行 DevBox 后再保存。",
+  "env.relaunchElevated": "以管理员身份重启",
   "env.hosts.dirty": "有未保存的修改",
   "env.hosts.clean": "内容与磁盘一致",
   "env.hosts.saved": "hosts 已保存",

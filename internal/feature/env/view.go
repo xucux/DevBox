@@ -26,6 +26,8 @@ const (
 	tabPath
 	tabHosts
 	tabBackups
+	// TabHosts 对外暴露 Hosts tab 的索引：带 `-page env.hosts` 启动时由 app 装配直接定位。
+	TabHosts = tabHosts
 )
 
 // Deps 是环境变量页的依赖。
@@ -43,6 +45,11 @@ type Deps struct {
 	SaveConfig func() error
 	// Invalidate 请求重绘；可为 nil（测试）。
 	Invalidate func()
+	// RelaunchElevated 请求以管理员身份重启；nil 表示平台不支持或已在提权（测试、Linux/macOS）。
+	// Hosts 页在当前进程写不了 hosts 文件时用它给出站内提权入口。
+	RelaunchElevated func()
+	// StartTab 是首次进入页面时选中的 tab（默认 JDK 页）；用于提权重启后落回 Hosts 页。
+	StartTab int
 }
 
 // Feature 是环境变量页。字段只在窗口线程读写。
@@ -121,7 +128,7 @@ type Feature struct {
 
 // New 构造环境变量页。
 func New(d Deps) *Feature {
-	return &Feature{deps: d, vars: map[string]string{}}
+	return &Feature{deps: d, tab: d.StartTab, vars: map[string]string{}}
 }
 
 // ID 返回稳定标识，与侧栏导航项一致。

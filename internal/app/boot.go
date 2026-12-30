@@ -310,13 +310,19 @@ func Boot(o Options) error {
 	defer mcpFeature.Close()
 
 	// 进程页：列表 + 文件占用。文件占用接收剪贴板「带入」的路径（AGENTS §6）。
-	// 权限不足时页面直接给「以管理员身份重启」按钮；但已在管理员身份下（或平台不支持）
+	// 站内提权入口只在平台支持且当前未提权时注入；已在管理员身份下（或平台不支持）
 	// 就不给了——提权副本点了也还是同一个身份，只会白重启一次。
-	var relaunchProcessElevated func()
-	if o.Caps.ElevatedLaunch && !elevate.Running() {
+	canRelaunchElevated := o.Caps.ElevatedLaunch && !elevate.Running()
+	var relaunchProcessElevated, relaunchEnvElevated func()
+	if canRelaunchElevated {
 		relaunchProcessElevated = func() {
 			if requestElevate != nil {
 				requestElevate()
+			}
+		}
+		relaunchEnvElevated = func() {
+			if requestElevate != nil {
+				requestElevate("-page", "env.hosts")
 			}
 		}
 	}
@@ -346,13 +352,19 @@ func Boot(o Options) error {
 	views["net"] = netFeature
 
 	// 环境变量：用户级读写 + 写前快照。系统 Path 只读（D-18）。
-	envFeature := envfeature.New(envfeature.Deps{
-		I18n:       i18n,
-		Backups:    envfeature.OpenBackups(filepath.Join(o.Paths.Backups, "env")),
-		Cfg:        o.Config,
-		SaveConfig: saveConfig,
-		Invalidate: func() { invalidator.Invalidate() },
-	})
+	// Hosts 页写不了系统 hosts 时给站内提权入口，提权重启带 `-page env.hosts` 回到该页。
+	envDeps := envfeature.Deps{
+		I18n:             i18n,
+		Backups:          envfeature.OpenBackups(filepath.Join(o.Paths.Backups, "env")),
+		Cfg:              o.Config,
+		SaveConfig:       saveConfig,
+		Invalidate:       func() { invalidator.Invalidate() },
+		RelaunchElevated: relaunchEnvElevated,
+	}
+	if o.StartPage == "env.hosts" {
+		envDeps.StartTab = envfeature.TabHosts
+	}
+	envFeature := envfeature.New(envDeps)
 	views["env"] = envFeature
 
 	// Git 与 SSH：用户级配置读写，文件写前快照（D-19）。
