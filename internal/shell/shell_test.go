@@ -924,3 +924,49 @@ func TestTitlebarMiniPanelHiddenWhenNoPanel(t *testing.T) {
 		t.Fatal("没有注入 ToggleMiniPanel 时不应出现迷你便签按钮")
 	}
 }
+
+// 设置「快捷键」分类：两条系统级热键可开关、可恢复默认，改动回传装配层。
+// 应用内 Primary 快捷键不在这一页，避免用户以为能改 Ctrl+K。
+func TestShortcutSettingsApply(t *testing.T) {
+	var applied []core.ShortcutSettings
+	_, driver, _ := openWith(t, func(deps *shell.Deps) {
+		deps.Shortcuts = core.ShortcutSettings{
+			MiniPanel: core.ShortcutBinding{Keys: "ctrl+alt+n", Enabled: true},
+			Translate: core.ShortcutBinding{Keys: "ctrl+alt+t", Enabled: true},
+		}
+		deps.OnShortcuts = func(s core.ShortcutSettings) string {
+			applied = append(applied, s)
+			return ""
+		}
+	})
+
+	click(t, driver, "设置")
+	click(t, driver, "快捷键")
+	for _, want := range []string{"全局快捷键", "迷你便签面板", "快速翻译面板", "ctrl+alt+n", "ctrl+alt+t"} {
+		if !shows(driver, want) {
+			t.Fatalf("快捷键设置缺少 %q", want)
+		}
+	}
+
+	// 关掉翻译热键：开关立即回传，键位文本保留。
+	click(t, driver, "快速翻译面板")
+	if len(applied) != 1 {
+		t.Fatalf("切换开关应回调一次，得到 %d 次", len(applied))
+	}
+	if got := applied[0].Translate; got.Enabled || got.Keys != "ctrl+alt+t" {
+		t.Fatalf("关闭翻译热键后 = %+v，期望键位保留且 Enabled=false", got)
+	}
+	if !shows(driver, "已保存并生效") {
+		t.Fatal("保存后没有成功提示")
+	}
+
+	// 恢复默认：两条都回到默认组合并启用。
+	click(t, driver, "恢复默认")
+	last := applied[len(applied)-1]
+	if last.MiniPanel.Keys != core.DefaultMiniPanelHotkey || !last.MiniPanel.Enabled {
+		t.Fatalf("恢复默认后迷你便签 = %+v", last.MiniPanel)
+	}
+	if last.Translate.Keys != core.DefaultTranslateHotkey || !last.Translate.Enabled {
+		t.Fatalf("恢复默认后翻译 = %+v", last.Translate)
+	}
+}

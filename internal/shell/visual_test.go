@@ -452,3 +452,32 @@ func TestRenderRecommendChrome(t *testing.T) {
 	}
 	writeShot(t, session, filepath.Join(buildDir(t), "recommend-clean.png"))
 }
+
+// TestRenderSettingsShortcuts 渲染「快捷键」分类：两条全局热键的输入框、开关、
+// 写法说明与保存提示行都靠截图确认（行距与宽度不足会把说明挤出弹窗）。
+func TestRenderSettingsShortcuts(t *testing.T) {
+	session := openShell(t, kit.ThemeDeepSeek, true)
+	if err := session.ClickLabel("设置"); err != nil {
+		t.Fatalf("没点到「设置」入口: %v", err)
+	}
+	if err := session.ClickLabel("快捷键"); err != nil {
+		t.Fatalf("没点到「快捷键」分类: %v", err)
+	}
+	if err := session.Wait(400 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	writeShot(t, session, filepath.Join(buildDir(t), "settings-shortcuts.png"))
+}
+
+// TestRenderPalette 渲染命令面板：功能页 / 工具 / 操作三组的图标、标题与说明
+// 在同一个列表里的密度与分组文案靠截图确认。
+func TestRenderPalette(t *testing.T) {
+	session := openShell(t, kit.ThemeDeepSeek, true)
+	if err := session.Keys("ctrl+k"); err != nil {
+		t.Fatalf("打开命令面板失败: %v", err)
+	}
+	if err := session.Wait(400 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	writeShot(t, session, filepath.Join(buildDir(t), "palette.png"))
+}

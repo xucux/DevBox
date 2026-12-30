@@ -770,3 +770,142 @@ func (s *Shell) applyClipboard() {
 	}
 	s.invalidate()
 }
+
+// normalizeShortcutSettings 把装配层给来的热键值归一化；空值/非法值回落默认键。
+//
+// 旧配置文件可能没有 hotkey 字段（装配层读到的是空串），设置页不该显示空输入框。
+func normalizeShortcutSettings(in core.ShortcutSettings) core.ShortcutSettings {
+	if key := core.NormalizeHotkey(in.MiniPanel.Keys); key != "" {
+		in.MiniPanel.Keys = key
+	} else {
+		in.MiniPanel.Keys = core.DefaultMiniPanelHotkey
+	}
+	if key := core.NormalizeHotkey(in.Translate.Keys); key != "" {
+		in.Translate.Keys = key
+	} else {
+		in.Translate.Keys = core.DefaultTranslateHotkey
+	}
+	return in
+}
+
+// applyShortcutDrafts 把已保存值同步到两个输入框。
+func (s *Shell) applyShortcutDrafts() {
+	s.miniHotkey, s.miniHotkeyOn = s.shortcuts.MiniPanel.Keys, s.shortcuts.MiniPanel.Enabled
+	s.transHotkey, s.transHotkeyOn = s.shortcuts.Translate.Keys, s.shortcuts.Translate.Enabled
+}
+
+// shortcutsPane 是「快捷键」分类：只放两条系统级全局热键。
+//
+// 应用内的 Primary 快捷键（命令面板、保存笔记等）固定在代码里，不在这里配置；
+// 改完点「应用」或按 Enter 生效，开关切换立即生效（与剪贴板分类一致）。
+func (s *Shell) shortcutsPane(c ui.C) {
+	i18n := s.deps.I18n
+	theme := c.Theme()
+
+	ui.Text(c, i18n.T("settings.shortcuts.title")).FontSize(15).Bold()
+	ui.Wrap(c, i18n.T("settings.shortcuts.hint")).FontSize(12).Muted()
+
+	s.hotkeyRow(c, keyShortcutMiniField, keyShortcutMiniSwitch,
+		i18n.T("settings.shortcuts.miniPanel"),
+		i18n.T("settings.shortcuts.miniPanelHint"),
+		&s.miniHotkey, &s.miniHotkeyOn)
+	s.hotkeyRow(c, keyShortcutTransField, keyShortcutTransSwitch,
+		i18n.T("settings.shortcuts.translate"),
+		i18n.T("settings.shortcuts.translateHint"),
+		&s.transHotkey, &s.transHotkeyOn)
+
+	ui.Wrap(c, i18n.T("settings.shortcuts.syntax")).FontSize(11).Muted()
+
+	ui.Row(c).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+		if ui.Button(c.KeyInt(keyShortcutApply), i18n.T("settings.shortcuts.apply")).Outline().Clicked() {
+			s.applyShortcuts()
+		}
+		if ui.Button(c.KeyInt(keyShortcutReset), i18n.T("settings.shortcuts.reset")).Ghost().Clicked() {
+			s.resetShortcuts()
+		}
+	})
+	if s.shortcutErr != "" {
+		ui.Text(c, s.shortcutErr).FontSize(11).Color(theme.Danger)
+	} else if s.shortcutNote != "" {
+		ui.Text(c, s.shortcutNote).FontSize(11).Muted()
+	}
+}
+
+// hotkeyRow 画一条热键：标题/说明 + 开关 + 输入框。
+//
+// 输入框按 Enter 提交；开关与其他 Switch 一样，值在 Clicked 第一次读取时才写回，
+// 所以先读 Clicked 再比对，否则比对恒为 false（AGENTS §4 第 14 条）。
+func (s *Shell) hotkeyRow(c ui.C, fieldKey, switchKey int, label, hint string, keys *string, on *bool) {
+	i18n := s.deps.I18n
+	before := *on
+	cc := c.KeyInt(switchKey)
+	var toggle ui.Box
+	ui.Row(cc).FillWidth().Items(ui.Center).Gap(12).PadTop(10).Children(func() {
+		ui.Column(cc).Grow(1).Gap(2).Children(func() {
+			ui.Text(cc, label).FontSize(13)
+			ui.Text(cc, hint).FontSize(11).Muted()
+		})
+		toggle = ui.Switch(cc, on, "").Hit(ui.ID(cc), label)
+	})
+	if toggle.Clicked() && *on != before {
+		s.applyShortcuts()
+	}
+	field := ui.TextField(c.KeyInt(fieldKey), keys, label,
+		i18n.T("settings.shortcuts.placeholder")).FillWidth().PadTop(4).Mono()
+	if field.Submitted() {
+		s.applyShortcuts()
+	}
+}
+
+// applyShortcuts 校验草稿后交给装配层落盘并重新注册。
+func (s *Shell) applyShortcuts() {
+	i18n := s.deps.I18n
+	mini := core.NormalizeHotkey(s.miniHotkey)
+	trans := core.NormalizeHotkey(s.transHotkey)
+	switch {
+	case mini == "":
+		s.shortcutErr = i18n.Tf("settings.shortcuts.invalid", "keys", strings.TrimSpace(s.miniHotkey))
+		s.shortcutNote = ""
+		s.invalidate()
+		return
+	case trans == "":
+		s.shortcutErr = i18n.Tf("settings.shortcuts.invalid", "keys", strings.TrimSpace(s.transHotkey))
+		s.shortcutNote = ""
+		s.invalidate()
+		return
+	case s.miniHotkeyOn && s.transHotkeyOn && mini == trans:
+		s.shortcutErr = i18n.T("settings.shortcuts.conflict")
+		s.shortcutNote = ""
+		s.invalidate()
+		return
+	}
+	next := core.ShortcutSettings{
+		MiniPanel: core.ShortcutBinding{Keys: mini, Enabled: s.miniHotkeyOn},
+		Translate: core.ShortcutBinding{Keys: trans, Enabled: s.transHotkeyOn},
+	}
+	warning := ""
+	if s.deps.OnShortcuts != nil {
+		warning = s.deps.OnShortcuts(next)
+	}
+	s.shortcuts = next
+	s.miniHotkey, s.transHotkey = mini, trans
+	if warning != "" {
+		// 已保存但系统注册失败（被占用）：保留配置，提示仍可从托盘打开。
+		s.shortcutErr = i18n.Tf("settings.shortcuts.registerFailed", "err", warning)
+		s.shortcutNote = ""
+	} else {
+		s.shortcutErr = ""
+		s.shortcutNote = i18n.T("settings.shortcuts.saved")
+	}
+	s.invalidate()
+}
+
+// resetShortcuts 恢复两条热键的出厂组合与启用状态并立即生效。
+func (s *Shell) resetShortcuts() {
+	s.shortcuts = core.ShortcutSettings{
+		MiniPanel: core.ShortcutBinding{Keys: core.DefaultMiniPanelHotkey, Enabled: true},
+		Translate: core.ShortcutBinding{Keys: core.DefaultTranslateHotkey, Enabled: true},
+	}
+	s.applyShortcutDrafts()
+	s.applyShortcuts()
+}

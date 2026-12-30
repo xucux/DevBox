@@ -335,7 +335,7 @@ func (s *Shell) View(c ui.C) {
 	s.versionDetail(c)
 	// 更新弹窗：顶栏更新图标或通知 Toast 的「查看」打开。
 	s.updateDialog(c)
-	// 命令面板压在设置与更新弹窗之上：快捷键随时唤起，选择后直达工具。
+	// 命令面板压在设置与更新弹窗之上：快捷键随时唤起，选择后直达功能页/工具/操作。
 	s.paletteModal(c)
 	// 自绘文件选择器再叠一层，任何功能都能调用 kit.OpenFilePicker。
 	kit.FilePickerModal(c)

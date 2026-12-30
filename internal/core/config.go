@@ -1190,9 +1190,9 @@ func Default() *Config {
 	return &Config{
 		Version: ConfigVersion,
 		UI: UIConfig{
-			Lang:      "zh-CN",
-			Theme:     "mono",
-			Mode:      "dark",
+			Lang:  "zh-CN",
+			Theme: "mono",
+			Mode:  "dark",
 			MiniPanel: MiniPanelConfig{
 				Opacity: 0.92, Width: 340, Height: 460, AlwaysOnTop: true,
 				Hotkey: DefaultMiniPanelHotkey, HotkeyEnabled: true,

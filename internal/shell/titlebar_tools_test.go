@@ -242,9 +242,12 @@ func TestCommandPaletteOpensTool(t *testing.T) {
 		t.Fatal("选中后命令面板应关闭")
 	}
 
-	// 再次打开：直接用鼠标点结果行也能直达（单击即可）。
+	// 再次打开：先用关键字收窄，再用鼠标点结果行也能直达（单击即可）。
 	if handled, err := d.ShortcutChord(ui.Primary, 'k'); err != nil || !handled {
 		t.Fatalf("第二次 Ctrl+K 未被处理：handled=%v err=%v", handled, err)
+	}
+	if err := d.Type("delta"); err != nil {
+		t.Fatalf("向命令面板输入失败：%v", err)
 	}
 	click(t, d, "Tool D")
 	if !slices.Equal(box.opened, []string{"b", "d"}) {
@@ -252,5 +255,85 @@ func TestCommandPaletteOpensTool(t *testing.T) {
 	}
 	if shows(d, "命令面板") {
 		t.Fatal("点击结果行后命令面板应关闭")
+	}
+}
+
+// 命令面板除 Ctrl/⌘+K 外还支持 Ctrl/⌘+Shift+P（VS Code 习惯）。
+func TestCommandPaletteOpensWithCtrlShiftP(t *testing.T) {
+	box := newFakeToolbox()
+	sh, d, _ := openWithTools(t, nil, box)
+
+	if handled, err := d.ShortcutChord(ui.Primary|ui.Shift, 'p'); err != nil || !handled {
+		t.Fatalf("Ctrl+Shift+P 未被处理：handled=%v err=%v", handled, err)
+	}
+	if !shows(d, "命令面板") {
+		t.Fatal("Ctrl+Shift+P 没有打开命令面板")
+	}
+	if err := d.Type("gamma"); err != nil {
+		t.Fatalf("向命令面板输入失败：%v", err)
+	}
+	if err := d.Key(gfx.KeyEnter, 0); err != nil {
+		t.Fatalf("回车失败：%v", err)
+	}
+	if sh.Active() != "tools" || !slices.Equal(box.opened, []string{"c"}) {
+		t.Fatalf("Ctrl+Shift+P 选工具后 active=%q opened=%v", sh.Active(), box.opened)
+	}
+}
+
+// 命令面板除工具箱外还要能切功能页与执行常用操作。
+func TestCommandPalettePagesAndActions(t *testing.T) {
+	box := newFakeToolbox()
+	toggled := 0
+	sh, d, _ := openWithTools(t, func(deps *shell.Deps) {
+		deps.ToggleMiniPanel = func() { toggled++ }
+	}, box)
+
+	// 功能页：输入「剪贴板」回车切页（不经过工具箱）。
+	if _, err := d.ShortcutChord(ui.Primary, 'k'); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Type("剪贴板"); err != nil {
+		t.Fatalf("输入失败：%v", err)
+	}
+	if !shows(d, "功能页") {
+		t.Fatal("命令面板没有标记功能页分组")
+	}
+	if err := d.Key(gfx.KeyEnter, 0); err != nil {
+		t.Fatal(err)
+	}
+	if sh.Active() != "clipboard" {
+		t.Fatalf("选功能页后 active=%q，想要 clipboard", sh.Active())
+	}
+	if len(box.opened) != 0 {
+		t.Fatalf("选功能页不应打开工具箱工具：%v", box.opened)
+	}
+
+	// 操作：设置。
+	if _, err := d.ShortcutChord(ui.Primary, 'k'); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Type("设置"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Key(gfx.KeyEnter, 0); err != nil {
+		t.Fatal(err)
+	}
+	if !sh.SettingsOpen() {
+		t.Fatal("选「设置」操作后设置弹窗未打开")
+	}
+	sh.CloseSettings()
+
+	// 操作：迷你便签面板。
+	if _, err := d.ShortcutChord(ui.Primary, 'k'); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Type("迷你便签"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Key(gfx.KeyEnter, 0); err != nil {
+		t.Fatal(err)
+	}
+	if toggled != 1 {
+		t.Fatalf("选「迷你便签面板」后切换次数=%d，想要 1", toggled)
 	}
 }

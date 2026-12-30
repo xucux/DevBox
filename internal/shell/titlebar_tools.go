@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
 	"github.com/xucux/devbox/internal/kit"
@@ -303,7 +304,32 @@ func (s *Shell) titlebarPane(c ui.C) {
 	})
 }
 
-// toolPalette 是 Ctrl/⌘+K 工具命令面板的模型：查询、过滤结果与列表选中态。
+// paletteKind 是命令面板条目的类型：工具直达、功能页切换、操作。
+type paletteKind uint8
+
+const (
+	paletteTool paletteKind = iota
+	palettePage
+	paletteAction
+)
+
+// 命令面板里的操作 ID（与功能页 ID 不在同一命名空间，但也不用撞名）。
+const (
+	paletteActionSettings = "action.settings"
+	paletteActionMini     = "action.miniPanel"
+)
+
+// paletteItem 是命令面板的一行：功能页、工具箱工具或操作。
+type paletteItem struct {
+	ID    string
+	Title string
+	Desc  string
+	Group string
+	Icon  gfx.Icon
+	Kind  paletteKind
+}
+
+// toolPalette 是 Ctrl/⌘+K / Ctrl/⌘+Shift+P 命令面板的模型：查询、过滤结果与列表选中态。
 //
 // 不用 ui/command：Viva v0.6.12 的命令组件输入命中不带文本几何，窗口文本服务
 // 不会把它当成可输入目标（无头驱动下 Type 报 no focused text field），
@@ -312,16 +338,66 @@ type toolPalette struct {
 	open  bool
 	focus bool
 	query string
-	items []kit.ToolEntry
+	items []paletteItem
 	list  ui.ListState
 }
 
-// refreshPalette 按查询词过滤工具目录，保持目录顺序（即分组顺序）。
+// paletteCatalog 汇集三类条目：功能页（与侧栏同一张表）、工具箱工具、常用操作。
+//
+// 顺序即默认展示顺序：先导航，再工具，最后操作；过滤只在各自组内保持原序。
+func (s *Shell) paletteCatalog() []paletteItem {
+	i18n := s.deps.I18n
+	out := make([]paletteItem, 0, len(items())+len(s.toolsCatalog())+2)
+
+	pageGroup := i18n.T("palette.group.pages")
+	for _, sec := range sections {
+		groupTitle := i18n.T(sec.TitleKey)
+		for _, it := range sec.Items {
+			out = append(out, paletteItem{
+				ID:    it.ID,
+				Title: i18n.T(it.TitleKey),
+				Desc:  groupTitle,
+				Group: pageGroup,
+				Icon:  it.Icon,
+				Kind:  palettePage,
+			})
+		}
+	}
+
+	for _, e := range s.toolsCatalog() {
+		out = append(out, paletteItem{
+			ID: e.ID, Title: e.Title, Desc: e.Desc, Group: e.Group, Icon: e.Icon, Kind: paletteTool,
+		})
+	}
+
+	actionGroup := i18n.T("palette.group.actions")
+	out = append(out, paletteItem{
+		ID:    paletteActionSettings,
+		Title: i18n.T("nav.settings"),
+		Desc:  i18n.T("palette.action.settingsHint"),
+		Group: actionGroup,
+		Icon:  kit.IconNavSettings,
+		Kind:  paletteAction,
+	})
+	if s.deps.ToggleMiniPanel != nil {
+		out = append(out, paletteItem{
+			ID:    paletteActionMini,
+			Title: i18n.T("palette.action.miniPanel"),
+			Desc:  i18n.T("palette.action.miniPanelHint"),
+			Group: actionGroup,
+			Icon:  kit.IconNavSticky,
+			Kind:  paletteAction,
+		})
+	}
+	return out
+}
+
+// refreshPalette 按查询词过滤条目：标题、说明、分组与 ID 都参与匹配。
 func (s *Shell) refreshPalette() {
 	p := &s.palette
 	q := strings.ToLower(strings.TrimSpace(p.query))
 	p.items = p.items[:0]
-	for _, e := range s.toolsCatalog() {
+	for _, e := range s.paletteCatalog() {
 		if q != "" &&
 			!strings.Contains(strings.ToLower(e.Title), q) &&
 			!strings.Contains(strings.ToLower(e.Desc), q) &&
@@ -348,16 +424,35 @@ func (s *Shell) openPalette() {
 	s.invalidate()
 }
 
-// choosePalette 关闭面板并直达第 index 个过滤结果对应的工具。
+// choosePalette 关闭面板并执行第 index 个过滤结果。
 func (s *Shell) choosePalette(index int) {
 	p := &s.palette
 	if index < 0 || index >= len(p.items) {
 		return
 	}
-	id := p.items[index].ID
+	item := p.items[index]
 	p.open = false
-	s.openTool(id)
+	switch item.Kind {
+	case palettePage:
+		s.Navigate(item.ID)
+	case paletteAction:
+		s.runPaletteAction(item.ID)
+	default:
+		s.openTool(item.ID)
+	}
 	s.invalidate()
+}
+
+// runPaletteAction 执行命令面板里的操作。
+func (s *Shell) runPaletteAction(id string) {
+	switch id {
+	case paletteActionSettings:
+		s.OpenSettings()
+	case paletteActionMini:
+		if s.deps.ToggleMiniPanel != nil {
+			s.deps.ToggleMiniPanel()
+		}
+	}
 }
 
 // paletteModal 把命令面板放在 Modal 里：自带遮罩、Esc 关闭与焦点作用域。
@@ -426,12 +521,13 @@ func (s *Shell) paletteModal(c ui.C) {
 		}, nil)
 }
 
-// paletteShortcut 声明命令面板快捷键：Primary+K（mac 为 ⌘K，其余 Ctrl+K）。
+// paletteShortcut 声明命令面板快捷键：Primary+K 或 Primary+Shift+P
+// （mac 为 ⌘K / ⌘⇧P，其余为 Ctrl+K / Ctrl+Shift+P；后者贴合 VS Code 习惯）。
 func (s *Shell) paletteShortcut(c ui.C) {
 	if s.palette.open || s.settingsOpen {
 		return
 	}
-	if ui.Shortcut(c, ui.Primary, "k") {
+	if ui.Shortcut(c, ui.Primary, "k") || ui.Shortcut(c, ui.Primary|ui.Shift, "p") {
 		s.openPalette()
 	}
 }
