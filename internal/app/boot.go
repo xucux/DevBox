@@ -31,6 +31,7 @@ import (
 	"github.com/xucux/devbox/internal/feature/notes"
 	"github.com/xucux/devbox/internal/feature/power"
 	"github.com/xucux/devbox/internal/feature/process"
+	"github.com/xucux/devbox/internal/feature/proxy"
 	"github.com/xucux/devbox/internal/feature/recommend"
 	"github.com/xucux/devbox/internal/feature/sticky"
 	"github.com/xucux/devbox/internal/feature/tools"
@@ -281,6 +282,8 @@ func Boot(o Options) error {
 	// 标题栏固定状态属于外壳，先留函数变量、sh 建好后再赋值（与 togglePanel 同套路）。
 	var titlebarToolPinned func(string) bool
 	var toggleTitlebarTool func(string)
+	// navToPage 是「工具箱里的入口卡片 / 手册页返回」用的页面跳转，sh 建好后再赋值。
+	var navToPage func(string)
 	toolsFeature := tools.New(tools.Deps{
 		I18n:       i18n,
 		Invalidate: func() { invalidator.Invalidate() },
@@ -291,6 +294,11 @@ func Boot(o Options) error {
 		TogglePin: func(id string) {
 			if toggleTitlebarTool != nil {
 				toggleTitlebarTool(id)
+			}
+		},
+		OpenPage: func(pageID string) {
+			if navToPage != nil {
+				navToPage(pageID)
 			}
 		},
 	})
@@ -351,6 +359,19 @@ func Boot(o Options) error {
 	netFeature := net.New(netDeps)
 	views["net"] = netFeature
 
+	// 抓包代理：本地 HTTP 代理，记录只内存；系统代理只在工具条开关手动接管，退出时还原。
+	proxyFeature := proxy.New(proxy.Deps{
+		I18n:       i18n,
+		Cfg:        o.Config,
+		SaveConfig: saveConfig,
+		Invalidate: func() { invalidator.Invalidate() },
+		Post:       func(fn func()) bool { return invalidator.Post(fn) },
+		DataDir:    filepath.Join(o.Paths.Root, "proxy"),
+		Log:        o.Logger,
+	})
+	views["proxy"] = proxyFeature
+	defer proxyFeature.Close()
+
 	// 环境变量：用户级读写 + 写前快照。系统 Path 只读（D-18）。
 	// Hosts 页写不了系统 hosts 时给站内提权入口，提权重启带 `-page env.hosts` 回到该页。
 	envDeps := envfeature.Deps{
@@ -400,12 +421,18 @@ func Boot(o Options) error {
 	})
 
 	// 速查手册：只复制不执行；数据目录同名 JSON 优先（D-20）。
+	// 已收进工具箱（卡片进入），页内「返回工具箱」经 navToPage 回到 tools。
 	views["manual"] = manual.New(manual.Deps{
 		I18n:       i18n,
 		DataDir:    o.Paths.Root,
 		Cfg:        o.Config,
 		SaveConfig: saveConfig,
 		Invalidate: func() { invalidator.Invalidate() },
+		Back: func() {
+			if navToPage != nil {
+				navToPage("tools")
+			}
+		},
 	})
 
 	// AI 助手：供应商配置 + 聊天 + 翻译 + MCP 服务 + 机器人；密钥进系统密钥链。
@@ -654,6 +681,7 @@ func Boot(o Options) error {
 
 	titlebarToolPinned = sh.IsTitlebarToolPinned
 	toggleTitlebarTool = sh.ToggleTitlebarTool
+	navToPage = sh.Navigate
 	handoff.SetNavigate(sh.Activate)
 	openTranslateMain = func() {
 		if win == nil {

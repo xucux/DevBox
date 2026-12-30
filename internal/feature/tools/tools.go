@@ -39,7 +39,15 @@ const (
 	toolCurl     toolID = "curl"
 	toolPort     toolID = "portcheck"
 	toolSubnet   toolID = "subnet"
+	// toolManual 是跳转入口：点击进入独立的速查手册页（feature/manual），不在工具箱内部渲染。
+	toolManual toolID = "manual"
 )
+
+// toolRoutes 把「入口型工具」映射到它要跳转的页面 ID（由装配层注入 shell.Navigate）。
+// 手册仍是独立 feature（收藏、数据目录覆盖、备份清单都不变），工具箱只给一张卡片。
+var toolRoutes = map[toolID]string{
+	toolManual: "manual",
+}
 
 // 卡片分组，顺序即展示顺序。
 const (
@@ -82,6 +90,7 @@ var toolCatalog = []toolInfo{
 	{toolPort, "tools.tool.portcheck", "tools.tool.portcheck.desc", kit.IconToolPort, groupNet},
 	{toolSubnet, "tools.tool.subnet", "tools.tool.subnet.desc", kit.IconToolSubnet, groupNet},
 
+	{toolManual, "nav.manual", "tools.tool.manual.desc", kit.IconNavManual, groupOther},
 	{toolCalc, "tools.tool.calc", "tools.tool.calc.desc", kit.IconToolCalc, groupOther},
 	{toolBase, "tools.tool.baseconv", "tools.tool.baseconv.desc", kit.IconNavNet, groupOther},
 	{toolImage, "tools.tool.image", "tools.tool.image.desc", kit.IconToolImage, groupOther},

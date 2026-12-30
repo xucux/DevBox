@@ -32,6 +32,37 @@ type Config struct {
 	Update    UpdateConfig    `json:"update"`
 	Log       LogConfig       `json:"log"`
 	MCP       MCPConfig       `json:"mcp"`
+	Proxy     ProxyConfig     `json:"proxy"`
+}
+
+// 抓包代理默认值（计划 2026-12-30 §3.1 / 审阅结论 Q8）。
+const (
+	DefaultProxyPort        = 8888
+	DefaultProxyMaxRecords  = 500
+	DefaultProxyBodyLimitKB = 64
+)
+
+// ProxyConfig 是抓包代理的偏好。
+//
+// 抓包内容（请求/响应正文与头）只在内存里，不在这里、不落盘；这里只有偏好。
+// 布尔一律用「Disable*」反向表达：零值即开启，避免旧配置缺字段把默认开启的开关悄悄关掉。
+// 系统代理是否接管不在配置里：它是工具条上的临时开关（默认不接管，停止抓包必还原）。
+type ProxyConfig struct {
+	Port         int      `json:"port,omitempty"`         // 监听端口，1024–65535
+	MaxRecords   int      `json:"maxRecords,omitempty"`   // 内存里保留的最大记录数，100–5000
+	BodyLimitKB  int      `json:"bodyLimitKB,omitempty"`  // 单方向正文保留上限（KB），4–1024
+	DisableHTTPS bool     `json:"disableHttps,omitempty"` // true = CONNECT 只隧道透传，不解密
+	LANAccess    bool     `json:"lanAccess,omitempty"`    // true = 监听 0.0.0.0，允许手机等接入
+	Passthrough  []string `json:"passthrough,omitempty"`  // 不解密的域名（支持 *.example.com）
+}
+
+// WithDefaults 合法化抓包偏好；零值回落默认值，布尔字段保持调用方给的值。
+func (c ProxyConfig) WithDefaults() ProxyConfig {
+	c.Port = clampInt(c.Port, 1024, 65535, DefaultProxyPort)
+	c.MaxRecords = clampInt(c.MaxRecords, 100, 5000, DefaultProxyMaxRecords)
+	c.BodyLimitKB = clampInt(c.BodyLimitKB, 4, 1024, DefaultProxyBodyLimitKB)
+	c.Passthrough = uniqueNonEmpty(c.Passthrough, 64)
+	return c
 }
 
 // MCPConfig 是 MCP 测试台的偏好：最近连过的服务器与默认超时。
@@ -1222,6 +1253,11 @@ func Default() *Config {
 			},
 		},
 		Log: LogConfig{Level: "info"},
+		Proxy: ProxyConfig{
+			Port:        DefaultProxyPort,
+			MaxRecords:  DefaultProxyMaxRecords,
+			BodyLimitKB: DefaultProxyBodyLimitKB,
+		},
 	}
 }
 
@@ -1309,6 +1345,7 @@ func applyDefaults(cfg *Config) {
 	cfg.Backup = cfg.Backup.WithDefaults()
 	cfg.AIChat = cfg.AIChat.WithDefaults()
 	cfg.MCP = cfg.MCP.WithDefaults()
+	cfg.Proxy = cfg.Proxy.WithDefaults()
 	// 整个 translate 段缺失（旧配置文件）时连布尔开关一起取默认；
 	// 只要用户改过任意一项，就只做合法化，不翻转他关掉的开关。
 	if cfg.Translate.Hotkey == "" && cfg.Translate.Engine == "" && len(cfg.Translate.Engines) == 0 {

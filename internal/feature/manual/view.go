@@ -21,6 +21,9 @@ type Deps struct {
 	SaveConfig func() error
 	// Invalidate 请求重绘；可为 nil（测试）。
 	Invalidate func()
+	// Back 返回工具箱：速查手册已收进工具箱卡片，页内左上角给「返回工具箱」入口。
+	// 由装配层经外壳注入；为 nil 时（测试）不画该按钮。
+	Back func()
 }
 
 // row 是列表里的一行：分组标题或一条命令。
@@ -71,6 +74,12 @@ func (f *Feature) View(c ui.C) {
 
 	ui.Row(c).FillWidth().FillHeight().Children(func() {
 		ui.Column(c).Width(200).FillHeight().Pad(kit.PagePad).Gap(2).Children(func() {
+			if f.deps.Back != nil {
+				if ui.Button(c, i18n.T("manual.backToTools")).Icon(kit.IconNavTools).
+					Ghost().Small().Clicked() {
+					f.deps.Back()
+				}
+			}
 			for idx := range f.cats {
 				f.categoryRow(c, idx)
 			}

@@ -34,6 +34,9 @@ func (s *Shell) sidebar(c ui.C) {
 							PadLeft(12).PadTop(8).PadBottom(5)
 					}
 					for _, it := range sec.Items {
+						if it.Hidden {
+							continue
+						}
 						count := 0
 						if s.deps.Unread != nil {
 							count = s.deps.Unread(it.ID)

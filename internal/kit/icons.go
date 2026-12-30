@@ -138,6 +138,11 @@ var (
 		},
 		line(12, 6, 12, 20),
 	)...)
+	// IconNavProxy 抓包代理：上下两条反向箭头（请求出去、响应回来）。
+	IconNavProxy = icon(join(
+		line(4, 8, 20, 8), poly(false, 16, 4, 20, 8, 16, 12),
+		line(20, 16, 4, 16), poly(false, 8, 12, 4, 16, 8, 20),
+	)...)
 	// IconNavAIChat AI 助手：对话气泡。
 	IconNavAIChat = icon(poly(true, 4, 5, 20, 5, 20, 16, 9, 16, 5, 20, 5, 16, 4, 16)...)
 	// IconNavTranslate 翻译：左上一条横线 + A 形，右下一个小 A（Lucide languages 的手写版）。

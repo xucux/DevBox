@@ -632,3 +632,35 @@ func TestMiniPanelHotkeyDefaults(t *testing.T) {
 		t.Fatalf("非法热键未回落默认：%q", cfg3.UI.MiniPanel.Hotkey)
 	}
 }
+
+func TestProxyConfigDefaults(t *testing.T) {
+	c := ProxyConfig{}.WithDefaults()
+	if c.Port != DefaultProxyPort || c.MaxRecords != DefaultProxyMaxRecords || c.BodyLimitKB != DefaultProxyBodyLimitKB {
+		t.Fatalf("抓包默认值不对: %+v", c)
+	}
+	c = ProxyConfig{
+		Port: 80, MaxRecords: 1, BodyLimitKB: 9999,
+		Passthrough: []string{" a.com ", "", "a.com"},
+	}.WithDefaults()
+	if c.Port != 1024 || c.MaxRecords != 100 || c.BodyLimitKB != 1024 {
+		t.Fatalf("越界值未夹取: %+v", c)
+	}
+	if len(c.Passthrough) != 1 || c.Passthrough[0] != "a.com" {
+		t.Fatalf("透传域名未去空去重: %+v", c.Passthrough)
+	}
+	// 旧配置缺 proxy 段：回填默认值。
+	cfg := &Config{}
+	applyDefaults(cfg)
+	if cfg.Proxy.Port != DefaultProxyPort || cfg.Proxy.MaxRecords != DefaultProxyMaxRecords {
+		t.Fatalf("旧配置未回填抓包默认值: %+v", cfg.Proxy)
+	}
+	// 显式关闭 HTTPS 解密：不会被默认值翻回去。
+	cfg = &Config{Proxy: ProxyConfig{DisableHTTPS: true}}
+	applyDefaults(cfg)
+	if !cfg.Proxy.DisableHTTPS {
+		t.Fatal("显式 disableHttps 应保留")
+	}
+	if cfg.Proxy.Port != DefaultProxyPort {
+		t.Fatalf("端口零值应回落默认: %d", cfg.Proxy.Port)
+	}
+}

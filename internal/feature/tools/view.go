@@ -28,6 +28,9 @@ type Deps struct {
 	// 由装配层经外壳注入；任一为 nil 时（测试）卡片不提供固定菜单。
 	Pinned    func(id string) bool
 	TogglePin func(id string)
+	// OpenPage 跳转到其它页面（如入口卡片「速查手册」→ feature/manual）。
+	// 由装配层经外壳注入；为 nil 时（测试）入口卡片不响应点击。
+	OpenPage func(pageID string)
 }
 
 // Feature 是工具箱页。字段只在窗口线程读写；工具自己的状态都留在本结构里，
@@ -116,13 +119,24 @@ func (f *Feature) ToolEntries() []kit.ToolEntry {
 }
 
 // OpenTool 实现 kit.Toolbox：按稳定 ID 直达工具页；未知 ID 返回 false 且不改当前页。
+//
+// 入口型工具（工具→页面，如速查手册）不切工具箱内部状态，而是经 OpenPage 跳到目标页面；
+// 装配层没注入跳转（测试）时返回 false。
 func (f *Feature) OpenTool(id string) bool {
 	for _, t := range toolCatalog {
-		if string(t.id) == id {
-			f.active = t.id
-			f.invalidate()
+		if string(t.id) != id {
+			continue
+		}
+		if route, ok := toolRoutes[t.id]; ok {
+			if f.deps.OpenPage == nil {
+				return false
+			}
+			f.deps.OpenPage(route)
 			return true
 		}
+		f.active = t.id
+		f.invalidate()
+		return true
 	}
 	return false
 }
@@ -242,7 +256,13 @@ func (f *Feature) toolCard(c ui.C, t toolInfo) {
 		Hover(ui.Look{}.Border(theme.Primary).Background(kit.TintSurface(theme.Card, theme.Secondary, 0.4))).
 		Focus(ui.Look{}.Ring(1, theme.Ring)).Pressed(ui.Look{}.Background(theme.Secondary)).Transition()
 	if card.Clicked() {
-		f.active = t.id
+		if route, ok := toolRoutes[t.id]; ok {
+			if f.deps.OpenPage != nil {
+				f.deps.OpenPage(route)
+			}
+		} else {
+			f.active = t.id
+		}
 	}
 	// 右键卡片固定/取消固定到标题栏；装配层没注入回调（测试）时不出这一项。
 	if f.deps.Pinned != nil && f.deps.TogglePin != nil {

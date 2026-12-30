@@ -1,0 +1,760 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DevBox · 抓包代理与速查手册迁移 设计稿</title>
+<style>
+  :root, html[data-theme="dark"] {
+    --canvas: #070A12;
+    --page: #121722;
+    --card: #1D2331;
+    --card-2: #232B3D;
+    --hover: #262D3D;
+    --border: #343D50;
+    --border-soft: #2A3244;
+    --fg: #ECEEF2;
+    --muted: #8A93A0;
+    --faint: #5E6A7C;
+    --accent: #4A67F4;
+    --accent-bright: #7C90FF;
+    --accent-weak: rgba(91,118,255,.16);
+    --accent-line: rgba(91,118,255,.48);
+    --ok: #4ADE80;
+    --warn: #FBBF24;
+    --bad: #F87171;
+    --ok-weak: rgba(74,222,128,.14);
+    --warn-weak: rgba(251,191,36,.14);
+    --bad-weak: rgba(248,113,113,.14);
+    --shadow: 0 26px 64px rgba(0,0,0,.5);
+    --shadow-sm: 0 8px 22px rgba(0,0,0,.35);
+    --mono: "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
+  }
+  html[data-theme="light"] {
+    --canvas: #E5E9F6;
+    --page: #F3F5FC;
+    --card: #FBFCFE;
+    --card-2: #EDF1FA;
+    --hover: #DCE2F1;
+    --border: #C4CEE4;
+    --border-soft: #DDE3F2;
+    --fg: #14171C;
+    --muted: #5B6470;
+    --faint: #8A93A0;
+    --accent: #3B5BE0;
+    --accent-bright: #2B49D6;
+    --accent-weak: rgba(74,103,244,.12);
+    --accent-line: rgba(74,103,244,.42);
+    --ok: #15803D;
+    --warn: #B45309;
+    --bad: #DC2626;
+    --ok-weak: rgba(21,128,61,.10);
+    --warn-weak: rgba(180,83,9,.10);
+    --bad-weak: rgba(220,38,38,.10);
+    --shadow: 0 26px 64px rgba(30,44,90,.22);
+    --shadow-sm: 0 8px 22px rgba(30,44,90,.14);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--canvas); color: var(--fg);
+    font: 13px/1.55 "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+    padding: 28px 24px 72px;
+  }
+  .wrap { max-width: 1240px; margin: 0 auto; }
+  header.top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 8px; }
+  h1 { font-size: 20px; margin: 0 0 4px; letter-spacing: .2px; }
+  .sub { color: var(--muted); font-size: 12px; }
+  .theme-btn {
+    background: var(--card); color: var(--fg); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 12px; font-size: 12px; cursor: pointer;
+  }
+  .theme-btn:hover { background: var(--hover); }
+
+  .section-title { display: flex; align-items: center; gap: 10px; margin: 34px 0 12px; font-size: 14px; font-weight: 600; }
+  .section-title .num {
+    width: 22px; height: 22px; border-radius: 6px; background: var(--accent-weak);
+    color: var(--accent-bright); display: inline-flex; align-items: center; justify-content: center;
+    font: 600 12px/1 var(--mono);
+  }
+  .section-title small { font-weight: 400; color: var(--muted); font-size: 12px; }
+  .section-desc { color: var(--muted); font-size: 12px; margin: -4px 0 14px; }
+  .section-desc b { color: var(--fg); font-weight: 600; }
+
+  .note-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; margin-top: 14px; }
+  .note {
+    display: flex; gap: 10px; background: var(--card); border: 1px solid var(--border-soft);
+    border-radius: 10px; padding: 10px 12px; font-size: 12px; color: var(--muted);
+  }
+  .note b { color: var(--fg); font-weight: 600; }
+  .badge-note {
+    flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--accent);
+    color: #fff; font: 600 11px/18px var(--mono); text-align: center; margin-top: 1px;
+  }
+
+  /* ============ 模拟应用窗口 ============ */
+  .app {
+    background: var(--page); border: 1px solid var(--border-soft); border-radius: 14px;
+    overflow: hidden; box-shadow: var(--shadow);
+  }
+  .app-bar {
+    height: 32px; background: var(--card); border-bottom: 1px solid var(--border-soft);
+    display: flex; align-items: center; padding: 0 12px; color: var(--muted); font-size: 11px; gap: 8px;
+  }
+  .app-bar .logo {
+    width: 15px; height: 15px; border-radius: 4px; background: var(--accent);
+    color: #fff; font: 700 9px/15px var(--mono); text-align: center;
+  }
+  .app-bar .name { color: var(--fg); font-weight: 600; font-size: 12px; }
+  .win-ctrls { margin-left: auto; display: flex; gap: 14px; color: var(--faint); font-size: 12px; }
+  .app-body { display: flex; min-height: 0; }
+
+  /* 侧栏 */
+  .side { width: 186px; flex: none; background: var(--card); border-right: 1px solid var(--border-soft); padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; }
+  .side .group { font-size: 10px; color: var(--faint); padding: 8px 8px 4px; letter-spacing: .4px; }
+  .nav-item {
+    height: 31px; display: flex; align-items: center; gap: 9px; padding: 0 9px;
+    border-radius: 7px; color: var(--muted); font-size: 12.5px; position: relative;
+  }
+  .nav-item .ico { width: 14px; height: 14px; border: 1.4px solid currentColor; border-radius: 4px; opacity: .75; flex: none; }
+  .nav-item.active { background: var(--card-2); color: var(--fg); font-weight: 600; }
+  .nav-item.active::before { content: ""; position: absolute; left: 3px; top: 8px; width: 3px; height: 15px; border-radius: 2px; background: var(--accent-bright); }
+  .nav-item .new-pill { margin-left: auto; font: 600 9px/1 var(--mono); color: #fff; background: var(--accent); border-radius: 8px; padding: 3px 5px; }
+  .nav-item .ghost { margin-left: auto; font-size: 9px; color: var(--faint); }
+  .side .spacer { flex: 1; }
+  .side .divider { height: 1px; background: var(--border-soft); margin: 6px 2px; }
+
+  /* 主区域 */
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--page); }
+
+  /* 工具条 */
+  .toolbar {
+    display: flex; align-items: center; gap: 10px; padding: 10px 14px;
+    border-bottom: 1px solid var(--border-soft); flex-wrap: wrap;
+  }
+  .run-btn {
+    height: 30px; padding: 0 12px 0 10px; border-radius: 8px; display: inline-flex; align-items: center; gap: 7px;
+    font-size: 12px; font-weight: 600; border: 1px solid var(--border); background: var(--card); color: var(--fg);
+  }
+  .run-btn .dot { width: 8px; height: 8px; border-radius: 2px; background: var(--bad); }
+  .run-btn.idle .dot { background: var(--accent-bright); border-radius: 50%; }
+  .page-name { font-size: 14px; font-weight: 700; }
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px;
+    border-radius: 11px; font-size: 11px; color: var(--muted);
+    background: var(--card); border: 1px solid var(--border-soft);
+  }
+  .status-pill .live { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+  .status-pill.off .live { background: var(--faint); }
+  .toolbar .push { flex: 1; }
+  .tb-btn {
+    height: 28px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--border);
+    background: var(--card); color: var(--fg); font-size: 11.5px; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .tb-btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+  .tb-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); padding: 0 4px; }
+  .switch { width: 26px; height: 15px; border-radius: 8px; background: var(--border); position: relative; flex: none; }
+  .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%; background: #fff; opacity: .85; }
+  .switch.on { background: var(--accent); }
+  .switch.on::after { left: 13px; }
+  .toggle.disabled { opacity: .42; }
+
+  /* 分栏 */
+  .split { display: flex; flex: 1; min-height: 0; }
+  .listpane { width: 372px; flex: none; border-right: 1px solid var(--border-soft); display: flex; flex-direction: column; min-height: 0; }
+  .list-head { display: flex; align-items: center; gap: 18px; padding: 0 14px; height: 36px; border-bottom: 1px solid var(--border-soft); }
+  .ltab { font-size: 12.5px; color: var(--muted); height: 36px; display: inline-flex; align-items: center; position: relative; }
+  .ltab.active { color: var(--fg); font-weight: 600; }
+  .ltab.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 1px; background: var(--accent-bright); }
+  .list-head .more { margin-left: auto; color: var(--muted); font-size: 14px; letter-spacing: 1px; }
+  .filter-row { display: flex; align-items: center; gap: 8px; padding: 8px 12px 4px; }
+  .sel-pill { font-size: 10.5px; color: var(--muted); border: 1px solid var(--border-soft); border-radius: 7px; padding: 2px 8px; background: var(--card); }
+  .only-fail { margin-left: auto; font-size: 10.5px; color: var(--muted); }
+  .req-list { flex: 1; overflow: hidden; padding: 4px 6px 0; }
+  .req {
+    height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border-radius: 7px;
+    font-size: 12px; color: var(--fg); position: relative;
+  }
+  .req:hover { background: var(--hover); }
+  .req.sel { background: var(--accent-weak); box-shadow: inset 0 0 0 1px var(--accent-line); }
+  .req .idx { width: 18px; text-align: right; color: var(--faint); font: 10.5px var(--mono); flex: none; }
+  .method {
+    flex: none; font: 700 9.5px var(--mono); letter-spacing: .3px; padding: 2px 5px; border-radius: 4px; min-width: 38px; text-align: center;
+  }
+  .m-get { background: var(--accent-weak); color: var(--accent-bright); }
+  .m-post { background: var(--ok-weak); color: var(--ok); }
+  .m-put { background: var(--warn-weak); color: var(--warn); }
+  .m-del { background: var(--bad-weak); color: var(--bad); }
+  .m-oth { background: var(--hover); color: var(--muted); }
+  .req .url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .req .url b { font-weight: 600; color: var(--fg); }
+  .req .url span { color: var(--muted); }
+  .req .st { flex: none; font: 600 11px var(--mono); }
+  .st.ok { color: var(--ok); }
+  .st.blue { color: var(--accent-bright); }
+  .st.warn { color: var(--warn); }
+  .st.bad { color: var(--bad); }
+  .req .ms { flex: none; width: 44px; text-align: right; font: 10.5px var(--mono); color: var(--muted); }
+  .req.fail { box-shadow: inset 2px 0 0 var(--bad); }
+  .req .lock { font-size: 9px; color: var(--muted); flex: none; }
+  .list-foot { display: flex; align-items: center; gap: 8px; padding: 8px 10px 10px; border-top: 1px solid var(--border-soft); }
+  .search {
+    flex: 1; height: 30px; border-radius: 8px; background: var(--card); border: 1px solid var(--border-soft);
+    display: flex; align-items: center; gap: 7px; padding: 0 9px; font-size: 11.5px; color: var(--faint);
+  }
+  .search .glass { width: 10px; height: 10px; border: 1.4px solid var(--muted); border-radius: 50%; position: relative; }
+  .search .glass::after { content: ""; position: absolute; width: 5px; height: 1.4px; background: var(--muted); right: -4px; bottom: -1px; transform: rotate(45deg); }
+  .list-foot .scope { font-size: 11px; color: var(--muted); padding-right: 4px; }
+
+  /* 详情 */
+  .detail { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .sum { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--border-soft); }
+  .sum .url { font: 11.5px var(--mono); color: var(--fg); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sum .pill { flex: none; font-size: 10px; padding: 2px 7px; border-radius: 9px; border: 1px solid var(--border-soft); color: var(--muted); }
+  .sum .pill.dec { color: var(--ok); border-color: transparent; background: var(--ok-weak); }
+  .dtabs { display: flex; gap: 22px; padding: 0 16px; height: 38px; border-bottom: 1px solid var(--border-soft); }
+  .dtab { height: 38px; display: inline-flex; align-items: center; font-size: 12.5px; color: var(--muted); position: relative; }
+  .dtab.active { color: var(--fg); font-weight: 600; }
+  .dtab.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--accent-bright); border-radius: 1px; }
+  .dbody { padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
+  .block-title { font-size: 11px; font-weight: 600; color: var(--muted); letter-spacing: .3px; margin-bottom: 4px; text-transform: uppercase; }
+  .kv { border: 1px solid var(--border-soft); border-radius: 8px; overflow: hidden; background: var(--card); }
+  .kv .row { display: flex; padding: 5px 10px; border-bottom: 1px solid var(--border-soft); gap: 12px; font: 11.5px var(--mono); }
+  .kv .row:last-child { border-bottom: 0; }
+  .kv .k { width: 132px; flex: none; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .kv .v { flex: 1; min-width: 0; color: var(--fg); overflow-wrap: anywhere; }
+  .kv .v .tok { color: var(--accent-bright); }
+  .kv .v .str { color: var(--ok); }
+  .kv .v .num { color: var(--warn); }
+  .code {
+    border: 1px solid var(--border-soft); border-radius: 8px; background: var(--card);
+    padding: 9px 12px; font: 11.5px/1.65 var(--mono); white-space: pre-wrap; word-break: break-all; position: relative;
+  }
+  .code .k { color: var(--accent-bright); }
+  .code .s { color: var(--ok); }
+  .code .n { color: var(--warn); }
+  .code .p { color: var(--muted); }
+  .code .tag { position: absolute; right: 8px; top: 8px; font-size: 10px; color: var(--muted); background: var(--page); border: 1px solid var(--border-soft); border-radius: 6px; padding: 1px 6px; }
+  .hint-line { font-size: 11px; color: var(--faint); }
+  .cols-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .field { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--muted); }
+  .input { height: 30px; border: 1px solid var(--border); border-radius: 7px; background: var(--card); display: flex; align-items: center; padding: 0 9px; color: var(--fg); font-size: 12px; }
+  .textarea { min-height: 58px; border: 1px solid var(--border); border-radius: 7px; background: var(--card); padding: 6px 9px; color: var(--muted); font: 11px/1.6 var(--mono); white-space: pre-wrap; }
+  .btnrow { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn {
+    height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid transparent;
+    background: var(--accent); color: #fff; font-size: 12px; display: inline-flex;
+    align-items: center; gap: 6px; white-space: nowrap;
+  }
+  .btn.soft { background: var(--card); color: var(--fg); border-color: var(--border); }
+  .btn.ghost { background: transparent; color: var(--muted); border-color: transparent; }
+  .btn.sm { height: 26px; padding: 0 10px; font-size: 11.5px; border-radius: 7px; }
+
+  /* ============ 小画板 ============ */
+  .shots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .shot { background: var(--card); border: 1px solid var(--border-soft); border-radius: 12px; padding: 12px; }
+  .shot .cap { font-size: 11px; color: var(--muted); margin-bottom: 8px; display: flex; align-items: center; gap: 6px; }
+  .shot .cap b { color: var(--fg); font-weight: 600; }
+  .cap .tag { font: 600 9.5px var(--mono); border-radius: 6px; padding: 1px 6px; }
+  .tag.before { background: var(--bad-weak); color: var(--bad); }
+  .tag.after { background: var(--ok-weak); color: var(--ok); }
+  .mini { border: 1px solid var(--border-soft); border-radius: 9px; background: var(--page); overflow: hidden; }
+  .mini .side { width: 100%; border-right: 0; background: var(--page); }
+
+  .cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .tcard {
+    border: 1px solid var(--border-soft); border-radius: 10px; background: var(--page); padding: 10px;
+    display: flex; gap: 9px; align-items: flex-start; position: relative;
+  }
+  .tcard.hl { border-color: var(--accent-line); box-shadow: 0 0 0 2px var(--accent-weak); }
+  .tcard .ticon { width: 30px; height: 30px; border-radius: 8px; background: var(--card-2); display: flex; align-items: center; justify-content: center; flex: none; color: var(--accent-bright); font-weight: 700; font-size: 12px; }
+  .tcard .tt { font-size: 12px; font-weight: 600; }
+  .tcard .td { font-size: 10.5px; color: var(--muted); margin-top: 2px; line-height: 1.45; }
+  .tcard .pin { position: absolute; right: 8px; top: 8px; font-size: 9px; color: var(--faint); }
+
+  /* 空态 */
+  .empty-wrap { padding: 46px 20px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
+  .empty-ico { width: 52px; height: 52px; border-radius: 14px; background: var(--accent-weak); color: var(--accent-bright); display: flex; align-items: center; justify-content: center; font: 700 18px var(--mono); }
+  .empty-title { font-size: 16px; font-weight: 700; }
+  .empty-sub { font-size: 12px; color: var(--muted); max-width: 520px; }
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 12px 0 6px; width: 100%; max-width: 640px; }
+  .step { border: 1px solid var(--border-soft); background: var(--card); border-radius: 10px; padding: 10px; text-align: left; }
+  .step .sn { font: 600 10px var(--mono); color: var(--accent-bright); }
+  .step .st { font-size: 12px; font-weight: 600; margin: 3px 0 2px; }
+  .step .sd { font-size: 10.5px; color: var(--muted); line-height: 1.5; }
+
+  /* 弹窗 */
+  .modal-stage { background: var(--page); border: 1px solid var(--border-soft); border-radius: 14px; padding: 26px; display: flex; justify-content: center; }
+  .modal { width: 588px; max-width: 100%; background: var(--card); border: 1px solid var(--border); border-radius: 13px; box-shadow: var(--shadow-sm); overflow: hidden; }
+  .modal-head { padding: 13px 16px 10px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--border-soft); }
+  .modal-head .mt { font-size: 14px; font-weight: 700; }
+  .modal-head .x { margin-left: auto; color: var(--muted); font-size: 14px; }
+  .modal-body { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 12px; }
+  .modal-foot { padding: 10px 16px 14px; display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--border-soft); }
+  .sec-label { font-size: 11px; font-weight: 600; color: var(--muted); letter-spacing: .3px; }
+  .callout { display: flex; gap: 8px; background: var(--warn-weak); border-radius: 8px; padding: 8px 10px; font-size: 11px; color: var(--fg); line-height: 1.55; }
+  .callout .cico { flex: none; color: var(--warn); font-weight: 700; }
+  .qrcode-card { display: flex; gap: 14px; align-items: center; border: 1px solid var(--border-soft); border-radius: 10px; padding: 12px; background: var(--page); }
+  .qr { width: 128px; height: 128px; flex: none; background: #fff; border-radius: 8px; padding: 7px; }
+  .qr canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+  .qr-side { display: flex; flex-direction: column; gap: 5px; font-size: 11.5px; color: var(--muted); }
+  .qr-side b { color: var(--fg); font-size: 12.5px; }
+  .qr-side code, .mono { font-family: var(--mono); font-size: 11px; color: var(--accent-bright); }
+  .dot-row { display: flex; align-items: center; gap: 8px; }
+  .state-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+  .state-dot.ok { background: var(--ok); }
+  .state-dot.bad { background: var(--bad); }
+  .state-dot.idle { background: var(--faint); }
+  .krow { display: flex; align-items: center; gap: 10px; justify-content: space-between; font-size: 12px; padding: 3px 0; }
+  .krow .kl { color: var(--fg); }
+  .krow .kh { color: var(--muted); font-size: 10.5px; margin-top: 1px; }
+
+  /* 说明小图：左栏域名列表 */
+  .mini-list { border: 1px solid var(--border-soft); border-radius: 10px; background: var(--page); overflow: hidden; }
+  .host-row { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px; font-size: 12px; border-bottom: 1px solid var(--border-soft); }
+  .host-row:last-child { border-bottom: 0; }
+  .host-row.sel { background: var(--accent-weak); }
+  .host-row .h { flex: 1; font-family: var(--mono); font-size: 11.5px; }
+  .host-row .cnt { font: 10.5px var(--mono); color: var(--muted); background: var(--hover); border-radius: 8px; padding: 1px 6px; }
+  .host-row .tl { font-size: 9px; color: var(--ok); }
+  .layout-notes { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px; margin-top: 14px; }
+  .lcard { background: var(--card); border: 1px solid var(--border-soft); border-radius: 10px; padding: 11px 12px; }
+  .lcard .lt { font-size: 12px; font-weight: 600; margin-bottom: 6px; display: flex; align-items: center; gap: 6px; }
+  .lcard ul { margin: 0; padding-left: 16px; color: var(--muted); font-size: 11.5px; line-height: 1.75; }
+  .lcard li b { color: var(--fg); font-weight: 600; }
+  .foot-note { color: var(--faint); font-size: 11px; margin-top: 22px; text-align: center; }
+  @media (max-width: 1080px) {
+    .shots, .layout-notes, .note-grid { grid-template-columns: 1fr; }
+    .cards { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    .steps { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>DevBox · 抓包代理与速查手册迁移</h1>
+      <div class="sub">设计稿 · 2026-12-30 · 对应计划 <span class="mono">plan/2026-12-30-抓包代理与速查手册迁移.md</span> · 布局参考 ProxyPin，视觉沿用 DevBox（DeepSeek 配色）</div>
+    </div>
+    <button class="theme-btn" id="themeBtn" type="button">切换明暗</button>
+  </header>
+
+  <!-- ================= 01 导航与入口 ================= -->
+  <div class="section-title"><span class="num">01</span>导航与入口调整 <small>一级导航换位 · 速查手册收进工具箱</small></div>
+  <div class="section-desc">侧栏「开发」分组中，<b>速查手册</b>原来的位置换成 <b>抓包代理</b>；速查手册作为一张卡片进入工具箱，功能与数据原样保留，入口路径多一层「工具箱 → 速查手册」，页内左上提供「← 工具箱」返回。</div>
+  <div class="shots">
+    <div class="shot">
+      <div class="cap"><span class="tag before">改动前</span> 侧栏开发分组：速查手册占一级入口</div>
+      <div class="mini">
+        <div class="side">
+          <div class="group">开发</div>
+          <div class="nav-item"><span class="ico"></span>Git 与 SSH</div>
+          <div class="nav-item active"><span class="ico"></span>速查手册</div>
+          <div class="nav-item"><span class="ico"></span>AI 助手</div>
+          <div class="nav-item"><span class="ico"></span>翻译</div>
+          <div class="nav-item"><span class="ico"></span>工具箱</div>
+          <div class="nav-item"><span class="ico"></span>MCP 测试台</div>
+        </div>
+      </div>
+    </div>
+    <div class="shot">
+      <div class="cap"><span class="tag after">改动后</span> 原位置换为「抓包代理」，速查手册进工具箱</div>
+      <div class="mini">
+        <div class="side">
+          <div class="group">开发</div>
+          <div class="nav-item"><span class="ico"></span>Git 与 SSH</div>
+          <div class="nav-item active"><span class="ico"></span>抓包代理<span class="new-pill">新</span></div>
+          <div class="nav-item"><span class="ico"></span>AI 助手</div>
+          <div class="nav-item"><span class="ico"></span>翻译</div>
+          <div class="nav-item"><span class="ico"></span>工具箱<span class="ghost">含速查手册</span></div>
+          <div class="nav-item"><span class="ico"></span>MCP 测试台</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="shot" style="margin-top:14px">
+    <div class="cap"><span class="tag after">工具箱首页</span> 新增「速查手册」卡片（分组「其他」，可搜索、右键可固定到标题栏、Ctrl+K 可直达）</div>
+    <div class="cards">
+      <div class="tcard">
+        <div class="ticon">图</div>
+        <div><div class="tt">图片压缩 / 裁剪</div><div class="td">压缩、改尺寸、裁剪并导出图片</div></div>
+      </div>
+      <div class="tcard hl">
+        <div class="ticon">书</div>
+        <div><div class="tt">速查手册</div><div class="td">Linux / Windows / Docker / Git 常用命令，收藏与数据目录覆盖</div></div>
+      </div>
+      <div class="tcard">
+        <div class="ticon">C</div>
+        <div><div class="tt">Cron 表达式</div><div class="td">解析表达式并预览接下来的执行时间</div></div>
+      </div>
+      <div class="tcard">
+        <div class="ticon">.*</div>
+        <div><div class="tt">正则测试</div><div class="td">匹配、分组与替换结果预览</div></div>
+      </div>
+    </div>
+    <div class="hint-line" style="margin-top:9px">点击卡片 → 进入原速查手册页面（仍是独立 feature，ID 仍为 <span class="mono">manual</span>，收藏与 <span class="mono">manual/*.json</span> 覆盖不变）；手册页左上角出现「← 工具箱」，点击返回工具箱首页。</div>
+  </div>
+
+  <!-- ================= 02 主界面 ================= -->
+  <div class="section-title"><span class="num">02</span>抓包代理 · 主界面（运行中） <small>左：域名列表 / 全部请求 + 搜索 · 右：General / Request / Response / Cookies</small></div>
+  <div class="section-desc">工具条与 ProxyPin 对应：<b>开始/停止</b>、<b>清空</b>、<b>HTTPS 解密开关</b>、<b>系统代理开关</b>、<b>设置</b>、<b>连接设备</b>。<b>系统代理是手动开关</b>：开始抓包只启动监听、不改系统代理；打开开关才接管，关闭开关或停止抓包即还原（下图为未接管状态，开关默认关）。左右分栏可拖动（Splitter），新请求从顶部插入且不抢走当前选中项。</div>
+
+  <div class="app">
+    <div class="app-bar">
+      <span class="logo">D</span><span class="name">DevBox</span>
+      <span style="margin-left:22px">抓包代理</span>
+      <span class="win-ctrls"><span>—</span><span>▢</span><span>✕</span></span>
+    </div>
+    <div class="app-body">
+      <div class="side">
+        <div class="group">日常</div>
+        <div class="nav-item"><span class="ico"></span>笔记</div>
+        <div class="nav-item"><span class="ico"></span>便签</div>
+        <div class="nav-item"><span class="ico"></span>剪贴板</div>
+        <div class="nav-item"><span class="ico"></span>局域网聊天</div>
+        <div class="group">系统</div>
+        <div class="nav-item"><span class="ico"></span>进程与端口</div>
+        <div class="nav-item"><span class="ico"></span>端口与路由</div>
+        <div class="nav-item"><span class="ico"></span>环境变量</div>
+        <div class="nav-item"><span class="ico"></span>定时关机</div>
+        <div class="group">开发</div>
+        <div class="nav-item"><span class="ico"></span>Git 与 SSH</div>
+        <div class="nav-item active"><span class="ico"></span>抓包代理</div>
+        <div class="nav-item"><span class="ico"></span>AI 助手</div>
+        <div class="nav-item"><span class="ico"></span>翻译</div>
+        <div class="nav-item"><span class="ico"></span>工具箱</div>
+        <div class="nav-item"><span class="ico"></span>MCP 测试台</div>
+        <div class="spacer"></div>
+        <div class="nav-item"><span class="ico"></span>设置</div>
+      </div>
+
+      <div class="main">
+        <div class="toolbar">
+          <span class="run-btn"><span class="dot"></span>停止抓包</span>
+          <span class="page-name">抓包代理</span>
+          <span class="status-pill"><span class="live"></span>监听 127.0.0.1:8888</span>
+          <span class="push"></span>
+          <span class="tb-btn">清空</span>
+          <span class="toggle"><span class="switch on"></span>HTTPS</span>
+          <span class="toggle" title="手动开关：点开才接管系统代理"><span class="switch"></span>系统代理</span>
+          <span class="tb-btn ghost">设置</span>
+          <span class="tb-btn primary">连接设备</span>
+        </div>
+
+        <div class="split">
+          <!-- 左栏 -->
+          <div class="listpane">
+            <div class="list-head">
+              <span class="ltab">域名列表</span>
+              <span class="ltab active">全部请求 (12)</span>
+              <span class="more">⋮</span>
+            </div>
+            <div class="filter-row">
+              <span class="sel-pill">类型：全部 ▾</span>
+              <span class="sel-pill">状态：全部 ▾</span>
+              <span class="only-fail">仅失败</span>
+            </div>
+            <div class="req-list">
+              <div class="req fail">
+                <span class="idx">12</span><span class="method m-post">POST</span>
+                <span class="url"><b>api.example.com</b><span>/v1/login</span></span>
+                <span class="lock">🔒</span><span class="st bad">失败</span><span class="ms">—</span>
+              </div>
+              <div class="req sel">
+                <span class="idx">11</span><span class="method m-post">POST</span>
+                <span class="url"><b>api.example.com</b><span>/v1/login</span></span>
+                <span class="lock">🔒</span><span class="st ok">200</span><span class="ms">312ms</span>
+              </div>
+              <div class="req">
+                <span class="idx">10</span><span class="method m-get">GET</span>
+                <span class="url"><b>api.github.com</b><span>/users/octocat</span></span>
+                <span class="lock">🔒</span><span class="st ok">200</span><span class="ms">86ms</span>
+              </div>
+              <div class="req">
+                <span class="idx">9</span><span class="method m-get">GET</span>
+                <span class="url"><b>cdn.example.com</b><span>/static/app.js</span></span>
+                <span class="lock">🔒</span><span class="st blue">304</span><span class="ms">12ms</span>
+              </div>
+              <div class="req">
+                <span class="idx">8</span><span class="method m-get">GET</span>
+                <span class="url"><b>api.example.com</b><span>/v1/profile</span></span>
+                <span class="lock">🔒</span><span class="st ok">200</span><span class="ms">148ms</span>
+              </div>
+              <div class="req">
+                <span class="idx">7</span><span class="method m-get">GET</span>
+                <span class="url"><b>img.example.com</b><span>/avatar/64.png</span></span>
+                <span class="lock">🔒</span><span class="st ok">200</span><span class="ms">64ms</span>
+              </div>
+              <div class="req">
+                <span class="idx">6</span><span class="method m-put">PUT</span>
+                <span class="url"><b>api.example.com</b><span>/v1/settings</span></span>
+                <span class="lock">🔒</span><span class="st warn">401</span><span class="ms">97ms</span>
+              </div>
+              <div class="req">
+                <span class="idx">5</span><span class="method m-get">GET</span>
+                <span class="url"><b>httpbin.org</b><span>/get?trace=1</span></span>
+                <span class="st ok">200</span><span class="ms">230ms</span>
+              </div>
+              <div class="req">
+                <span class="idx">4</span><span class="method m-del">DELETE</span>
+                <span class="url"><b>api.example.com</b><span>/v1/session</span></span>
+                <span class="lock">🔒</span><span class="st ok">204</span><span class="ms">71ms</span>
+              </div>
+              <div class="req">
+                <span class="idx">3</span><span class="method m-oth">CONN</span>
+                <span class="url"><b>gateway.example.com</b><span>:443</span></span>
+                <span class="lock">🔒</span><span class="st blue">透传</span><span class="ms">1.8s</span>
+              </div>
+            </div>
+            <div class="list-foot">
+              <div class="search"><span class="glass"></span>搜索 URL / 方法 / 状态码</div>
+              <span class="scope">全部 ▾</span>
+            </div>
+          </div>
+
+          <!-- 右栏 -->
+          <div class="detail">
+            <div class="sum">
+              <span class="method m-post">POST</span>
+              <span class="url">https://api.example.com/v1/login</span>
+              <span class="st ok">200</span>
+              <span class="pill dec">🔒 已解密</span>
+              <span class="pill">312 ms</span>
+              <span class="pill">1.2 KB</span>
+            </div>
+            <div class="dtabs">
+              <span class="dtab">General</span>
+              <span class="dtab active">Request</span>
+              <span class="dtab">Response</span>
+              <span class="dtab">Cookies</span>
+            </div>
+            <div class="dbody">
+              <div>
+                <div class="block-title">Headers</div>
+                <div class="kv">
+                  <div class="row"><span class="k">Host</span><span class="v">api.example.com</span></div>
+                  <div class="row"><span class="k">Content-Type</span><span class="v">application/json</span></div>
+                  <div class="row"><span class="k">Authorization</span><span class="v">Bearer <span class="tok">eyJhbGciOiJIUzI1NiIs…</span></span></div>
+                  <div class="row"><span class="k">Cookie</span><span class="v">session_id=<span class="tok">a9f3c0…</span>; theme=dark</span></div>
+                  <div class="row"><span class="k">User-Agent</span><span class="v">Mozilla/5.0 (Windows NT 10.0; Win64; x64) …</span></div>
+                </div>
+              </div>
+              <div>
+                <div class="block-title">Body · application/json</div>
+                <div class="code"><span class="tag">JSON</span><span class="p">{</span>
+  <span class="k">"username"</span><span class="p">:</span> <span class="s">"octocat"</span><span class="p">,</span>
+  <span class="k">"password"</span><span class="p">:</span> <span class="s">"******"</span><span class="p">,</span>
+  <span class="k">"remember"</span><span class="p">:</span> <span class="n">true</span><span class="p">,</span>
+  <span class="k">"device"</span><span class="p">:</span> <span class="p">{</span>
+    <span class="k">"name"</span><span class="p">:</span> <span class="s">"Windows Desktop"</span><span class="p">,</span>
+    <span class="k">"appVersion"</span><span class="p">:</span> <span class="s">"1.8.12"</span>
+  <span class="p">}</span>
+<span class="p">}</span></div>
+              </div>
+              <div class="hint-line">长正文超过「正文上限」时显示「仅保留前 64 KB」标签；二进制正文只显示大小与类型；文本可一键复制。</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="layout-notes">
+    <div class="lcard">
+      <div class="lt">左栏 · 域名列表 tab（按 host 聚合）</div>
+      <div class="mini-list">
+        <div class="host-row"><span class="h">api.example.com</span><span class="tl">🔒</span><span class="cnt">6</span></div>
+        <div class="host-row sel"><span class="h">api.github.com</span><span class="tl">🔒</span><span class="cnt">3</span></div>
+        <div class="host-row"><span class="h">cdn.example.com</span><span class="tl">🔒</span><span class="cnt">2</span></div>
+        <div class="host-row"><span class="h">httpbin.org</span><span class="cnt">1</span></div>
+        <div class="host-row"><span class="h">gateway.example.com</span><span class="tl">透传</span><span class="cnt">1</span></div>
+      </div>
+      <ul style="margin-top:8px">
+        <li>点击某个 host → 自动切到「全部请求」并只显示该 host；顶部显示可关闭的筛选条。</li>
+        <li><b>全部请求</b> 按时间倒序（最新在最上面）；选中按 Flow ID 追踪，新请求插入不会改变当前选中。</li>
+      </ul>
+    </div>
+    <div class="lcard">
+      <div class="lt">详情其余 tab 的内容骨架</div>
+      <ul>
+        <li><b>General</b>：URL / Method / Status / Protocol / Remote Address / Client / Start / Duration / Size / Content-Type / 上游证书（CN · 签发者 · 到期 · 是否受系统信任）。</li>
+        <li><b>Request</b>：Query String 表、Headers 表、Body（JSON 高亮或原文；空态一行提示）。</li>
+        <li><b>Response</b>：Headers 表、Body（gzip / deflate 自动解压展示；流式 SSE 标注「流式」；截断标注）。</li>
+        <li><b>Cookies</b>：请求 Cookie（Name / Value / Domain / Path）与响应 Set-Cookie（另含 Expires / Secure / HttpOnly）。</li>
+        <li>未选中任何请求：右栏居中空态「选择左侧请求查看详情」。</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- ================= 03 空态 ================= -->
+  <div class="section-title"><span class="num">03</span>未启动空态 <small>开始前把三步说清楚</small></div>
+  <div class="app">
+    <div class="app-bar"><span class="logo">D</span><span class="name">DevBox</span><span style="margin-left:22px">抓包代理</span><span class="win-ctrls"><span>—</span><span>▢</span><span>✕</span></span></div>
+    <div class="app-body">
+      <div class="side">
+        <div class="group">开发</div>
+        <div class="nav-item"><span class="ico"></span>Git 与 SSH</div>
+        <div class="nav-item active"><span class="ico"></span>抓包代理</div>
+        <div class="nav-item"><span class="ico"></span>AI 助手</div>
+        <div class="nav-item"><span class="ico"></span>翻译</div>
+        <div class="nav-item"><span class="ico"></span>工具箱</div>
+        <div class="nav-item"><span class="ico"></span>MCP 测试台</div>
+      </div>
+      <div class="main">
+        <div class="toolbar">
+          <span class="run-btn idle"><span class="dot"></span>开始抓包</span>
+          <span class="page-name">抓包代理</span>
+          <span class="status-pill off"><span class="live"></span>未启动</span>
+          <span class="push"></span>
+          <span class="tb-btn">清空</span>
+          <span class="toggle"><span class="switch on"></span>HTTPS</span>
+          <span class="toggle disabled" title="开始抓包后可接管系统代理"><span class="switch"></span>系统代理</span>
+          <span class="tb-btn ghost">设置</span>
+          <span class="tb-btn soft">连接设备</span>
+        </div>
+        <div class="empty-wrap">
+          <div class="empty-ico">⇄</div>
+          <div class="empty-title">本地抓包代理，支持 HTTPS 解密</div>
+          <div class="empty-sub">开始后流量只在内存中保留，退出即清空。需要抓本机流量时再打开工具条的「系统代理」开关：关闭开关或停止抓包都会自动还原。抓包内容含 Cookie / Authorization 等凭据，请勿在公共网络开启局域网接入。</div>
+          <div class="steps">
+            <div class="step"><div class="sn">STEP 1</div><div class="st">安装根证书</div><div class="sd">抓 HTTPS 前先在「连接设备」里安装并信任根证书（手机扫码即可）。</div></div>
+            <div class="step"><div class="sn">STEP 2</div><div class="st">开始抓包并按需接管</div><div class="sd">开始只监听 127.0.0.1:8888（不改系统代理）；需要抓本机流量时打开工具条「系统代理」开关，手机则手动填电脑 IP。</div></div>
+            <div class="step"><div class="sn">STEP 3</div><div class="st">查看与分析</div><div class="sd">左侧选请求，右侧看 General / Request / Response / Cookies。</div></div>
+          </div>
+          <div class="btnrow">
+            <span class="btn">▶ 开始抓包</span>
+            <span class="btn soft">连接设备 / 装证书</span>
+            <span class="btn ghost">抓包设置</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 04 连接设备弹窗 ================= -->
+  <div class="section-title"><span class="num">04</span>连接设备弹窗 <small>证书安装 · 导出 · 手机扫码 · 局域网监听开关</small></div>
+  <div class="modal-stage">
+    <div class="modal">
+      <div class="modal-head"><span class="mt">连接设备</span><span class="x">✕</span></div>
+      <div class="modal-body">
+        <div class="dot-row">
+          <span class="state-dot ok"></span>
+          <div>
+            <div style="font-size:12.5px;font-weight:600">本机代理 <span class="mono">127.0.0.1:8888</span></div>
+            <div class="kh" style="font-size:10.5px;color:var(--muted)">系统代理：未接管 · 打开工具条「系统代理」开关即接管（关闭或停止抓包自动还原）</div>
+          </div>
+        </div>
+        <div class="krow">
+          <div>
+            <div class="kl">允许局域网设备连接</div>
+            <div class="kh">监听 0.0.0.0，手机等设备可通过 Wi-Fi 代理接入（同网段可见）</div>
+          </div>
+          <span class="switch"></span>
+        </div>
+        <div class="sec-label">根证书（CA）</div>
+        <div class="krow">
+          <div class="dot-row">
+            <span class="state-dot bad"></span>
+            <div>
+              <div class="kl">尚未安装到本机受信任根证书</div>
+              <div class="kh">安装时 Windows 会弹出「安全警告」确认框，点「是」即可；可随时一键移除</div>
+            </div>
+          </div>
+        </div>
+        <div class="btnrow">
+          <span class="btn sm">安装根证书到本机</span>
+          <span class="btn sm soft">导出证书…</span>
+          <span class="btn sm ghost">移除本机信任</span>
+        </div>
+        <div class="callout"><span class="cico">!</span><span>根证书只用于本机解密 HTTPS。私钥保存在 DevBox 数据目录，永远不会离开本机；不抓包时可在上面点「移除本机信任」。</span></div>
+        <div class="sec-label">手机 / 其它设备</div>
+        <div class="qrcode-card">
+          <div class="qr"><canvas id="qrCanvas" width="25" height="25"></canvas></div>
+          <div class="qr-side">
+            <b>扫码打开证书安装引导页</b>
+            <span>手机与电脑连同一个 Wi-Fi，扫码后按页面步骤把代理设为：</span>
+            <span><code>192.168.1.23 : 8888</code></span>
+            <span style="color:var(--faint);font-size:10.5px">iOS：安装描述文件后需在「设置 → 通用 → 关于本机 → 证书信任设置」里开启完全信任</span>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot"><span class="btn soft">关闭</span></div>
+    </div>
+  </div>
+
+  <!-- ================= 05 设置弹窗 ================= -->
+  <div class="section-title"><span class="num">05</span>抓包设置弹窗 <small>偏好落 config.json，不存任何抓包内容</small></div>
+  <div class="modal-stage">
+    <div class="modal">
+      <div class="modal-head"><span class="mt">抓包设置</span><span class="x">✕</span></div>
+      <div class="modal-body">
+        <div class="cols-2">
+          <div class="field"><span>监听端口</span><div class="input mono">8888</div></div>
+          <div class="field"><span>最大记录数（100–5000）</span><div class="input mono">500</div></div>
+          <div class="field"><span>正文上限 KB（4–1024，超出截断）</span><div class="input mono">64</div></div>
+          <div class="field"><span>总正文预算</span><div class="input mono">64 MB（固定，超出裁剪最旧正文）</div></div>
+        </div>
+        <div class="krow"><div class="kl">解密 HTTPS 流量</div><span class="switch on"></span></div>
+        <div class="kh" style="font-size:10.5px;color:var(--muted);margin-top:-8px">关闭后 CONNECT 只做隧道透传，不安装证书也能抓 HTTPS 的连接信息（看不到正文）</div>
+        <div class="krow"><div class="kl">允许局域网设备连接</div><span class="switch"></span></div>
+        <div class="field">
+          <span>透传域名（一行一个，支持 *.example.com；命中时不解密、不拦截）</span>
+          <div class="textarea">*.apple.com
+*.microsoft.com
+*.windowsupdate.com</div>
+        </div>
+        <div class="hint-line">端口与监听范围改动在停止并重新开始抓包后生效；其它项保存即生效。</div>
+      </div>
+      <div class="modal-foot"><span class="btn ghost">取消</span><span class="btn">保存</span></div>
+    </div>
+  </div>
+
+  <!-- ================= 06 说明 ================= -->
+  <div class="section-title"><span class="num">06</span>交互与状态说明</div>
+  <div class="note-grid">
+    <div class="note"><span class="badge-note">1</span><div><b>系统代理是手动开关</b>：开始抓包只启动监听（127.0.0.1:端口，首次顺带生成证书），不改系统代理；打开工具条「系统代理」开关才保存原值快照并接管，关闭开关即还原；停止抓包 / 正常退出自动还原并复位开关。崩溃残留：下次进入顶部出现警告条「上次抓包未正常结束」+「还原系统代理」。</div></div>
+    <div class="note"><span class="badge-note">2</span><div><b>刷新节流</b>：抓包在后台 goroutine，记录写环形缓冲（默认 500 条、64 MB 正文预算）；UI 以约 120 ms 合并刷新一次，不逐请求重绘，不占用 Post 队列。</div></div>
+    <div class="note"><span class="badge-note">3</span><div><b>HTTPS 行为</b>：CONNECT 命中「透传域名」、关闭 HTTPS 解密或握手失败 → 只显示隧道/错误行（无正文）；成功 MITM → 行带 🔒 与「已解密」标记；WebSocket 升级显示为透传摘要行。</div></div>
+    <div class="note"><span class="badge-note">4</span><div><b>清空与搜索</b>：工具条「清空」立即清空（toast 显示清空条数）；搜索框支持 URL / 方法 / 状态码子串匹配，类型过滤按 Content-Type 归类；两者与域名筛选叠加。</div></div>
+    <div class="note"><span class="badge-note">5</span><div><b>错误态</b>：端口占用 → 页内错误条 +「换端口」；证书安装失败 → 弹窗内红字原因 + 提示手动双击证书导入；上游不可达/超时 → 列表行红边「失败」，详情 General 给原因。</div></div>
+    <div class="note"><span class="badge-note">6</span><div><b>隐私</b>：抓包内容仅内存，不写日志、不进备份、不上传；默认只监听 127.0.0.1；开启局域网监听的开关旁常驻提示「同网段设备可见此代理」。</div></div>
+  </div>
+
+  <div class="foot-note">DevBox · 抓包代理设计稿 · 对应计划见 plan/2026-12-30-抓包代理与速查手册迁移.md（待评审）</div>
+</div>
+
+<script>
+  // 明暗切换
+  document.getElementById('themeBtn').addEventListener('click', function () {
+    var h = document.documentElement;
+    h.setAttribute('data-theme', h.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+  });
+
+  // 生成一个装饰性的二维码图案（非真实编码，仅示意扫码入口）
+  (function () {
+    var cv = document.getElementById('qrCanvas');
+    if (!cv) return;
+    var ctx = cv.getContext('2d');
+    var N = 25, seed = 20261230;
+    function rnd() { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; }
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, N, N);
+    ctx.fillStyle = '#111';
+    function finder(x, y) {
+      ctx.fillRect(x, y, 7, 7);
+      ctx.fillStyle = '#fff'; ctx.fillRect(x + 1, y + 1, 5, 5);
+      ctx.fillStyle = '#111'; ctx.fillRect(x + 2, y + 2, 3, 3);
+    }
+    for (var y = 0; y < N; y++) {
+      for (var x = 0; x < N; x++) {
+        var inFinder = (x < 8 && y < 8) || (x > N - 9 && y < 8) || (x < 8 && y > N - 9);
+        if (inFinder) continue;
+        if (rnd() > 0.52) ctx.fillRect(x, y, 1, 1);
+      }
+    }
+    finder(0, 0); finder(N - 7, 0); finder(0, N - 7);
+  })();
+</script>
+</body>
+</html>

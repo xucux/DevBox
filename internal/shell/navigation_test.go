@@ -89,3 +89,25 @@ func TestSmallWindowNavigation(t *testing.T) {
 		must(s.ClickLabel(toggle))
 	}
 }
+
+// 一级导航换位：抓包代理占原速查手册位置；速查手册不再出现在侧栏，
+// 但作为隐藏路由仍可 Navigate（由工具箱卡片进入）。
+func TestProxyReplacesManualInSidebar(t *testing.T) {
+	sh, driver, _ := openWith(t, func(deps *shell.Deps) {
+		deps.Views = map[string]shell.View{"proxy": fakeView{}, "manual": fakeView{}}
+	})
+	if hasHit(driver, "速查手册") {
+		t.Fatal("速查手册不应再出现在侧栏")
+	}
+	if !hasHit(driver, "抓包代理") {
+		t.Fatal("侧栏缺少抓包代理入口")
+	}
+	click(t, driver, "抓包代理")
+	if sh.Active() != "proxy" {
+		t.Fatalf("点击抓包代理后 active = %q", sh.Active())
+	}
+	sh.Navigate("manual")
+	if sh.Active() != "manual" {
+		t.Fatalf("manual 作为隐藏路由仍应可导航，active = %q", sh.Active())
+	}
+}

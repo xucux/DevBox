@@ -13,6 +13,9 @@ type Item struct {
 	Stage    string // 计划迭代号，只在未实现页面的占位文案里出现
 	// Icon 是入口图标（kit 里的手写图标集）。零值时不画图标。
 	Icon gfx.Icon
+	// Hidden 为真时不在侧栏出现，但仍是合法路由：Navigate/current/视图分发照旧
+	// （速查手册已收进工具箱，从工具箱卡片进入，页内返回工具箱）。
+	Hidden bool
 }
 
 // Section 是导航分组。
@@ -44,11 +47,13 @@ var sections = []Section{
 		TitleKey: "nav.section.dev",
 		Items: []Item{
 			{ID: "git", TitleKey: "nav.git", Stage: "P4", Icon: kit.IconNavGit},
-			{ID: "manual", TitleKey: "nav.manual", Stage: "P5", Icon: kit.IconNavManual},
+			{ID: "proxy", TitleKey: "nav.proxy", Stage: "P14", Icon: kit.IconNavProxy},
 			{ID: "aichat", TitleKey: "nav.aichat", Stage: "P6", Icon: kit.IconNavAIChat},
 			{ID: "translate", TitleKey: "nav.translate", Stage: "P13", Icon: kit.IconNavTranslate},
 			{ID: "tools", TitleKey: "nav.tools", Stage: "P7", Icon: kit.IconNavTools},
 			{ID: "mcp", TitleKey: "nav.mcp", Stage: "P12", Icon: kit.IconNavMCP},
+			// 速查手册已收进工具箱（卡片 → 手册页），侧栏不再占位，但保留路由。
+			{ID: "manual", TitleKey: "nav.manual", Stage: "P5", Icon: kit.IconNavManual, Hidden: true},
 		},
 	},
 	{
