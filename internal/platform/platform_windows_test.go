@@ -4,6 +4,8 @@ package platform
 
 import (
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -85,5 +87,42 @@ func TestListRoutesHasDefault(t *testing.T) {
 func TestFileLocksOnMissingPath(t *testing.T) {
 	if _, err := FileLocks(`C:\definitely-not-a-real-path-devbox`); err == nil {
 		t.Fatal("不存在的路径应当报错，而不是当成「未占用」")
+	}
+}
+
+// TestDirTargetsSkipsDirsAndJunctions 验证目录查询只注册普通文件。
+//
+// 一旦把子目录或重解析点交给 Restart Manager，RmGetList 会对整批返回
+// ERROR_ACCESS_DENIED(5)，界面就会误报「权限不足」——fixdoc/2026-12-30-目录占用查询误报权限不足.md。
+func TestDirTargetsSkipsDirsAndJunctions(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "dir")
+	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "a.txt")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sub", "b.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	junction := filepath.Join(dir, "link")
+	// junction（mklink /J）不需要管理员权限；建不出来就不验证这一项。
+	if err := exec.Command("cmd", "/c", "mklink", "/J", junction, filepath.Join(dir, "sub")).Run(); err == nil {
+		t.Cleanup(func() { _ = os.Remove(junction) })
+	}
+
+	got := dirTargets(dir)
+	if len(got) != 1 || got[0] != file {
+		t.Fatalf("目录应只返回普通文件 %q，实际得到 %v", file, got)
+	}
+
+	users, err := FileLocks(dir)
+	if err != nil {
+		t.Fatalf("查询含子目录的目录不应失败: %v", err)
+	}
+	if len(users) != 0 {
+		t.Fatalf("临时目录不应有占用者，得到 %v", users)
 	}
 }

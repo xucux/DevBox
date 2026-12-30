@@ -310,15 +310,20 @@ func Boot(o Options) error {
 	defer mcpFeature.Close()
 
 	// 进程页：列表 + 文件占用。文件占用接收剪贴板「带入」的路径（AGENTS §6）。
-	processFeature := process.New(process.Deps{
-		I18n:       i18n,
-		Invalidate: func() { invalidator.Invalidate() },
-		// 权限不足时页面直接给「以管理员身份重启」按钮。
-		RelaunchElevated: func() {
+	// 权限不足时页面直接给「以管理员身份重启」按钮；但已在管理员身份下（或平台不支持）
+	// 就不给了——提权副本点了也还是同一个身份，只会白重启一次。
+	var relaunchProcessElevated func()
+	if o.Caps.ElevatedLaunch && !elevate.Running() {
+		relaunchProcessElevated = func() {
 			if requestElevate != nil {
 				requestElevate()
 			}
-		},
+		}
+	}
+	processFeature := process.New(process.Deps{
+		I18n:             i18n,
+		Invalidate:       func() { invalidator.Invalidate() },
+		RelaunchElevated: relaunchProcessElevated,
 	})
 	views["process"] = processFeature
 	handoff.RegisterNamed("process", processFeature, "process.tab.fileLock")

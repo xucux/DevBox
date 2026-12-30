@@ -40,3 +40,4 @@
 | 2026-12-23 | [镜像地址下拉与 ghfast.top 下线](./2026-12-23-镜像地址下拉与ghfast下线.md) | internal/shell 更新设置镜像地址预设下拉与自定义输入、internal/core 默认镜像迁移 |
 | 2026-12-30 | [打开链接偶发主程序退出](./2026-12-30-打开链接偶发主程序退出.md) | internal/feature/lanchat 链接确认框改后台线程调用 `app.OpenURL` |
 | 2026-12-30 | [接收文件报发送方本机路径不存在](./2026-12-30-接收文件报发送方路径不存在.md) | internal/feature/lanchat 易失路径发送前复制、源缺失改稳定原因码与本地化提示 |
+| 2026-12-30 | [文件占用查询目录误报权限不足](./2026-12-30-文件占用查询目录误报权限不足.md) | internal/platform/filelock_windows.go 目录查询只注册普通文件；internal/app/boot.go 已提权时不再注入进程页提权入口 |

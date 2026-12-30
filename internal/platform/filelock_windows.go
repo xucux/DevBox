@@ -73,10 +73,11 @@ type rmProcessInfo struct {
 
 // fileLocks 列出占用 path 的进程。
 //
-// path 可以是文件或目录。**Restart Manager 不接受直接注册目录**
-// （RmGetList 返回 ERROR_ACCESS_DENIED 5），所以目录改成注册它的直接子项
-// （最多 maxDirEntries 项）。这样「删不掉这个文件夹，是谁占着」这个主场景可用，
-// 但不会递归到很深的层级——递归注册上千个路径会让查询卡住好几秒。
+// path 可以是文件或目录。**Restart Manager 注册目录本身或重解析点（junction/符号链接）
+// 会让 RmGetList 对整批资源返回 ERROR_ACCESS_DENIED(5)，与权限无关、提权也没用**
+// （fixdoc/2026-12-30-目录占用查询误报权限不足.md），所以目录改成只注册里面的普通文件
+// （最多 maxDirEntries 项，不递归子目录）。这样「删不掉这个文件夹，是谁占着」
+// 这个主场景可用，又不会因为层级太深把查询拖到卡住。
 func fileLocks(path string) ([]FileUser, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -175,13 +176,16 @@ func fileLocks(path string) ([]FileUser, error) {
 	return out, nil
 }
 
-// maxDirEntries 是目录查询最多注册的子项数。
+// maxDirEntries 是目录查询最多注册的文件数。
 //
 // 上限来自实测：注册 200 项大约 30~80ms，再多会让界面明显卡顿，
 // 而绝大多数「文件夹删不掉」的现场都是被目录里某个文件挡住的。
 const maxDirEntries = 200
 
-// dirTargets 返回目录的直接子项（目录 + 文件），按名字排序保证结果稳定。
+// dirTargets 返回目录里可以直接注册给 Restart Manager 的普通文件（直接子项，按名字排序）。
+//
+// 目录本身、子目录与重解析点都必须跳过：一旦批次里混进其中任何一个，RmGetList 会把
+// 整批查询都判成 ERROR_ACCESS_DENIED(5)，界面就会误报「权限不足」并给出没用的提权按钮。
 func dirTargets(dir string) []string {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -189,12 +193,31 @@ func dirTargets(dir string) []string {
 	}
 	out := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		out = append(out, filepath.Join(dir, entry.Name()))
+		full := filepath.Join(dir, entry.Name())
+		if !isPlainFile(full) {
+			continue
+		}
+		out = append(out, full)
 		if len(out) == maxDirEntries {
 			break
 		}
 	}
 	return out
+}
+
+// isPlainFile 报告 path 是否为普通文件（不是目录，也不是符号链接/junction 这类重解析点）。
+func isPlainFile(path string) bool {
+	// 用 GetFileAttributes 而不是 os.Lstat：junction 在 Go 的 Lstat 里不算 ModeSymlink，
+	// 只有 FILE_ATTRIBUTE_REPARSE_POINT 位才靠得住。
+	ptr, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return false
+	}
+	attrs, err := windows.GetFileAttributes(ptr)
+	if err != nil {
+		return false
+	}
+	return attrs&(windows.FILE_ATTRIBUTE_DIRECTORY|windows.FILE_ATTRIBUTE_REPARSE_POINT) == 0
 }
 
 // processPath 按 PID 取完整路径，取不到返回空串。
