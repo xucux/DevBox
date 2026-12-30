@@ -1,11 +1,13 @@
 name: ci
 
-# 三平台门禁：Windows / Linux / macOS 各编译一遍并跑测试。不产物、不发版。
+# 门禁：Windows / Linux 编译 + 单测 + vet。不产物、不发版。
+# macOS 门禁由 release.yml 的 build-darwin 承担（同 macos-15 runner 真编真测），
+# gate 不再排 macos-15，避免托管 macOS runner 排队拖慢整个发版。
 #
 # 🔴 触发策略：**只有推送 v* tag 才跑任何 workflow**。
 # 本文件不挂 push / pull_request 事件，唯一的自动入口是 release.yml 的 gate job
 # （`uses: ./.github/workflows/ci.yml` → workflow_call），所以门禁跟着发版一起跑，
-# 平时提交、推分支都不烧 runner 分钟（一次三平台矩阵 ≈10 分钟）。
+# 平时提交、推分支都不烧 runner 分钟（一次双平台矩阵 ≈10 分钟）。
 # 想恢复 PR 上的检查，把下面注释掉的 `pull_request:` 放开即可；分支推送不建议再打开
 # （2026-12-09 就是因为 `push.branches: [main]` 让推分支也触发了一套构建）。
 on:
@@ -54,9 +56,8 @@ jobs:
             test_flags: -ldflags=-linkmode=external
           - os: ubuntu-latest
             test_flags: ""
-          # macos-14 已于 2026-11-02 退役，只能用 15 及以上
-          - os: macos-15
-            test_flags: ""
+          # macOS 门禁由 release.yml 的 build-darwin 承担（同一 macos-15 runner 真编真测），
+          # gate 不再重复排 macOS runner：托管 macos-15 常排队十几分钟，拖慢整个发版。
     steps:
       - uses: actions/checkout@v4
 
