@@ -186,6 +186,14 @@ type Feature struct {
 	mentionCache map[string]*mentionMatcher
 	// mentionPicked 记录面板选过的人（昵称 → NodeID）：同名成员只有它分辨得出来。
 	mentionPicked map[string]string
+	// mentionIndex 是方向键选中的候选下标（0 起）；mentionQueryKey 是上次的「会话 + 查询串」，
+	// 键位一变就把下标收回第一行，避免过滤后选中项停留在一个不相干的人身上。
+	mentionIndex    int
+	mentionQueryKey string
+	// composerKeys 是输入框按键的接管点：Viva v0.6.12 的 TextArea 没有 OnKey，
+	// 用同名作用域下的 Control 把行导航键（↑↓/Home/End/PageUp/PageDown）接出来，
+	// 才能在不丢光标移动的前提下让 ↑↓ 选 @ 候选。见 composer() / composerKey。
+	composerKeys ui.Handlers
 	// pending 是粘贴进来、等用户点「发送」的附件；切换会话时清空。
 	pending []pendingAttachment
 
@@ -400,6 +408,7 @@ func New(d Deps) *Feature {
 	}
 	f.lanShare.Store(d.LANShare)
 	f.soundName.Store(AlertSoundDidi)
+	f.composerKeys.Key = f.composerKey
 	return f
 }
 
@@ -1088,7 +1097,17 @@ func (f *Feature) composer(c ui.C) {
 		// 同一份编辑器文本，只有跨帧比对才能看出「这一帧多出来的换行」。
 		// 候选框开着时它是「选人」，关着才是「发送」——顺序反了就会「选个人把消息发出去」。
 		before := f.inputSeen
-		area := ui.TextArea(c, &f.input, i18n.T("lanchat.chat.input"), i18n.T("lanchat.chat.placeholder")).
+		// Viva v0.6.12 的 TextArea（kindTextarea）还不接受 Box.OnKey（v0.7.2 才放开）：
+		// 声明一个 0×0、不进 Tab 的 Control，把输入框的字段 ID 放进它的 parts 作用域，
+		// 行导航键就会先送到 composerKey，再转发给 Field.Key 照常移动光标。
+		ctrlLabel := i18n.T("lanchat.chat.input")
+		ui.Control(c.Key("lanchat.composer.keys"), ctrlLabel, &f.composerKeys).
+			Absolute().Left(0).Top(0).Size(0, 0).
+			HitWith(f.composerKeys.Parts().At(0), ctrlLabel, gfx.HitOptions{
+				Role: gfx.RoleGroup, SkipTab: true, SkipFocus: true,
+			})
+		area := ui.TextArea(c, &f.input, ctrlLabel, i18n.T("lanchat.chat.placeholder"),
+			ui.WithID(f.composerKeys.Parts().At(1))).
 			FillWidth().Height(height).FontSize(14).PadX(4).PadY(5).OnPaste(f.handlePaste).
 			Background(theme.Card).Border(0, theme.Card).Radius(0).Shadow(gfx.ShadowNone)
 		// 引用菜单在本帧的消息列表里处理完，composer 随后声明：这里补一次焦点请求，
@@ -2784,6 +2803,9 @@ func shortenLink(text string) string {
 	return string(runes[:keepHead]) + "…" + string(runes[len(runes)-keepTail:])
 }
 
+// openExternalURL 是打开外部链接的实现；测试替换它，避免真的拉起浏览器。
+var openExternalURL = app.OpenURL
+
 // askOpenLink 打开「是否在浏览器打开」确认框。
 func (f *Feature) askOpenLink(text string) {
 	url := linkURL(strings.TrimSpace(text))
@@ -2824,9 +2846,17 @@ func (f *Feature) linkConfirmDialog(c ui.C) {
 			if ui.Button(c, i18n.T("lanchat.link.open")).Clicked() {
 				target := f.linkURL
 				f.linkOpen = false
-				if err := app.OpenURL(target); err != nil {
-					f.toastError(i18n.Tf("lanchat.link.failed", "err", err.Error()))
-				}
+				// 打开浏览器走后台线程：Windows 的 ShellExecuteW 同步跑在窗口线程（还是绘制帧里）
+				// 会泵消息，浏览器冷启动或壳扩展慢时会重入窗口过程，偶发触发框架的窗口失败路径
+				// 让主程序退出；同时也会把界面卡住直到浏览器起来。
+				go func() {
+					if err := openExternalURL(target); err != nil {
+						f.post(func() {
+							f.toastError(f.deps.I18n.Tf("lanchat.link.failed", "err", err.Error()))
+							f.invalidate()
+						})
+					}
+				}()
 				f.invalidate()
 			}
 		})

@@ -1669,6 +1669,8 @@
   "lanchat.file.unavailable": "Peer is offline; cannot receive the file",
   "lanchat.file.doneNotice": "File saved to {path}",
   "lanchat.file.hashMismatch": "File checksum mismatch; please retry",
+  "lanchat.file.sourceUnavailable": "The sender's file is no longer in its original location (it may have been moved or deleted), so the transfer cannot continue",
+  "lanchat.file.sourceMissing": "The file is no longer in its original location. Pick it again to send",
   "lanchat.file.tooLarge": "File exceeds the 4GB limit",
   "lanchat.files.entry": "Chat files",
   "lanchat.files.title": "Chat files",

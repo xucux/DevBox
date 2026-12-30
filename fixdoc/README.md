@@ -38,3 +38,5 @@
 | 2026-12-18 | [运行期内存占用偏大](./2026-12-18-运行期内存占用偏大.md) | internal/feature/lanchat 图片/缩略图/GIF 位图缓存加 LRU 与字节预算、Messages/Files 改游标倒序扫描；cmd/devbox 设 GOMEMLIMIT=300MB |
 | 2026-12-18 | [机器人失败气泡覆盖用例在 CI 假失败](./2026-12-18-机器人失败气泡覆盖用例CI假失败.md) | internal/feature/lanchat 测试：失败→再触发用例改挂起第二次生成消除瞬态竞态；botE2EFeature 用序列化 Post 模拟窗口线程消除数据竞争 |
 | 2026-12-23 | [镜像地址下拉与 ghfast.top 下线](./2026-12-23-镜像地址下拉与ghfast下线.md) | internal/shell 更新设置镜像地址预设下拉与自定义输入、internal/core 默认镜像迁移 |
+| 2026-12-30 | [打开链接偶发主程序退出](./2026-12-30-打开链接偶发主程序退出.md) | internal/feature/lanchat 链接确认框改后台线程调用 `app.OpenURL` |
+| 2026-12-30 | [接收文件报发送方本机路径不存在](./2026-12-30-接收文件报发送方路径不存在.md) | internal/feature/lanchat 易失路径发送前复制、源缺失改稳定原因码与本地化提示 |

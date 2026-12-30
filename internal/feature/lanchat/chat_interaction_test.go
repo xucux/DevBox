@@ -435,3 +435,40 @@ func TestGroupAvatarClickReopensHiddenDirect(t *testing.T) {
 		t.Fatal("重新进入后隐藏的直聊会话没有回到最近会话列表")
 	}
 }
+
+// 点「打开浏览器」后，OpenURL 应在后台线程被调用，不能卡在窗口线程同步跑。
+func TestChatLinkOpenBrowserRunsAsync(t *testing.T) {
+	feature, session := openChatPage(t, "文档在 https://vivaui.dev/x 这里")
+	if !session.HasText("文档在") {
+		t.Skip("无头渲染没有产出文字，链接点击无从验证")
+	}
+	linkLabel := feature.deps.I18n.Tf("lanchat.link.hint", "url", "https://vivaui.dev/x")
+	if err := session.ClickLabel(linkLabel); err != nil {
+		t.Fatalf("点击链接: %v", err)
+	}
+	if !feature.linkOpen {
+		t.Fatal("点链接应先弹确认框")
+	}
+
+	prev := openExternalURL
+	t.Cleanup(func() { openExternalURL = prev })
+	opened := make(chan string, 1)
+	openExternalURL = func(target string) error {
+		opened <- target
+		return nil
+	}
+	if err := session.ClickLabel(feature.deps.I18n.T("lanchat.link.open")); err != nil {
+		t.Fatalf("点击打开浏览器: %v", err)
+	}
+	select {
+	case got := <-opened:
+		if got != "https://vivaui.dev/x" {
+			t.Fatalf("打开地址 = %q，want https://vivaui.dev/x", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("点击打开浏览器后没有调用 OpenURL")
+	}
+	if feature.linkOpen {
+		t.Fatal("点击后确认框应关闭")
+	}
+}

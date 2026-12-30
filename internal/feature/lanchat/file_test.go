@@ -454,3 +454,126 @@ func TestDefaultImageAutoAccept(t *testing.T) {
 		t.Fatal("老配置不能默认成「图片也要手动接收」")
 	}
 }
+
+// 临时目录（如微信 RWTemp / 系统 Temp）里的文件要先拷进 DevBox 自己的 tmp 再发送，
+// 否则宿主清理原路径后，对方点接收只能拿到「找不到路径」的失败。
+func TestPrepareOutgoingFileCopiesVolatileSource(t *testing.T) {
+	dir := t.TempDir() // 位于系统临时目录下，属于易失路径
+	sourcePath := filepath.Join(dir, "clip.mp4")
+	content := []byte("fake-video-bytes")
+	if err := os.WriteFile(sourcePath, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tmpDir := filepath.Join(dir, "owntmp")
+	prepared, err := prepareOutgoingFile(sourcePath, tmpDir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prepared.Path == sourcePath {
+		t.Fatal("临时目录里的源文件应被复制到 DevBox 自己的 tmp")
+	}
+	if !prepared.Temp {
+		t.Fatal("复制出来的发送副本应标记 Temp")
+	}
+	if prepared.Name != "clip.mp4" {
+		t.Fatalf("显示名 = %q, want clip.mp4", prepared.Name)
+	}
+	if got, err := os.ReadFile(prepared.Path); err != nil || !bytes.Equal(got, content) {
+		t.Fatalf("副本内容不一致: err=%v len=%d", err, len(got))
+	}
+	// 模拟宿主清理原文件：发送副本依然可读。
+	if err := os.Remove(sourcePath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(prepared.Path); err != nil {
+		t.Fatalf("原文件删除后发送副本也应保留: %v", err)
+	}
+}
+
+// DevBox 自己 tmp 里的文件（粘贴/涂鸦/H5 上传）不再重复复制。
+func TestPrepareOutgoingFileKeepsOwnTemp(t *testing.T) {
+	dir := t.TempDir()
+	tmpDir := filepath.Join(dir, "owntmp")
+	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sourcePath := filepath.Join(tmpDir, "already.bin")
+	if err := os.WriteFile(sourcePath, []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := prepareOutgoingFile(sourcePath, tmpDir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prepared.Path != sourcePath || prepared.Temp {
+		t.Fatalf("已在自有 tmp 的文件不该再复制: path=%q temp=%v", prepared.Path, prepared.Temp)
+	}
+}
+
+func TestIsVolatileSourcePath(t *testing.T) {
+	own := filepath.Join(t.TempDir(), "owntmp")
+	wechat := filepath.Join(string(filepath.Separator), "Users", "someone", "Documents", "xwechat_files", "temp", "RWTemp", "a.mp4")
+	if !isVolatileSourcePath(wechat, own) {
+		t.Fatal("微信 RWTemp 路径应判为易失路径")
+	}
+	if isVolatileSourcePath(filepath.Join(own, "a.mp4"), own) {
+		t.Fatal("DevBox 自己的 tmp 不算易失路径")
+	}
+	normal := filepath.Join(string(filepath.Separator), "data", "movies", "a.mp4")
+	if isVolatileSourcePath(normal, own) {
+		t.Fatal("普通目录不该判为易失路径")
+	}
+}
+
+// 发送方源文件丢失时，接收方拿到的应是本地化原因，而不是带发送方本机路径的 open 错误。
+func TestFileSourceUnavailableReasonIsLocalized(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := New(Deps{I18n: i18n})
+	text, _, ok := f.fileTransferToast(FileStateFailed, fileCancelSourceUnavailable)
+	if !ok {
+		t.Fatal("source-unavailable 应产出 toast")
+	}
+	if text != i18n.T("lanchat.file.sourceUnavailable") {
+		t.Fatalf("toast = %q, want 本地化文案 %q", text, i18n.T("lanchat.file.sourceUnavailable"))
+	}
+}
+
+// 发送方接受接收请求时源文件已不存在：自己的消息标成失败，不把原始路径当原因发出去。
+func TestHandleFileAcceptMissingSourceMarksFailed(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	db, err := corestore.Open(filepath.Join(root, "lanchat.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	f := New(Deps{I18n: i18n, Paths: core.Paths{Root: root}, DB: db})
+	f.ident = Identity{NodeID: "self-node"}
+	f.chat = NewChatStore(db, "self-node")
+	msg := Message{
+		ID: "file-1", ConvID: DirectConvID("self-node", "peer-node"),
+		From: "self-node", Kind: MsgKindFile, TS: time.Now(), State: MsgStateSent,
+		File: &FileMeta{
+			Name: "clip.mp4", Size: 10, State: FileStateDone,
+			LocalPath: filepath.Join(root, "missing.mp4"),
+		},
+	}
+	if _, err := f.chat.SaveMessage(msg, false); err != nil {
+		t.Fatal(err)
+	}
+	f.HandleFileAccept("peer-node", msg.ID, 0)
+
+	stored, ok, err := f.chat.MessageByID(msg.ID)
+	if err != nil || !ok {
+		t.Fatalf("MessageByID err=%v ok=%v", err, ok)
+	}
+	if stored.File == nil || stored.File.State != FileStateFailed {
+		t.Fatalf("源文件丢失后消息状态应标为失败: %+v", stored.File)
+	}
+}

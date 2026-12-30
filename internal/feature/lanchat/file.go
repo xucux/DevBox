@@ -18,6 +18,11 @@ import (
 
 const fileChunkSize = 64 << 10
 
+// fileCancelSourceUnavailable 是发送方源文件丢失时发给接收方的取消原因码。
+// 走固定码而不是 os.Open 的原始错误：原始错误带着发送方本机的完整路径（例如
+// 微信 RWTemp 目录），既泄漏隐私又对接收方毫无意义；由接收方按文案表翻译。
+const fileCancelSourceUnavailable = "source-unavailable"
+
 // 一次最多同时选择 10 个文件/图片发送。
 const maxChatPickFiles = 10
 
@@ -499,8 +504,10 @@ func (f *Feature) HandleFileAccept(fromNode, msgID string, offset int64) {
 	file, openErr := os.Open(msg.File.LocalPath)
 	if openErr != nil {
 		if engine := f.currentEngine(); engine != nil {
-			engine.SendFileCancel(fromNode, msgID, openErr.Error())
+			engine.SendFileCancel(fromNode, msgID, fileCancelSourceUnavailable)
 		}
+		// 发送方也要看到原因并把自己的消息标成失败，否则气泡永远停在「等待接收」。
+		f.markFileState(msgID, FileStateFailed, f.deps.I18n.T("lanchat.file.sourceMissing"))
 		return
 	}
 	if offset < 0 || (msg.File.Size > 0 && offset > msg.File.Size) {
@@ -553,8 +560,8 @@ func (f *Feature) streamFile(nodeID string, msg Message, file *os.File, offset i
 			return
 		}
 		if readErr != nil {
-			engine.SendFileCancel(nodeID, msg.ID, readErr.Error())
-			f.markFileState(msg.ID, FileStateFailed, "")
+			engine.SendFileCancel(nodeID, msg.ID, fileCancelSourceUnavailable)
+			f.markFileState(msg.ID, FileStateFailed, f.deps.I18n.T("lanchat.file.sourceMissing"))
 			return
 		}
 	}
@@ -813,6 +820,8 @@ func (f *Feature) fileTransferToast(state, reason string) (string, ui.ToastKind,
 		return f.deps.I18n.T("lanchat.file.peerCanceled"), ui.ToastWarning, true
 	case "rejected":
 		return f.deps.I18n.T("lanchat.file.peerRejected"), ui.ToastWarning, true
+	case fileCancelSourceUnavailable:
+		return f.deps.I18n.T("lanchat.file.sourceUnavailable"), ui.ToastError, true
 	case "":
 		if state == FileStateFailed {
 			return f.deps.I18n.T("lanchat.file.failed"), ui.ToastError, true

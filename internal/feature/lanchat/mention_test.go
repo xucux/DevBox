@@ -5,6 +5,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/vivaui/viva/gfx"
+
 	"github.com/xucux/devbox/internal/kit"
 )
 
@@ -446,5 +448,105 @@ func TestMentionInsertsNickNotAlias(t *testing.T) {
 		if rows := rankMentionCandidates(candidates, q); len(rows) != 1 {
 			t.Fatalf("search %q = %+v", q, rows)
 		}
+	}
+}
+
+// @ 候选浮层开着时，方向键 ↑↓ 在候选之间循环移动选中项且不移动光标；Enter 插入选中的那一位。
+func TestMentionArrowKeysSelectCandidate(t *testing.T) {
+	f, session := openGroupChatPage(t)
+	inputLabel := f.deps.I18n.T("lanchat.chat.input")
+	if err := session.ClickLabel(inputLabel); err != nil {
+		t.Skipf("找不到输入框: %v", err)
+	}
+	if err := session.Type("hi @"); err != nil {
+		t.Fatalf("输入 @: %v", err)
+	}
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if !f.mentionOpen || len(f.mentionRows) < 2 {
+		t.Fatalf("候选浮层未打开或候选不足: open=%v rows=%d", f.mentionOpen, len(f.mentionRows))
+	}
+	if f.mentionIndex != 0 {
+		t.Fatalf("刚打开时选中下标 = %d, want 0", f.mentionIndex)
+	}
+	caret := f.input.GetEditor().Caret()
+
+	// ↓ 选中第二行，光标不应跟着移动（否则就把方向键「吃掉」变成普通行移动了）。
+	if err := session.Driver().Key(gfx.KeyDown, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if f.mentionIndex != 1 {
+		t.Fatalf("按 ↓ 后选中下标 = %d, want 1", f.mentionIndex)
+	}
+	if got := f.input.GetEditor().Caret(); got != caret {
+		t.Fatalf("按 ↓ 选人时光标被移动了: %d -> %d", caret, got)
+	}
+
+	// ↑ 回到第一行。
+	if err := session.Driver().Key(gfx.KeyUp, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if f.mentionIndex != 0 {
+		t.Fatalf("按 ↑ 后选中下标 = %d, want 0", f.mentionIndex)
+	}
+
+	// ↑ 从第一行循环到最后一行，再按 Enter 应插入这最后一位。
+	if err := session.Driver().Key(gfx.KeyUp, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	last := len(f.mentionRows) - 1
+	if f.mentionIndex != last {
+		t.Fatalf("第一行按 ↑ 应循环到最后一行: index=%d, want %d", f.mentionIndex, last)
+	}
+	want := "hi @" + f.mentionRows[last].insertName() + " "
+	if err := session.Driver().Key(gfx.KeyEnter, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.inputText(); got != want {
+		t.Fatalf("Enter 后正文 = %q, want %q", got, want)
+	}
+	if f.mentionOpen {
+		t.Fatal("选完人浮层应关闭")
+	}
+}
+
+// 候选浮层没开时，↑↓ 仍然是输入框自己的行移动，不能被按键接管改坏。
+func TestComposerArrowMovesCaretWithoutMention(t *testing.T) {
+	f, session := openGroupChatPage(t)
+	if err := session.ClickLabel(f.deps.I18n.T("lanchat.chat.input")); err != nil {
+		t.Skipf("找不到输入框: %v", err)
+	}
+	if err := session.Type("aaa\nbbb"); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	ed := f.input.GetEditor()
+	if ed == nil {
+		t.Fatal("输入框没有编辑器")
+	}
+	end := ed.Caret()
+	if err := session.Driver().Key(gfx.KeyUp, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if moved := ed.Caret(); moved == end || moved > end {
+		t.Fatalf("没有候选浮层时按 ↑ 应把光标移到上一行: %d -> %d", end, moved)
 	}
 }

@@ -227,8 +227,10 @@ func TestPrepareGIFPreservesAnimation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if prepared.Path != path || prepared.Temp {
-		t.Fatalf("GIF should keep original path: %+v", prepared)
+	// 源文件在系统临时目录（t.TempDir）里，会先被原样复制到 DevBox 自有 tmp 再发送，
+	// 所以 Path 不要求等于原路径；关键是字节没被重编码（下面的 Size/SHA256 与原始 GIF 一致）。
+	if prepared.Path == "" {
+		t.Fatalf("GIF has no send path: %+v", prepared)
 	}
 	if prepared.Name != "anim.gif" || prepared.MIME != "image/gif" {
 		t.Fatalf("name/mime = %q / %q", prepared.Name, prepared.MIME)

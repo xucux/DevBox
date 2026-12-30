@@ -27,6 +27,8 @@ DevBox（开发盒子）：Windows / Linux 桌面端开发者工具箱，单进�
    `yyyy-MM-dd-需求迭代名称.md`（例：`2026-12-05-P0工程骨架与平台能力验证.md`），
    写清「现状 → 目标 → 数据模型 → 前后端/模块设计 → 分期 → 验收 → 风险 → 待确认项」。
    计划文档里的**待确认项必须给推荐方案**，不要只抛问题。
+   界面相关的迭代如果出了设计稿，放在 `plan/design/` 下（见 §3），并在计划文档里用相对路径
+   （`design/yyyy-MM-dd-设计名称.miora`）引用。
 2. **每个 bug 留档**：修完必须写 `fixdoc/yyyy-MM-dd-简短标题.md`（现象 / 复现 / 根因 / 方案 / 验证 / 影响面），
    并在 `fixdoc/README.md` 索引表加一行。**没有留档的修复视为未完成。**
 3. **文档与代码同批提交**：改了行为就改对应计划文档/手册 JSON，别让文档过期。
@@ -51,6 +53,7 @@ DevBox/
 │   └── feature/                # 每个功能一个子包，见 §5
 ├── assets/                     # go:embed：i18n json、manual json、software.md、图标
 ├── plan/                       # 迭代计划（含 README 索引）
+│   └── design/                 # 设计稿：miora 源文件（*.miora）与导出的 svg/html 设计图
 ├── fixdoc/                     # 故障档案（含 README 索引）
 └── viva.toml
 ```
@@ -67,6 +70,9 @@ DevBox/
   Go 1.27 的 PIE 测试二进制会在 init 阶段以 `0xffffffff` 退出——
   `fixdoc/2026-12-06-平台包测试二进制异常退出.md`。违反这条会让 `go test ./...` 整个挂掉。
 - 不在 `internal/` 里放 `utils`、`common` 这类无边界包。
+- **设计文件落 `plan/design/`**：miora 设计源文件（`*.miora`）以及导出的 `*.svg` / `*.html` 设计图
+  一律放 `plan/design/`，命名 `yyyy-MM-dd-设计名称`。不得把 `.miora` 或设计图散落在仓库根目录、
+  `build/` 等临时目录；对应计划文档里引用时写 `design/...`（同目录相对路径）。
 
 ---
 

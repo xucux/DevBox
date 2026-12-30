@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
 	"github.com/xucux/devbox/internal/kit"
@@ -194,7 +195,7 @@ func (f *Feature) mentionsFor(convID, text string) (ids []string, all bool) {
 func (f *Feature) mentionPanel(c ui.C, anchor ui.Box) {
 	ed := f.input.GetEditor()
 	if ed == nil || !f.mentionAvailable(f.activeConv) {
-		f.mentionOpen = false
+		f.closeMention()
 		return
 	}
 	text := ed.String()
@@ -202,18 +203,27 @@ func (f *Feature) mentionPanel(c ui.C, anchor ui.Box) {
 		f.mentionDismissed = ""
 	}
 	if text == f.mentionDismissed {
-		f.mentionOpen = false
+		f.closeMention()
 		return
 	}
 	query, start, end, ok := mentionQuery(text, byteIndex(text, ed.Caret()))
 	if !ok {
-		f.mentionOpen = false
+		f.closeMention()
 		return
 	}
 	rows := rankMentionCandidates(f.mentionMembersFor(f.activeConv), query)
 	if len(rows) == 0 {
-		f.mentionOpen = false
+		f.closeMention()
 		return
+	}
+	// 查询串（或会话）一变就把选中项收回第一行；候选数量变少时也要夹回合法范围。
+	queryKey := f.activeConv + "\x00" + query
+	if queryKey != f.mentionQueryKey {
+		f.mentionQueryKey = queryKey
+		f.mentionIndex = 0
+	}
+	if f.mentionIndex < 0 || f.mentionIndex >= len(rows) {
+		f.mentionIndex = 0
 	}
 	f.mentionRows = rows
 	f.mentionStart, f.mentionEnd = start, end
@@ -229,7 +239,44 @@ func (f *Feature) mentionPanel(c ui.C, anchor ui.Box) {
 	if wasOpen && !f.mentionOpen {
 		// 弹层被点外面关掉了：同一份正文不要在这一帧又弹回来。
 		f.mentionDismissed = text
+		f.mentionIndex = 0
+		f.mentionQueryKey = ""
 	}
+}
+
+// closeMention 关掉候选浮层并清掉选中位置（候选为空/离开 @ 语境时用）。
+func (f *Feature) closeMention() {
+	f.mentionOpen = false
+	f.mentionIndex = 0
+	f.mentionQueryKey = ""
+}
+
+// moveMention 把选中项在候选里循环移动 delta 行（-1 上一行、+1 下一行）。
+func (f *Feature) moveMention(delta int) {
+	total := len(f.mentionRows)
+	if total == 0 {
+		return
+	}
+	f.mentionIndex = (f.mentionIndex + delta + total) % total
+}
+
+// composerKey 接管聊天输入框的行导航键。
+//
+// TextArea 的 ↑↓ 原本由 Field.Key 按行移动光标；@ 候选浮层开着时把它们借来切换
+// 选中候选，其余情况（以及 Home/End/PageUp/PageDown、带修饰键的组合）原样交回
+// Field.Key，光标行为不变。
+func (f *Feature) composerKey(event gfx.KeyEvent) gfx.EventResult {
+	if f.mentionOpen && len(f.mentionRows) > 0 && event.Modifiers == 0 {
+		switch event.Key {
+		case gfx.KeyUp:
+			f.moveMention(-1)
+			return gfx.EventResult{Handled: true, Repaint: true}
+		case gfx.KeyDown:
+			f.moveMention(1)
+			return gfx.EventResult{Handled: true, Repaint: true}
+		}
+	}
+	return f.input.Key(event)
 }
 
 // mentionList 是候选行：头像/广播图标 + 展示名 + 昵称副行 + 在线状态。
@@ -241,7 +288,12 @@ func (f *Feature) mentionList(c ui.C) {
 		cc := c.KeyInt(7600 + i)
 		label := "@" + target.Name
 		row := ui.Row(cc).FillWidth().PadX(8).PadY(6).Radius(6).Gap(8).Items(ui.Center).
-			Hit(ui.ID(cc), label).Hover(ui.Look{}.Background(theme.Hover))
+			Hit(ui.ID(cc), label)
+		if i == f.mentionIndex {
+			row = row.Background(theme.Secondary)
+		} else {
+			row = row.Hover(ui.Look{}.Background(theme.Hover))
+		}
 		clicked := row.Clicked()
 		row.Children(func() {
 			if target.All {
@@ -280,8 +332,16 @@ func (f *Feature) pickMentionAt(text string, point int) {
 		f.sendChat()
 		return
 	}
+	// Enter 在 TextArea 里先把换行写进了编辑器，而 start/end 是按去掉换行的正文算的：
+	// 先把正文收回成 text，再替换「@查询串」，否则 applyMention 读到的编辑器文本多一个
+	// 换行，替换后尾部会留下一个悬空换行。
+	f.setInputText(text)
 	f.mentionStart, f.mentionEnd = start, end
-	f.applyMention(f.mentionRows[0])
+	idx := f.mentionIndex
+	if idx < 0 || idx >= len(f.mentionRows) {
+		idx = 0
+	}
+	f.applyMention(f.mentionRows[idx])
 }
 
 // applyMention 把「@查询串」替换成「@昵称 」，光标落在空格之后。
@@ -314,6 +374,8 @@ func (f *Feature) applyMention(target mentionCandidate) {
 		f.mentionPicked[target.insertName()] = target.NodeID
 	}
 	f.mentionOpen = false
+	f.mentionIndex = 0
+	f.mentionQueryKey = ""
 	f.invalidate()
 }
 
@@ -321,4 +383,6 @@ func (f *Feature) applyMention(target mentionCandidate) {
 func (f *Feature) resetMention() {
 	f.mentionOpen = false
 	f.mentionRows = nil
+	f.mentionIndex = 0
+	f.mentionQueryKey = ""
 }

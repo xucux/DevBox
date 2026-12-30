@@ -1669,6 +1669,8 @@
   "lanchat.file.unavailable": "对方不在线，无法接收文件",
   "lanchat.file.doneNotice": "文件已保存到 {path}",
   "lanchat.file.hashMismatch": "文件校验失败，请重试",
+  "lanchat.file.sourceUnavailable": "发送方的文件已不在原位置（可能已被移动或删除），无法继续传输",
+  "lanchat.file.sourceMissing": "文件已不在原位置，请重新选择文件发送",
   "lanchat.file.tooLarge": "文件超过 4GB 上限",
   "lanchat.files.entry": "聊天文件",
   "lanchat.files.title": "聊天文件",

@@ -53,22 +53,103 @@ func prepareOutgoingFile(path, tmpDir string, wantImage bool) (preparedFile, err
 		return preparedFile{}, fmt.Errorf("文件超过 4GB 上限")
 	}
 
-	out := preparedFile{Path: path, Name: sanitizeFileName(filepath.Base(path)), Size: info.Size()}
+	name := sanitizeFileName(filepath.Base(path))
+	source := path
+	copied := false
+	// 微信 RWTemp / 系统临时目录里的文件随时会被宿主清理：发出去之前先拷一份到
+	// DevBox 自己的 tmp。否则「消息发出去时文件还在、对方点接收时路径已不存在」，
+	// 发送方只能报 open <对方看不到的本机路径> 的错误（接收方看到一串英文路径）。
+	if isVolatileSourcePath(path, tmpDir) {
+		target, copyErr := copySourceToTmp(path, tmpDir, name)
+		if copyErr != nil {
+			return preparedFile{}, fmt.Errorf("读取文件失败: %w", copyErr)
+		}
+		source, copied = target, true
+	}
+
+	out := preparedFile{Path: source, Name: name, Size: info.Size(), Temp: copied}
 	if wantImage {
-		prepared, imageErr := prepareImage(path, tmpDir, out.Name)
+		prepared, imageErr := prepareImage(source, tmpDir, name)
 		if imageErr == nil {
+			if copied {
+				if prepared.Path == source {
+					// 图片原样发送：LocalPath 指向我们自己的临时副本，销毁时可删。
+					prepared.Temp = true
+				} else {
+					// 压缩后换了新文件，源临时副本不再需要。
+					_ = os.Remove(source)
+				}
+			}
 			return prepared, nil
 		}
 		// 图片解码失败时按普通文件发送，避免用户选错扩展名就发不出去。
 	}
-	out.MIME = mimeForPath(path)
-	hash, size, err := hashFile(path)
+	out.MIME = mimeForPath(source)
+	hash, size, err := hashFile(source)
 	if err != nil {
 		return preparedFile{}, err
 	}
 	out.SHA256 = hash
 	out.Size = size
 	return out, nil
+}
+
+// isVolatileSourcePath 判断文件是否位于会被其它程序随时清理的临时目录。
+//
+// 只看路径段与系统临时目录：ownTmpDir 是 DevBox 自己的缓存目录，粘贴/涂鸦/H5
+// 上传再走 prepareOutgoingFile 时不能再复制一份。
+func isVolatileSourcePath(path, ownTmpDir string) bool {
+	clean := filepath.Clean(path)
+	if ownTmpDir != "" && pathWithinDir(clean, filepath.Clean(ownTmpDir)) {
+		return false
+	}
+	if tmp := os.TempDir(); tmp != "" && pathWithinDir(clean, filepath.Clean(tmp)) {
+		return true
+	}
+	for _, seg := range strings.Split(clean, string(filepath.Separator)) {
+		switch strings.ToLower(seg) {
+		case "temp", "tmp", "rwtemp":
+			return true
+		}
+	}
+	return false
+}
+
+// pathWithinDir 报告 path 是否就在 dir 之下（含 dir 本身）。
+func pathWithinDir(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// copySourceToTmp 把源文件复制到 DevBox 的临时目录，保留扩展名以便 MIME 判定。
+func copySourceToTmp(path, tmpDir, name string) (string, error) {
+	in, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer in.Close()
+	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
+		return "", err
+	}
+	ext := filepath.Ext(name)
+	out, err := os.CreateTemp(tmpDir, "send-"+shortHash(path)+"-*"+ext)
+	if err != nil {
+		return "", err
+	}
+	target := out.Name()
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		_ = os.Remove(target)
+		return "", err
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(target)
+		return "", err
+	}
+	return target, nil
 }
 
 func prepareImage(path, tmpDir, name string) (preparedFile, error) {
