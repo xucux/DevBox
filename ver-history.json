@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.2.15",
+      "date": "2026-12-30",
+      "title": "路由表增删、站内提权重启与文件占用/File Picker 修复",
+      "title_en": "Route add/delete, in-app elevation, and file lock / picker fixes",
+      "notes": "## 本次更新\n\n### 网络 · 路由管理\n\n- IPv4 路由表支持新增与删除当前生效路由：Windows / Linux / macOS 三平台统一实现 `AddRoute` / `DeleteRoute` 与网卡枚举，填写目标网段、掩码、网关与接口即可增删。\n- 非管理员为只读并常驻「以管理员身份重启」入口，不自动提权；提权重启后携带 `-page net.routes` 自动回到路由页，不写持久路由。\n\n### 环境变量 · Hosts 提权入口\n\n- Hosts 文件只读时，提示条内提供「以管理员身份重启」按钮（与路由页同一套站内提权流程），重启后回到环境变量页；已提权或 Linux/macOS 需 root 启动时只保留提示文案。\n\n### 进程 · 文件占用与文件选择器\n\n- 文件占用页「选择文件/文件夹」改用内置文件选择器，新增 `AllowDirs` 选项：单击目录选中、双击进入，底部「选择」确认所选条目，另提供「选择当前文件夹」。\n- 修复查询目录占用时误报「权限不足」：Windows Restart Manager 目录查询只注册目录内的普通文件，跳过目录本身、子目录与 junction / 符号链接等重解析点，避免整批查询返回 `ERROR_ACCESS_DENIED(5)` 以及无效的提权提示；已提权时进程页不再注入提权入口。\n\n### 优化\n\n- 补齐中英文案、单元测试与视觉用例，新增决策 D-37 / D-38 及对应计划文档与故障档案。",
+      "notes_en": "## What's new\n\n### Network · route management\n\n- The IPv4 route table now supports adding and deleting active routes: `AddRoute` / `DeleteRoute` and interface enumeration are implemented across Windows, Linux, and macOS; enter destination, mask, gateway, and interface to add or remove a route.\n- Non-admin sessions are read-only with a persistent \"Restart as administrator\" entry (no automatic elevation); after elevating, the app returns directly to the routes page via `-page net.routes`. Persistent routes are not written.\n\n### Environment · Hosts elevation\n\n- When the hosts file is read-only, the warning banner now offers a \"Restart as administrator\" button using the same in-app elevation flow as the routes page, returning to the environment page; when already elevated or on Linux/macOS (which require launching as root), only the message is shown.\n\n### Process · file locks and file picker\n\n- The file lock page's Choose file/folder action now uses the built-in file picker with a new `AllowDirs` option: single-click selects a directory, double-click enters it, the bottom Select button confirms the entry, and a \"Select current folder\" action is also available.\n- Fixed false \"insufficient permissions\" errors when querying directory locks: on Windows, Restart Manager directory queries now register only plain files inside the directory, skipping directories, subdirectories, and reparse points such as junctions / symlinks that made the whole batch fail with `ERROR_ACCESS_DENIED(5)` and show a useless elevation button; no elevation entry is injected on the process page when already elevated.\n\n### Improved\n\n- Added Chinese/English copy, unit and visual tests, decisions D-37 / D-38 with their plan documents, and a fix doc."
+    },
+    {
       "version": "0.2.14",
       "date": "2026-12-30",
       "title": "聊天 @ 方向键选人与链接/文件传输修复、软件推荐扩充",
