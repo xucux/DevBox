@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.2.14",
+      "date": "2026-12-30",
+      "title": "聊天 @ 方向键选人与链接/文件传输修复、软件推荐扩充",
+      "title_en": "Chat @ arrow-key selection, link/file transfer fixes, and more recommendations",
+      "notes": "## 本次更新\n\n### 局域网聊天 · @ 候选方向键选人\n\n- 输入 `@` 唤出候选浮层后，可用 ↑↓ 循环移动高亮候选、Enter 选中，无候选或无修饰键时行导航键仍照常移动光标。\n- 修复 Enter 选人后在正文末尾残留换行的问题，选中后自动收回并替换为 @ 提及。\n\n### 局域网聊天 · 修复\n\n- 打开链接确认框点「打开浏览器」改由后台线程调用 `app.OpenURL`，避免在窗口线程同步 `ShellExecuteW` 时因浏览器冷启动/壳扩展慢导致偶发主程序退出。\n- 从微信临时目录等易失路径发送文件前先复制到自有 tmp 再传输；源文件被清理时用稳定的 `source-unavailable` 原因码与本地化提示替代原始 `open <发送方本机路径>` 错误，并把发送方消息标为失败，不再泄漏发送方本机路径。\n\n### 软件推荐\n\n- 补充 9 款 Rust / 原生工具条目：Arke、rustyfiles、Argus、Winc、WindInput、Smooth、LightC、Plinth、magpie。\n\n### 优化\n\n- 补齐中英文案、单元测试与故障档案，补充设计稿落 `plan/design/` 的约定并迁移 `.miora` 文件。",
+      "notes_en": "## What's new\n\n### LAN chat · arrow-key @ selection\n\n- After typing `@` to open the mention popup, use ↑↓ to cycle through and highlight candidates and Enter to pick one; without the popup (or with modifiers), line navigation keys still move the caret as usual.\n- Fixed a leftover newline after picking a mention with Enter: the trailing newline is now reclaimed before inserting the @ mention.\n\n### LAN chat · fixes\n\n- Clicking Open browser in the link confirmation dialog now calls `app.OpenURL` on a background thread, avoiding the occasional main-process exit caused by a synchronous `ShellExecuteW` on the window thread when browser cold start or shell extensions are slow.\n- Files sent from volatile paths such as WeChat temp folders are copied to DevBox's own tmp before transfer; when the source is cleaned up, a stable `source-unavailable` reason code and localized message replace the raw `open <sender path>` error, the sender's message is marked failed, and the sender's local path is no longer exposed.\n\n### Software recommendations\n\n- Added 9 Rust / native tool entries: Arke, rustyfiles, Argus, Winc, WindInput, Smooth, LightC, Plinth, and magpie.\n\n### Improved\n\n- Added Chinese/English copy, unit tests, and fix docs; documented the `plan/design/` location for design files and migrated `.miora` files there."
+    },
+    {
       "version": "0.2.13",
       "date": "2026-12-25",
       "title": "笔记缩略导航与顶栏按钮顺序优化",
