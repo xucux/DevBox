@@ -38,6 +38,14 @@ type Message struct {
 	Trimmed     bool
 }
 
+// CertInfo 是上游服务器 TLS 证书的摘要（General 里展示，帮助判断对方身份）。
+type CertInfo struct {
+	Subject  string // 证书 CN（没有 CN 时用主题串）
+	Issuer   string // 签发者 CN
+	NotAfter time.Time
+	Trusted  bool // 能否通过系统根证书校验
+}
+
 // Flow 是一次代理请求的抓包记录。ID 由 Store 单调分配，界面用 ID 定位选中项。
 type Flow struct {
 	ID         uint64
@@ -50,9 +58,11 @@ type Flow struct {
 	Query      string
 	URL        string
 	Proto      string
-	TLS        bool // 原始请求是 HTTPS（P1 只有 CONNECT 隧道）
-	Decrypted  bool // 已中间人解密（P2）
+	TLS        bool // 原始请求是 HTTPS
+	Decrypted  bool // 已中间人解密（Req/Resp 有完整头与正文）
 	Tunnel     bool // CONNECT 透传，不解析内容
+	WebSocket  bool // MITM 内见到 WebSocket 升级：只记握手头与收发字节
+	Upstream   *CertInfo
 	ClientAddr string
 	RemoteAddr string
 	Req        Message

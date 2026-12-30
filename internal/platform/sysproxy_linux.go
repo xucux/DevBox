@@ -112,17 +112,3 @@ func restoreSystemProxy(snap SystemProxy) error {
 	}
 	return gsettingsSet(gschemaProxy, "mode", "'none'")
 }
-
-// splitHostPort 把 127.0.0.1:8888 拆成 gsettings 需要的两段。
-func splitHostPort(server string) (host, port string, err error) {
-	idx := strings.LastIndexByte(server, ':')
-	if idx <= 0 || idx == len(server)-1 {
-		return "", "", fmt.Errorf("代理地址格式不对: %s", server)
-	}
-	host = server[:idx]
-	port = server[idx+1:]
-	if _, convErr := strconv.Atoi(port); convErr != nil {
-		return "", "", fmt.Errorf("代理端口不是数字: %s", port)
-	}
-	return host, port, nil
-}

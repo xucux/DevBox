@@ -13,6 +13,7 @@ func (f *Feature) openSettings() {
 	f.formPort = strconv.Itoa(cfg.Port)
 	f.formMax = strconv.Itoa(cfg.MaxRecords)
 	f.formBody = strconv.Itoa(cfg.BodyLimitKB)
+	f.formPass = strings.Join(cfg.Passthrough, "\n")
 	f.formErr = ""
 	f.settingsOpen = true
 }
@@ -38,6 +39,10 @@ func (f *Feature) settingsModal(c ui.C) {
 			ui.Text(c, i18n.T("proxy.settings.bodyLimit")).FontSize(11).Muted().PadTop(6)
 			ui.TextField(c, &f.formBody, "", "64").FillWidth().Mono()
 			ui.Text(c, i18n.T("proxy.settings.bodyLimitHint")).FontSize(10).Muted()
+
+			ui.Text(c, i18n.T("proxy.settings.passthrough")).FontSize(11).Muted().PadTop(6)
+			ui.TextArea(c, &f.formPass, "", "*.apple.com\n*.microsoft.com").FillWidth().Height(74).Mono()
+			ui.Text(c, i18n.T("proxy.settings.passthroughHint")).FontSize(10).Muted()
 
 			if f.formErr != "" {
 				ui.Text(c, f.formErr).FontSize(11).Color(theme.Danger)
@@ -69,6 +74,7 @@ func (f *Feature) saveSettings() {
 		cfg.Port = port
 		cfg.MaxRecords = maxRec
 		cfg.BodyLimitKB = bodyKB
+		cfg.Passthrough = parsePassthrough(f.formPass)
 		f.deps.Cfg.Proxy = cfg
 		if f.deps.SaveConfig != nil {
 			if err := f.deps.SaveConfig(); err != nil {
@@ -78,8 +84,29 @@ func (f *Feature) saveSettings() {
 		}
 	}
 	f.store.SetLimits(maxRec, bodyKB)
+	if f.engine != nil {
+		f.engine.SetPassthrough(parsePassthrough(f.formPass))
+	}
 	f.settingsOpen = false
 	f.formErr = ""
 	f.toaster.Show(i18n.T("proxy.settings.saved"), "", ui.ToastSuccess)
 	f.invalidate()
+}
+
+// parsePassthrough 把多行文本拆成透传域名列表：去空白、跳空行、去重，最多 64 条。
+func parsePassthrough(raw string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || seen[line] {
+			continue
+		}
+		seen[line] = true
+		out = append(out, line)
+		if len(out) >= 64 {
+			break
+		}
+	}
+	return out
 }

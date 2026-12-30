@@ -32,3 +32,40 @@ func TestSplitOverride(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitHostPort(t *testing.T) {
+	host, port, err := splitHostPort("127.0.0.1:8888")
+	if err != nil || host != "127.0.0.1" || port != "8888" {
+		t.Fatalf("splitHostPort = %q %q %v", host, port, err)
+	}
+	if host, port, err := splitHostPort("[::1]:8888"); err != nil || host != "::1" || port != "8888" {
+		t.Fatalf("IPv6 splitHostPort = %q %q %v", host, port, err)
+	}
+	for _, bad := range []string{"", "127.0.0.1", ":8888", "127.0.0.1:abc"} {
+		if _, _, err := splitHostPort(bad); err == nil {
+			t.Errorf("splitHostPort(%q) 应报错", bad)
+		}
+	}
+}
+
+func TestParseNetworkSetupProxy(t *testing.T) {
+	out := "Enabled: Yes\nServer: 127.0.0.1\nPort: 8888\nAuthenticated Proxy Enabled: 0\n"
+	enabled, server := parseNetworkSetupProxy(out)
+	if !enabled || server != "127.0.0.1:8888" {
+		t.Fatalf("parseNetworkSetupProxy = %v %q", enabled, server)
+	}
+	enabled, server = parseNetworkSetupProxy("Enabled: No\nServer: 192.168.1.1\nPort: 8080\n")
+	if enabled || server != "" {
+		t.Fatalf("未启用时应返回 false 与空地址: %v %q", enabled, server)
+	}
+}
+
+func TestPickNetworkService(t *testing.T) {
+	out := "An asterisk (*) denotes that a network service is disabled.\n*Bluetooth PAN\nWi-Fi\nUSB 10/100/1000 LAN\n"
+	if got := pickNetworkService(out); got != "Wi-Fi" {
+		t.Fatalf("pickNetworkService = %q，想要 Wi-Fi", got)
+	}
+	if got := pickNetworkService("An asterisk (*) denotes that a network service is disabled.\n*Bluetooth PAN\n"); got != "" {
+		t.Fatalf("没有可用服务时应返回空串，得到 %q", got)
+	}
+}

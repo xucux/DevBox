@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -323,15 +324,53 @@ func TestPortInUseReported(t *testing.T) {
 	}
 }
 
-func TestDirectRequestGetsHint(t *testing.T) {
-	_, addr := startTestEngine(t, 10, 64)
+func TestDirectRequestsServeGuideAndCert(t *testing.T) {
+	store := NewStore(10, 64)
+	ca, err := LoadOrCreateCA(filepath.Join(t.TempDir(), "ca"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := NewEngine(store, freePort(t), 64, nil)
+	eng.SetCA(ca)
+	addr, err := eng.Start("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(eng.Stop)
+
+	// 引导页：手机扫码打开的页面，含证书下载链接与安装步骤。
 	resp, err := http.Get("http://" + addr + "/")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = io.ReadAll(resp.Body)
+	page, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("直连代理端口应回 404 提示，得到 %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(page), "证书安装引导") ||
+		!strings.Contains(string(page), "/devbox-ca.crt") {
+		t.Fatalf("引导页内容不对: status=%d body=%s", resp.StatusCode, page)
+	}
+
+	// 证书下载：返回根证书 PEM。
+	resp2, err := http.Get("http://" + addr + "/devbox-ca.crt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	certBody, _ := io.ReadAll(resp2.Body)
+	_ = resp2.Body.Close()
+	if resp2.StatusCode != http.StatusOK || string(certBody) != string(ca.RootPEM()) {
+		t.Fatalf("证书下载内容不对: status=%d len=%d", resp2.StatusCode, len(certBody))
+	}
+	if ct := resp2.Header.Get("Content-Type"); ct != "application/x-x509-ca-cert" {
+		t.Fatalf("证书 Content-Type = %q", ct)
+	}
+
+	// 其它直连路径 404。
+	resp3, err := http.Get("http://" + addr + "/nope")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp3.Body.Close()
+	if resp3.StatusCode != http.StatusNotFound {
+		t.Fatalf("未知直连路径应 404，得到 %d", resp3.StatusCode)
 	}
 }

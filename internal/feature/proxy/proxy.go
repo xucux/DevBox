@@ -3,8 +3,10 @@ package proxy
 import (
 	"errors"
 	"net"
+	"path/filepath"
 	"strconv"
 
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
 	"github.com/xucux/devbox/internal/core"
@@ -33,6 +35,12 @@ type Deps struct {
 	ReadSysProxy    func() (platform.SystemProxy, error)
 	WriteSysProxy   func(string) error
 	RestoreSysProxy func(platform.SystemProxy) error
+	// 根证书信任读写与局域网地址（连接设备弹窗用）；为 nil 时用 platform 下的实现。
+	RootCASupported func() bool
+	RootCATrusted   func(thumbSHA1 string) (bool, error)
+	InstallRootCA   func(certPath string) error
+	UninstallRootCA func(thumbSHA1 string) error
+	LanIPs          func() []string
 }
 
 // Feature 是抓包代理页。字段只在窗口线程读写；抓包引擎在后台 goroutine 里只碰 Store。
@@ -49,6 +57,19 @@ type Feature struct {
 	takeover  bool
 	origProxy platform.SystemProxy
 	residual  *proxySession
+
+	// HTTPS 解密开关（落配置 disableHttps 的相反值）与根 CA。
+	httpsOn bool
+	ca      *CA
+	caErr   string
+
+	// 连接设备弹窗状态。
+	deviceOpen bool
+	deviceLAN  bool
+	caState    int // caState* 常量
+	caBusy     bool
+	qrURL      string
+	qrBitmap   *gfx.Bitmap
 
 	// 左栏筛选与选中。
 	listTab      int
@@ -69,6 +90,7 @@ type Feature struct {
 	formPort     string
 	formMax      string
 	formBody     string
+	formPass     string
 	formErr      string
 
 	// detailText 是当前详情正文的展示文本（每帧按选中记录与 tab 重算）。
@@ -88,6 +110,21 @@ func New(d Deps) *Feature {
 	if d.RestoreSysProxy == nil {
 		d.RestoreSysProxy = platform.RestoreSystemProxy
 	}
+	if d.RootCASupported == nil {
+		d.RootCASupported = platform.RootCASupported
+	}
+	if d.RootCATrusted == nil {
+		d.RootCATrusted = platform.RootCATrusted
+	}
+	if d.InstallRootCA == nil {
+		d.InstallRootCA = platform.InstallRootCA
+	}
+	if d.UninstallRootCA == nil {
+		d.UninstallRootCA = platform.UninstallRootCA
+	}
+	if d.LanIPs == nil {
+		d.LanIPs = platform.LanIPv4s
+	}
 	f := &Feature{
 		deps:     d,
 		list:     ui.ListState{NoTypeahead: true},
@@ -97,8 +134,25 @@ func New(d Deps) *Feature {
 		formMax:  strconv.Itoa(core.DefaultProxyMaxRecords),
 		formBody: strconv.Itoa(core.DefaultProxyBodyLimitKB),
 	}
-	f.store = NewStore(f.cfg().MaxRecords, f.cfg().BodyLimitKB)
+	cfg := f.cfg()
+	f.httpsOn = !cfg.DisableHTTPS
+	f.store = NewStore(cfg.MaxRecords, cfg.BodyLimitKB)
 	return f
+}
+
+// ensureCA 懒加载或生成根证书（存 <DataDir>/ca）；失败时记到 caErr。
+func (f *Feature) ensureCA() error {
+	if f.ca != nil {
+		return nil
+	}
+	ca, err := LoadOrCreateCA(filepath.Join(f.deps.DataDir, "ca"))
+	if err != nil {
+		f.caErr = err.Error()
+		return err
+	}
+	f.ca = ca
+	f.caErr = ""
+	return nil
 }
 
 // ID 返回稳定标识，与侧栏导航项一致。
@@ -173,6 +227,7 @@ func (f *Feature) View(c ui.C) {
 		f.content(c)
 	})
 	f.settingsModal(c)
+	f.deviceModal(c)
 	ui.Toasts(c, &f.toaster)
 }
 
@@ -207,6 +262,12 @@ func (f *Feature) toolbar(c ui.C) {
 			Disabled(f.store.Count() == 0).Clicked() {
 			f.clearFlows()
 		}
+		// HTTPS 解密开关：立即对之后的 CONNECT 生效并写配置（P2）。
+		httpsBefore := f.httpsOn
+		hs := ui.Switch(c, &f.httpsOn, i18n.T("proxy.https"))
+		if hs.Changed() && f.httpsOn != httpsBefore {
+			f.onHTTPSSwitch(f.httpsOn)
+		}
 		// 系统代理是手动开关：只有抓包运行中才能打开；点开接管、点关还原（审阅结论 Q2）。
 		before := f.takeover
 		sw := ui.Switch(c, &f.takeover, i18n.T("proxy.systemProxy")).Disabled(!f.running)
@@ -215,6 +276,9 @@ func (f *Feature) toolbar(c ui.C) {
 		}
 		if ui.Button(c, i18n.T("proxy.settings")).Ghost().Clicked() {
 			f.openSettings()
+		}
+		if ui.Button(c, i18n.T("proxy.device")).Outline().Clicked() {
+			f.openDevice()
 		}
 	})
 }
@@ -229,15 +293,38 @@ func (f *Feature) startCapture() {
 	if f.residual != nil {
 		if err := f.restoreResidual(); err != nil {
 			f.errText = i18n.Tf("proxy.error.restoreResidual", "err", err.Error())
+			f.invalidate()
 			return
 		}
 	}
 	cfg := f.cfg()
+	// 开启 HTTPS 解密时先准备好根证书（首次会现场生成，约百毫秒）。
+	if f.httpsOn {
+		if err := f.ensureCA(); err != nil {
+			f.errText = i18n.Tf("proxy.error.ca", "err", err.Error())
+			f.invalidate()
+			return
+		}
+	}
+	if err := f.beginEngine(cfg); err != nil {
+		f.invalidate()
+		return
+	}
+	f.takeover = false
+	f.invalidate()
+}
+
+// beginEngine 按当前配置起监听并接上根证书/解密开关/透传规则；失败写入 errText。
+func (f *Feature) beginEngine(cfg core.ProxyConfig) error {
+	i18n := f.deps.I18n
 	bind := "127.0.0.1"
 	if cfg.LANAccess {
 		bind = "0.0.0.0"
 	}
 	engine := NewEngine(f.store, cfg.Port, cfg.BodyLimitKB, f.notify)
+	engine.SetCA(f.ca)
+	engine.SetHTTPS(f.httpsOn)
+	engine.SetPassthrough(cfg.Passthrough)
 	// 监听 0.0.0.0 时给出的是通配地址，对外展示与系统代理统一写 127.0.0.1:<port>。
 	if _, err := engine.Start(bind); err != nil {
 		if errors.Is(err, ErrPortInUse) {
@@ -245,13 +332,35 @@ func (f *Feature) startCapture() {
 		} else {
 			f.errText = i18n.Tf("proxy.error.listen", "err", err.Error())
 		}
-		f.invalidate()
-		return
+		return err
 	}
 	f.engine = engine
 	f.addr = net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.Port))
 	f.running = true
-	f.takeover = false
+	return nil
+}
+
+// onHTTPSSwitch 处理工具条「HTTPS 解密」开关：写配置并让运行中的引擎立即生效。
+func (f *Feature) onHTTPSSwitch(on bool) {
+	f.httpsOn = on
+	if f.deps.Cfg != nil {
+		cfg := f.deps.Cfg.Proxy.WithDefaults()
+		cfg.DisableHTTPS = !on
+		f.deps.Cfg.Proxy = cfg
+		if f.deps.SaveConfig != nil {
+			_ = f.deps.SaveConfig()
+		}
+	}
+	if on {
+		if err := f.ensureCA(); err != nil {
+			f.toaster.Show(f.deps.I18n.Tf("proxy.error.ca", "err", err.Error()), "", ui.ToastError)
+			f.invalidate()
+			return
+		}
+	}
+	if f.engine != nil {
+		f.engine.SetHTTPS(on)
+	}
 	f.invalidate()
 }
 
@@ -273,6 +382,7 @@ func (f *Feature) stopCapture() {
 			f.toaster.Show(f.deps.I18n.Tf("proxy.error.restore", "err", err.Error()), "", ui.ToastError)
 		}
 	}
+	f.refreshQR()
 	f.invalidate()
 }
 

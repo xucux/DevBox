@@ -204,6 +204,8 @@ func flowStatusLabel(t *gfx.Theme, i18n *kit.I18n, fl Flow) (string, gfx.Color) 
 	}
 	code := strconv.Itoa(fl.Status)
 	switch {
+	case fl.Status == http.StatusSwitchingProtocols:
+		return code, t.Primary
 	case fl.Status >= 200 && fl.Status < 300:
 		return code, t.Success
 	case fl.Status >= 300 && fl.Status < 400:

@@ -54,6 +54,9 @@ type ProxyConfig struct {
 	DisableHTTPS bool     `json:"disableHttps,omitempty"` // true = CONNECT 只隧道透传，不解密
 	LANAccess    bool     `json:"lanAccess,omitempty"`    // true = 监听 0.0.0.0，允许手机等接入
 	Passthrough  []string `json:"passthrough,omitempty"`  // 不解密的域名（支持 *.example.com）
+	// StrictUpstream 为 true 时严格校验上游证书：上游证书不受信任的站点会请求失败；
+	// 默认 false（兼容自签/内网证书，仅在详情里标注「不受系统信任」）。
+	StrictUpstream bool `json:"strictUpstream,omitempty"`
 }
 
 // WithDefaults 合法化抓包偏好；零值回落默认值，布尔字段保持调用方给的值。

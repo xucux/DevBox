@@ -23,6 +23,12 @@ type testEnv struct {
 	saveCalls   int
 	restoreErr  error
 	unsupported bool
+
+	caSupported    bool
+	caTrusted      bool
+	installCalls   []string
+	uninstallCalls []string
+	lanIPs         []string
 }
 
 func newTestFeature(t *testing.T) *testEnv {
@@ -33,7 +39,7 @@ func newTestFeature(t *testing.T) *testEnv {
 	}
 	cfg := core.Default()
 	cfg.Proxy.Port = freePort(t)
-	env := &testEnv{}
+	env := &testEnv{caSupported: true, lanIPs: []string{"192.168.1.20"}}
 	f := New(Deps{
 		I18n:       i18n,
 		Cfg:        cfg,
@@ -53,6 +59,21 @@ func newTestFeature(t *testing.T) *testEnv {
 			env.restored = append(env.restored, snap)
 			return env.restoreErr
 		},
+		RootCASupported: func() bool { return env.caSupported },
+		RootCATrusted: func(thumbSHA1 string) (bool, error) {
+			return env.caTrusted, nil
+		},
+		InstallRootCA: func(certPath string) error {
+			env.installCalls = append(env.installCalls, certPath)
+			env.caTrusted = true
+			return nil
+		},
+		UninstallRootCA: func(thumbSHA1 string) error {
+			env.uninstallCalls = append(env.uninstallCalls, thumbSHA1)
+			env.caTrusted = false
+			return nil
+		},
+		LanIPs: func() []string { return env.lanIPs },
 	})
 	env.f = f
 	t.Cleanup(f.Close)

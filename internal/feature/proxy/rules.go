@@ -325,6 +325,34 @@ func formatDuration(d time.Duration) string {
 	return strconv.FormatFloat(d.Seconds(), 'f', 1, 64) + " s"
 }
 
+// matchPassthrough 判断 host 是否命中透传规则（不区分大小写）。
+//
+// 规则写法：`*.example.com` 匹配其子域（sub.example.com，不含 example.com 本身）；
+// 其它写法按主机名精确匹配（`example.com` 只匹配它自己）。
+func matchPassthrough(host string, patterns []string) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
+	host = strings.Trim(host, "[]")
+	if host == "" {
+		return false
+	}
+	for _, raw := range patterns {
+		p := strings.ToLower(strings.TrimSpace(raw))
+		if p == "" {
+			continue
+		}
+		if strings.HasPrefix(p, "*.") {
+			if strings.HasSuffix(host, p[1:]) && len(host) > len(p)-1 {
+				return true
+			}
+			continue
+		}
+		if host == p {
+			return true
+		}
+	}
+	return false
+}
+
 // requestPath 返回请求路径，空路径记作 "/"。
 func requestPath(u *url.URL) string {
 	if u == nil || u.Path == "" {

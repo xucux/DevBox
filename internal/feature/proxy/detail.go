@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -96,8 +97,13 @@ func (f *Feature) generalTab(c ui.C, fl Flow) {
 		status = i18n.T("proxy.flow.failed") + " · " + fl.Err
 	}
 	conn := i18n.T("proxy.detail.connection.plain")
-	if fl.Tunnel {
+	switch {
+	case fl.WebSocket:
+		conn = i18n.T("proxy.detail.connection.ws")
+	case fl.Tunnel:
 		conn = i18n.T("proxy.detail.connection.tunnel")
+	case fl.Decrypted:
+		conn = i18n.T("proxy.detail.connection.mitm")
 	}
 	kv(i18n.T("proxy.detail.url"), fl.URL)
 	kv(i18n.T("proxy.detail.method"), fl.Method)
@@ -115,9 +121,18 @@ func (f *Feature) generalTab(c ui.C, fl Flow) {
 		kv(i18n.T("proxy.detail.contentType"), fl.Req.ContentType)
 	}
 	kv(i18n.T("proxy.detail.connection"), conn)
-	if fl.Tunnel {
+	if fl.Tunnel || fl.WebSocket {
 		kv(i18n.T("proxy.detail.traffic"),
 			"↑ "+formatSize(fl.Req.BodySize)+" / ↓ "+formatSize(fl.Resp.BodySize))
+	}
+	if up := fl.Upstream; up != nil {
+		trust := i18n.T("proxy.detail.upstreamUntrusted")
+		if up.Trusted {
+			trust = i18n.T("proxy.detail.upstreamTrusted")
+		}
+		kv(i18n.T("proxy.detail.upstreamCert"),
+			fmt.Sprintf("%s · %s · %s · %s", up.Subject, up.Issuer,
+				up.NotAfter.Local().Format("2006-01-02"), trust))
 	}
 }
 
@@ -149,6 +164,10 @@ func (f *Feature) messageTab(c ui.C, fl Flow, request bool) {
 		}
 	}
 	f.sectionTitle(c, i18n.T("proxy.detail.body"))
+	if fl.WebSocket {
+		ui.Text(c, i18n.T("proxy.detail.wsNote")).FontSize(11).Muted()
+		return
+	}
 	kind, text, truncated := displayBody(msg)
 	switch kind {
 	case bodyKindEmpty:

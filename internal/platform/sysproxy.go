@@ -1,6 +1,10 @@
 package platform
 
-import "strings"
+import (
+	"fmt"
+	"strconv"
+	"strings"
+)
 
 // SystemProxy 是当前用户系统代理设置的一份快照。
 //
@@ -47,4 +51,67 @@ func splitOverride(raw string) []string {
 		}
 	}
 	return out
+}
+
+// splitHostPort 把 127.0.0.1:8888 拆成平台代理设置需要的 host 与 port 两段。
+func splitHostPort(server string) (host, port string, err error) {
+	idx := strings.LastIndexByte(server, ':')
+	if idx <= 0 || idx == len(server)-1 {
+		return "", "", fmt.Errorf("代理地址格式不对: %s", server)
+	}
+	host = strings.Trim(server[:idx], "[]")
+	port = server[idx+1:]
+	if _, convErr := strconv.Atoi(port); convErr != nil {
+		return "", "", fmt.Errorf("代理端口不是数字: %s", port)
+	}
+	return host, port, nil
+}
+
+// parseNetworkSetupProxy 解析 macOS `networksetup -getwebproxy <服务>` 的输出：
+//
+//	Enabled: Yes
+//	Server: 127.0.0.1
+//	Port: 8888
+//	Authenticated Proxy Enabled: 0
+//
+// 返回是否启用与「host:port」形式的地址（未启用或信息不全时地址为空）。
+func parseNetworkSetupProxy(output string) (enabled bool, server string) {
+	var host, port string
+	for _, line := range strings.Split(output, "\n") {
+		key, val, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		key = strings.ToLower(strings.TrimSpace(key))
+		val = strings.TrimSpace(val)
+		switch key {
+		case "enabled":
+			enabled = strings.EqualFold(val, "yes") || val == "1" || strings.EqualFold(val, "true")
+		case "server":
+			host = val
+		case "port":
+			port = val
+		}
+	}
+	if !enabled || host == "" || port == "" {
+		return enabled, ""
+	}
+	return true, host + ":" + port
+}
+
+// pickNetworkService 从 `networksetup -listallnetworkservices` 的输出里挑第一个可用服务：
+// 首行是说明文字（以 An asterisk 开头），带 * 前缀的服务是已停用的，跳过。
+func pickNetworkService(output string) string {
+	lines := strings.Split(output, "\n")
+	for i, line := range lines {
+		if i == 0 && strings.HasPrefix(strings.TrimSpace(line), "An asterisk") {
+			continue
+		}
+		name := strings.TrimSpace(line)
+		if name == "" || strings.HasPrefix(name, "*") {
+			continue
+		}
+		return name
+	}
+	return ""
 }

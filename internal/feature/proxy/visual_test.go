@@ -6,6 +6,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -23,6 +24,11 @@ func TestRenderProxyRunning(t *testing.T) {
 		Start: time.Now(), Method: "POST", Scheme: "https", Host: "api.example.com",
 		Path: "/v1/login", URL: "https://api.example.com/v1/login", Proto: "HTTP/1.1",
 		Status: 200, Duration: 312 * time.Millisecond, TLS: true, Decrypted: true,
+		Upstream: &CertInfo{Subject: "api.example.com", Issuer: "R3", NotAfter: time.Now().AddDate(0, 3, 0), Trusted: true},
+		Req: Message{
+			Headers:     []Header{{Name: "Content-Type", Value: "application/json"}, {Name: "Authorization", Value: "Bearer ••••"}},
+			ContentType: "application/json", Body: []byte(`{"user":"octocat"}`), BodySize: 18,
+		},
 		Resp: Message{ContentType: "application/json", Body: []byte(`{"ok":true}`), BodySize: 11},
 	})
 	f.store.Add(Flow{
@@ -40,7 +46,7 @@ func TestRenderProxyRunning(t *testing.T) {
 	if err := s.Wait(350 * time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"监听 127.0.0.1:8888", "全部请求 (3)", "api.example.com/v1/users"} {
+	for _, want := range []string{"监听 127.0.0.1:8888", "全部请求 (3)", "api.example.com/v1/users", "HTTPS 已解密（中间人）"} {
 		if !s.HasText(want) {
 			t.Errorf("运行中截图缺少 %q", want)
 		}
@@ -87,4 +93,29 @@ func writeProxyShot(t *testing.T, session *headless.Session, name string) {
 	if err := png.Encode(file, img); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// TestRenderProxyDeviceDialog 截「连接设备」弹窗：根证书状态、安装/导出按钮、局域网开关与二维码。
+func TestRenderProxyDeviceDialog(t *testing.T) {
+	env := newTestFeature(t)
+	f := env.f
+	f.running = true
+	port := f.cfg().Port
+	f.addr = "127.0.0.1:" + strconv.Itoa(port)
+	if err := f.ensureCA(); err != nil {
+		t.Fatal(err)
+	}
+	f.openDevice()
+	f.setLANAccess(true)
+	s := openProxyPage(t, f, true, 1120, 900)
+	if err := s.Wait(350 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	qrURL := "http://192.168.1.20:" + strconv.Itoa(port) + "/"
+	for _, want := range []string{"连接设备", "根证书（CA）", "尚未安装到本机受信任根证书", "扫码打开证书安装引导页", qrURL} {
+		if !s.HasText(want) {
+			t.Errorf("连接设备弹窗缺少 %q", want)
+		}
+	}
+	writeProxyShot(t, s, "proxy-device.png")
 }
