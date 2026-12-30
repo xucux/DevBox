@@ -45,6 +45,9 @@ type FilePickerOptions struct {
 	Multiple bool
 	// MaxCount 是多选上限；0 表示不限制。
 	MaxCount int
+	// AllowDirs 允许选中目录本身（仅单选生效）：单击目录选中、双击进入，
+	// 底部另有「选择当前文件夹」直接选中当前目录；Multiple 为真时忽略。
+	AllowDirs bool
 	// OnPick 是单选回调；Multiple 为真时优先用 OnPickMany。
 	OnPick func(path string)
 	// OnPickMany 是多选回调，参数按选择顺序排列。
@@ -86,9 +89,12 @@ type FilePickerLabels struct {
 	Computer  string
 	Open      string
 	Cancel    string
-	Empty     string
-	Loading   string
-	Error     string
+	// Select / SelectFolder 只在 AllowDirs 模式下使用：确认按钮与「选择当前文件夹」。
+	Select       string
+	SelectFolder string
+	Empty        string
+	Loading      string
+	Error        string
 	// EmptyImages / NotImage 只给图片选择器用，由 SetImagePickerLabels 填充。
 	EmptyImages string
 	NotImage    string
@@ -147,6 +153,7 @@ type filePickerState struct {
 	title      string
 	patterns   []string
 	imageOnly  bool
+	allowDirs  bool
 	onPick     func(string)
 	onPickMany func([]string)
 	// 保存模式：选择目录并填写文件名，回调 OnSave。
@@ -196,6 +203,7 @@ func defaultPickerLabels() FilePickerLabels {
 	return FilePickerLabels{
 		Title: "选择文件", Up: "上一级", Home: "主目录", Desktop: "桌面",
 		Downloads: "下载", Computer: "此电脑", Open: "打开", Cancel: "取消",
+		Select: "选择", SelectFolder: "选择当前文件夹",
 		Empty: "没有可选文件", Loading: "读取中…", Error: "读取失败",
 		EmptyImages: "没有可选图片", NotImage: "只能选择图片文件",
 		Preview: "预览", ClosePreview: "关闭预览", Selected: "已选 {n} 个",
@@ -294,12 +302,12 @@ func SetImagePickerLabels(title, empty, notImage string) {
 
 // OpenFilePicker 打开展示层文件选择器；回调在窗口线程执行。
 func OpenFilePicker(opts FilePickerOptions) {
-	openPicker(filePicker, opts.Title, opts.Patterns, opts.InitialDir, opts.Multiple, opts.MaxCount, opts.OnPick, opts.OnPickMany)
+	openPicker(filePicker, opts.Title, opts.Patterns, opts.InitialDir, opts.Multiple, opts.MaxCount, opts.AllowDirs, opts.OnPick, opts.OnPickMany)
 }
 
 // OpenImagePicker 打开独立的图片选择器：只列图片、只允许选图片。
 func OpenImagePicker(opts ImagePickerOptions) {
-	openPicker(imagePicker, opts.Title, ImagePatterns, opts.InitialDir, opts.Multiple, opts.MaxCount, opts.OnPick, opts.OnPickMany)
+	openPicker(imagePicker, opts.Title, ImagePatterns, opts.InitialDir, opts.Multiple, opts.MaxCount, false, opts.OnPick, opts.OnPickMany)
 }
 
 // OpenSavePicker 打开内置保存选择器；回调在窗口线程执行，参数是最终完整路径。
@@ -328,6 +336,7 @@ func openSavePicker(title, suggestedName, initialDir, ext string, onSave func(st
 	p.filter = ""
 	p.typeFilter = "all"
 	p.saveExt = ext
+	p.allowDirs = false
 	p.saveName = suggestedName
 	p.overwritePath = ""
 	if p.saveName == "" && ext != "" {
@@ -351,11 +360,12 @@ func openSavePicker(title, suggestedName, initialDir, ext string, onSave func(st
 	go p.load(dir)
 }
 
-func openPicker(p *filePickerState, title string, patterns []string, initialDir string, multiple bool, maxCount int, onPick func(string), onPickMany func([]string)) {
+func openPicker(p *filePickerState, title string, patterns []string, initialDir string, multiple bool, maxCount int, allowDirs bool, onPick func(string), onPickMany func([]string)) {
 	p.mu.Lock()
 	p.open = true
 	p.title = title
 	p.patterns = append([]string(nil), patterns...)
+	p.allowDirs = allowDirs && !multiple
 	p.onPick = onPick
 	p.onPickMany = onPickMany
 	p.multiple = multiple
@@ -419,6 +429,7 @@ func filePickerModal(c ui.C, p *filePickerState) {
 	labels := p.labels
 	multiple := p.multiple
 	imageOnly := p.imageOnly
+	allowDirs := p.allowDirs && !multiple
 	picked := make(map[string]bool, len(p.picked))
 	for path, on := range p.picked {
 		if on {
@@ -539,11 +550,11 @@ func filePickerModal(c ui.C, p *filePickerState) {
 							ui.Row(c).Grow(1).FillWidth().FillHeight().Children(func() {
 								p.thumbRail(c, entries, selected, picked, labels)
 								ui.Divider(c)
-								p.listView(c, items, selected, picked, labels, multiple, imageOnly)
+								p.listView(c, items, selected, picked, labels, multiple, imageOnly, allowDirs)
 							})
 							return
 						}
-						p.listView(c, items, selected, picked, labels, multiple, imageOnly)
+						p.listView(c, items, selected, picked, labels, multiple, imageOnly, allowDirs)
 					})
 					if preview.Open {
 						ui.Divider(c)
@@ -561,8 +572,11 @@ func filePickerModal(c ui.C, p *filePickerState) {
 				selectedPath := ""
 				selectedCount := 0
 				p.mu.Lock()
-				if p.selected >= 0 && p.selected < len(p.entries) && !p.entries[p.selected].Dir {
-					selectedPath = p.entries[p.selected].Path
+				if p.selected >= 0 && p.selected < len(p.entries) {
+					sel := p.entries[p.selected]
+					if !sel.Dir || allowDirs {
+						selectedPath = sel.Path
+					}
 				}
 				for _, on := range p.picked {
 					if on {
@@ -593,6 +607,14 @@ func filePickerModal(c ui.C, p *filePickerState) {
 				openLabel := labels.Open
 				if multiple && selectedCount > 0 {
 					openLabel = pickerFormat(labels.OpenMany, selectedCount)
+				}
+				if allowDirs {
+					openLabel = labels.Select
+					if dir != "" {
+						if ui.Button(c, labels.SelectFolder).Outline().Clicked() {
+							p.confirmDir(dir)
+						}
+					}
 				}
 				if ui.Button(c, openLabel).Outline().Disabled(!canOpen).Clicked() {
 					p.confirm()
@@ -786,7 +808,7 @@ func (p *filePickerState) pickChip(c ui.C, path string, labels FilePickerLabels)
 	})
 }
 
-func (p *filePickerState) listView(c ui.C, items []pickerView, selected int, picked map[string]bool, labels FilePickerLabels, multiple, imageOnly bool) {
+func (p *filePickerState) listView(c ui.C, items []pickerView, selected int, picked map[string]bool, labels FilePickerLabels, multiple, imageOnly, allowDirs bool) {
 	theme := c.Theme()
 	ui.List(c, &p.list, len(items), func(row ui.ListRow) {
 		if row.Index < 0 || row.Index >= len(items) {
@@ -804,6 +826,14 @@ func (p *filePickerState) listView(c ui.C, items []pickerView, selected int, pic
 			}
 			if rowBox.Clicked() {
 				if entry.Dir {
+					if allowDirs {
+						// 允许选目录时：单击选中该目录，双击才进入。
+						p.selectEntry(item.idx)
+						if rowBox.DoubleClicked() {
+							p.navigate(entry.Path)
+						}
+						return
+					}
 					p.navigate(entry.Path)
 					return
 				}
@@ -1214,24 +1244,66 @@ func (p *filePickerState) confirm() {
 	}
 	entry := p.entries[p.selected]
 	callback := p.onPick
-	p.open = false
-	p.onPick = nil
 	if entry.Dir {
-		p.dir = entry.Path
-		p.selected = -1
-		p.loading = true
-		p.entries = nil
-		p.preview = pickerPreview{}
-		p.pushHistoryLocked(entry.Path)
-		patterns := append([]string(nil), p.patterns...)
+		if !p.allowDirs {
+			// 未开启选目录：确认目录等同进入它，不关闭选择器。
+			p.dir = entry.Path
+			p.selected = -1
+			p.loading = true
+			p.entries = nil
+			p.preview = pickerPreview{}
+			p.pushHistoryLocked(entry.Path)
+			patterns := append([]string(nil), p.patterns...)
+			p.mu.Unlock()
+			go p.loadWith(entry.Path, patterns)
+			return
+		}
+		// AllowDirs：确认选中的就是这个目录本身，不再进入。
+		p.open = false
+		p.onPick = nil
+		p.lastDir = filepath.Dir(entry.Path)
 		p.mu.Unlock()
-		go p.loadWith(entry.Path, patterns)
+		if callback != nil {
+			callback(entry.Path)
+		}
+		p.invalidatePicker()
 		return
 	}
+	p.open = false
+	p.onPick = nil
 	p.lastDir = filepath.Dir(entry.Path)
 	p.mu.Unlock()
 	if callback != nil {
 		callback(entry.Path)
+	}
+	p.invalidatePicker()
+}
+
+// confirmDir 直接选中当前所在目录（AllowDirs 模式的「选择当前文件夹」）。
+func (p *filePickerState) confirmDir(dir string) {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return
+	}
+	p.mu.Lock()
+	if !p.open || p.saveMode || p.multiple || !p.allowDirs {
+		p.mu.Unlock()
+		return
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		p.notice = p.labels.Error
+		p.mu.Unlock()
+		p.invalidatePicker()
+		return
+	}
+	callback := p.onPick
+	p.open = false
+	p.onPick = nil
+	p.lastDir = dir
+	p.notice = ""
+	p.mu.Unlock()
+	if callback != nil {
+		callback(dir)
 	}
 	p.invalidatePicker()
 }

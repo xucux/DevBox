@@ -3,6 +3,9 @@
 package platform
 
 import (
+	"fmt"
+	"net"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -26,7 +29,71 @@ func listRoutes() ([]RouteEntry, error) {
 	if err != nil {
 		return nil, wrapErr(ErrUnsupported, "执行 netstat 失败: %v", err)
 	}
-	return parseNetstatRoutes(string(out)), nil
+	entries := parseNetstatRoutes(string(out))
+	if indexes := interfaceIndexByName(); indexes != nil {
+		for i := range entries {
+			entries[i].InterfaceIndex = indexes[entries[i].Interface]
+		}
+	}
+	return entries, nil
+}
+
+// addRoute 新增一条 IPv4 路由（非持久，重启后失效）。
+func addRoute(spec RouteSpec) error {
+	dest, gateway, err := validateRouteSpec(spec)
+	if err != nil {
+		return fmt.Errorf("添加路由失败: %w", err)
+	}
+	if os.Geteuid() != 0 {
+		return wrapErr(ErrPermission, "添加路由失败: 需要 root 权限")
+	}
+	iface, err := net.InterfaceByIndex(spec.InterfaceIndex)
+	if err != nil {
+		return fmt.Errorf("添加路由失败: 找不到接口 %d", spec.InterfaceIndex)
+	}
+	args := darwinRouteArgs("add", dest.String(), spec.PrefixLen, gateway.String(), iface.Name)
+	if out, err := runRouteCmd("/sbin/route", args...); err != nil {
+		return routeCmdErr("添加路由失败", out, err)
+	}
+	return nil
+}
+
+// deleteRoute 删除一条 IPv4 路由。macOS 的 netstat 不提供跃点，metric 不参与匹配。
+func deleteRoute(entry RouteEntry) error {
+	if os.Geteuid() != 0 {
+		return wrapErr(ErrPermission, "删除路由失败: 需要 root 权限")
+	}
+	if _, ok := parseIPv4(entry.Destination); !ok {
+		return fmt.Errorf("删除路由失败: 目的网络格式不正确: %q", entry.Destination)
+	}
+	if entry.PrefixLen < 0 || entry.PrefixLen > 32 {
+		return fmt.Errorf("删除路由失败: 前缀长度超出范围: %d", entry.PrefixLen)
+	}
+	if _, ok := parseIPv4(entry.Gateway); !ok {
+		return fmt.Errorf("删除路由失败: 网关格式不正确: %q", entry.Gateway)
+	}
+	ifaceName := entry.Interface
+	if entry.InterfaceIndex > 0 {
+		if iface, err := net.InterfaceByIndex(entry.InterfaceIndex); err == nil {
+			ifaceName = iface.Name
+		}
+	}
+	args := darwinRouteArgs("delete", entry.Destination, entry.PrefixLen, entry.Gateway, ifaceName)
+	if out, err := runRouteCmd("/sbin/route", args...); err != nil {
+		return routeCmdErr("删除路由失败", out, err)
+	}
+	return nil
+}
+
+// darwinRouteArgs 拼 `route -n <add|delete> -net dest/prefix <gw|-interface iface>`。
+func darwinRouteArgs(action, dest string, prefix int, gateway, iface string) []string {
+	args := []string{"-n", action, "-net", fmt.Sprintf("%s/%d", dest, prefix)}
+	if gateway != "" && gateway != "0.0.0.0" {
+		args = append(args, gateway)
+	} else {
+		args = append(args, "-interface", iface)
+	}
+	return args
 }
 
 // parseNetstatRoutes 解析 netstat -rn 的正文，跳过标题与表头。

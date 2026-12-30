@@ -22,6 +22,9 @@ var ErrNotFound = errors.New("目标不存在")
 // ErrUnsupported 表示当前平台做不到该能力。
 var ErrUnsupported = errors.New("当前平台不支持")
 
+// ErrExists 表示要新增的目标已经存在（如相同路由）。
+var ErrExists = errors.New("已存在")
+
 // Process 是一次快照里的一个进程。
 type Process struct {
 	PID       uint32
@@ -83,16 +86,47 @@ func ListPorts() ([]PortEntry, error) { return listPorts() }
 
 // RouteEntry 是一条 IPv4 路由。
 type RouteEntry struct {
-	Destination string // 0.0.0.0
-	PrefixLen   int    // 0..32
-	Gateway     string // 直连路由为 0.0.0.0
-	Interface   string // 网卡友好名；取不到时是索引字符串
-	Metric      int
-	Proto       string // dhcp | manual | 其它
+	Destination    string // 0.0.0.0
+	PrefixLen      int    // 0..32
+	Gateway        string // 直连路由为 0.0.0.0
+	Interface      string // 网卡友好名；取不到时是索引字符串
+	InterfaceIndex int    // 网卡索引；删除时用来唯一定位条目，取不到为 0
+	Metric         int
+	Proto          string // dhcp | manual | 其它
 }
 
-// ListRoutes 枚举 IPv4 路由表（只读，本期不做增删）。
+// RouteSpec 是新增一条 IPv4 路由的参数。
+type RouteSpec struct {
+	Destination    string // 目的网络（主机位必须为 0），如 10.20.0.0
+	PrefixLen      int    // 0..32
+	Gateway        string // 0.0.0.0 表示直连
+	InterfaceIndex int    // 出口网卡索引，来自 ListRouteInterfaces
+	Metric         int    // 跃点
+}
+
+// RouteInterface 是可用作路由出口的网卡。
+type RouteInterface struct {
+	Index int
+	Name  string
+}
+
+// ListRoutes 枚举 IPv4 路由表。
 func ListRoutes() ([]RouteEntry, error) { return listRoutes() }
+
+// ListRouteInterfaces 列出可用作路由出口的网卡。
+func ListRouteInterfaces() ([]RouteInterface, error) { return listRouteInterfaces() }
+
+// AddRoute 新增一条 IPv4 路由（立即生效，不写入持久路由）。
+//
+// 需要管理员/root 权限：不足返回包装 ErrPermission 的错误；
+// 相同路由已存在返回包装 ErrExists 的错误。
+func AddRoute(spec RouteSpec) error { return addRoute(spec) }
+
+// DeleteRoute 删除一条 IPv4 路由（按目的/前缀/网关/接口/跃点匹配当前生效条目）。
+//
+// 需要管理员/root 权限：不足返回包装 ErrPermission 的错误；
+// 条目已不存在返回包装 ErrNotFound 的错误。
+func DeleteRoute(entry RouteEntry) error { return deleteRoute(entry) }
 
 // wrapErr 给平台错误加上人话前缀，同时保留 errors.Is 判断链。
 //

@@ -21,6 +21,8 @@ func Humanize(err error) string {
 		return "权限不足，请以管理员身份运行"
 	case errors.Is(err, platform.ErrNotFound):
 		return "目标已不存在"
+	case errors.Is(err, platform.ErrExists):
+		return "目标已存在"
 	case errors.Is(err, platform.ErrUnsupported):
 		return "当前平台不支持该操作"
 	}

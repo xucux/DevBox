@@ -3,6 +3,8 @@ package process
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/vivaui/viva/ui"
@@ -39,6 +41,9 @@ func (f *Feature) fileLockView(c ui.C) {
 
 	ui.Row(c).FillWidth().Pad(kit.PagePad).PadBottom(8).Gap(8).Items(ui.Center).Children(func() {
 		ui.TextField(c, &f.lockPath, "", i18n.T("process.pathPlaceholder")).FillWidth().Grow(1)
+		if ui.Button(c, i18n.T("process.pickPath")).Outline().Clicked() {
+			f.pickLockPath()
+		}
 		if ui.Button(c, i18n.T("process.lookup")).Outline().Disabled(f.lockState == lockBusy).Clicked() {
 			f.lookupLocks()
 		}
@@ -85,6 +90,37 @@ func (f *Feature) fileLockView(c ui.C) {
 			Striped: true,
 		})
 	})
+}
+
+// pickLockPath 打开内置选择器挑一个文件或目录；选中后回填路径并立即查询。
+func (f *Feature) pickLockPath() {
+	kit.OpenFilePicker(kit.FilePickerOptions{
+		Title:      f.deps.I18n.T("process.pickTitle"),
+		AllowDirs:  true,
+		InitialDir: pickerStartDir(f.lockPath),
+		OnPick: func(path string) {
+			f.lockPath = path
+			f.lookupLocks()
+			f.invalidate()
+		},
+	})
+}
+
+// pickerStartDir 决定选择器的起始目录：
+// 当前输入是存在的目录就从它打开，是文件就从父目录打开，否则交给选择器记忆/默认目录。
+func pickerStartDir(raw string) string {
+	path := strings.TrimSpace(raw)
+	if path == "" {
+		return ""
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	if info.IsDir() {
+		return path
+	}
+	return filepath.Dir(path)
 }
 
 // lookupLocks 在后台查询占用，回窗口线程写 model。

@@ -1,6 +1,7 @@
-// Package net 是「端口与路由」页：TCP/UDP 端口占用与 IPv4 路由表（只读）。
+// Package net 是「端口与路由」页：TCP/UDP 端口占用与 IPv4 路由表。
 //
-// 两块都是只读查询：路由增删需要提权，统一留到 P8（计划 §8 #1）。
+// 端口表只读；路由表支持查看与增删，增删需要管理员/root 权限，
+// 非管理员时页面只读并给出站内提权入口（见 routes.go）。
 package net
 
 import (
@@ -22,6 +23,8 @@ import (
 const (
 	tabPorts = iota
 	tabRoutes
+	// TabRoutes 对外暴露路由 tab 的索引：带 `-page net.routes` 启动时由 app 装配直接定位。
+	TabRoutes = tabRoutes
 )
 
 // Deps 是端口与路由页的依赖。
@@ -29,6 +32,12 @@ type Deps struct {
 	I18n *kit.I18n
 	// Invalidate 请求重绘；可为 nil（测试）。
 	Invalidate func()
+	// Elevated 报告当前进程是否拥有管理员/root 权限；决定路由增删入口是否可用。
+	Elevated bool
+	// RelaunchElevated 请求以管理员身份重启；nil 表示平台不支持或已在提权（测试、Linux/macOS）。
+	RelaunchElevated func()
+	// StartTab 是首次进入页面时选中的 tab（默认端口页）；用于提权重启后落回路由页。
+	StartTab int
 }
 
 // Feature 是端口与路由页。所有字段只在窗口线程读写。
@@ -54,6 +63,18 @@ type Feature struct {
 	routeErr   string
 	routeBusy  atomic.Bool
 
+	// 路由增删（routes.go）：表单、网卡列表、确认框与操作状态。
+	routeIfaces       []platform.RouteInterface
+	routeIfacesBusy   bool
+	routeIfacesErr    string
+	routeAddOpen      bool
+	routeForm         routeForm
+	routeAddErr       string
+	routeDeleteOpen   bool
+	routeDeleteTarget platform.RouteEntry
+	routeActionErr    string
+	routeOpBusy       atomic.Bool
+
 	// toaster 是操作反馈（错误 toast）。
 	toaster ui.Toaster
 }
@@ -65,7 +86,7 @@ type portRow struct {
 }
 
 // New 构造端口与路由页。
-func New(d Deps) *Feature { return &Feature{deps: d} }
+func New(d Deps) *Feature { return &Feature{deps: d, tab: d.StartTab} }
 
 // ID 返回稳定标识，与侧栏导航项一致。
 func (f *Feature) ID() string { return "net" }
@@ -165,19 +186,38 @@ func (f *Feature) portsView(c ui.C) {
 	})
 }
 
-// routesView 是路由表（只读）。
+// routesView 是路由表：管理员可新增/删除，非管理员只读并给出提权入口。
 func (f *Feature) routesView(c ui.C) {
 	i18n := f.deps.I18n
 
 	ui.Row(c).FillWidth().Pad(kit.PagePad).PadBottom(8).Gap(8).Items(ui.Center).Children(func() {
-		ui.Text(c, i18n.T("net.routesReadOnly")).FontSize(11).Muted()
+		add := ui.Button(c, i18n.T("net.route.add")).Outline()
+		if !f.deps.Elevated {
+			add = add.Disabled(true)
+		}
+		if add.Clicked() && f.deps.Elevated {
+			f.openRouteAdd()
+		}
+		if f.deps.Elevated {
+			ui.Text(c, i18n.T("net.route.rowHint")).FontSize(11).Muted()
+		}
 		ui.Spacer(c)
 		if ui.Button(c, i18n.T("net.refresh")).Outline().Clicked() {
 			f.refreshRoutes()
 		}
 	})
 
+	if !f.deps.Elevated {
+		f.routeAdminBanner(c)
+	}
+
 	kit.DrainErrorToast(&f.toaster, &f.routeErr, ui.ToastError)
+	kit.DrainErrorToast(&f.toaster, &f.routeActionErr, ui.ToastError)
+
+	// 弹窗先于空态声明：路由表为空时也能打开新增弹窗。
+	f.routeAddDialog(c)
+	f.routeDeleteDialog(c)
+
 	if len(f.routes) == 0 {
 		empty.View(c, empty.Spec{Icon: kit.IconEmptyInbox, Boxed: true, Title: i18n.T("net.noRoute")}, nil).
 			Grow(1).FillWidth()
@@ -192,13 +232,17 @@ func (f *Feature) routesView(c ui.C) {
 		{Title: i18n.T("net.col.metric"), Width: 80, Alignment: ui.TableAlignRight},
 		{Title: i18n.T("net.col.origin")},
 	}
+	var t ui.Box
 	ui.Scroll(c).FillWidth().FillHeight().Scrollbars().Children(func() {
-		ui.Table(c, &f.routeTable, ui.TableSpec{
+		t = ui.Table(c, &f.routeTable, ui.TableSpec{
 			Source:  &routeSource{rows: &f.routes},
 			Columns: columns,
 			Striped: true,
 		})
 	})
+	if idx, ok := t.RowClicked(); ok && idx >= 0 && idx < len(f.routes) {
+		f.askDeleteRoute(f.routes[idx])
+	}
 }
 
 // refreshPorts 枚举端口并反查进程名。

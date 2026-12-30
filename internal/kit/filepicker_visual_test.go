@@ -176,3 +176,91 @@ func TestFilePickerPreviewAndMultiSelect(t *testing.T) {
 		t.Fatalf("picked = %+v", picked)
 	}
 }
+
+// TestFilePickerAllowDirsPicksFolder 验证 AllowDirs 模式：单击目录选中而非进入，
+// 「选择」确认选中目录，「选择当前文件夹」直接确认当前目录。
+func TestFilePickerAllowDirsPicksFolder(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "keep.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var picked string
+	OpenFilePicker(FilePickerOptions{
+		InitialDir: dir,
+		AllowDirs:  true,
+		OnPick:     func(path string) { picked = path },
+	})
+	defer resetFilePicker()
+
+	theme := Build(ThemeDeepSeek, true)
+	page := ui.NewPage(ui.PageConfig{View: FilePickerModal, Theme: &theme})
+	session, err := headless.Open(ui.Configure(page, app.Config{Title: "picker-dirs", Width: 880, Height: 620}), nil, headless.Options{Scale: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(session.Close)
+
+	for i := 0; i < 30; i++ {
+		if err := session.Frame(); err != nil {
+			t.Fatal(err)
+		}
+		if session.HasText("sub") && session.HasText("选择当前文件夹") {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !session.HasText("sub") || !session.HasText("选择当前文件夹") {
+		t.Fatal("应显示目录列表与「选择当前文件夹」按钮")
+	}
+
+	// 单击目录：只选中，不进入（keep.txt 仍在当前列表）。
+	if err := session.ClickLabel("sub"); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if !session.HasText("keep.txt") {
+		t.Fatal("单击目录不应直接进入")
+	}
+	if err := session.ClickLabel("选择"); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if picked != sub {
+		t.Fatalf("picked = %q，期望选中的目录 %q", picked, sub)
+	}
+
+	// 重新打开，直接点「选择当前文件夹」。
+	picked = ""
+	OpenFilePicker(FilePickerOptions{
+		InitialDir: dir,
+		AllowDirs:  true,
+		OnPick:     func(path string) { picked = path },
+	})
+	for i := 0; i < 30; i++ {
+		if err := session.Frame(); err != nil {
+			t.Fatal(err)
+		}
+		if session.HasText("选择当前文件夹") && session.HasText("keep.txt") {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := session.ClickLabel("选择当前文件夹"); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if picked != dir {
+		t.Fatalf("picked = %q，期望当前目录 %q", picked, dir)
+	}
+}

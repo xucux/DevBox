@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-// IPv4 路由表的非 Windows 实现：解析 /proc/net/route。
+// IPv4 路由表的非 Windows 实现：解析 /proc/net/route，增删走 ip 命令。
 //
 // 该文件的地址是**小端**的 32 位整数（例如 0100007F = 127.0.0.1），
 // 这一点和端口表里的大端不同，两处解析必须分开写，别想着复用。
@@ -25,6 +25,7 @@ func listRoutes() ([]RouteEntry, error) {
 	}
 	defer file.Close()
 
+	indexes := interfaceIndexByName()
 	var out []RouteEntry
 	scanner := bufio.NewScanner(file)
 	first := true
@@ -35,6 +36,9 @@ func listRoutes() ([]RouteEntry, error) {
 			continue
 		}
 		if entry, ok := parseRouteLine(line); ok {
+			if indexes != nil {
+				entry.InterfaceIndex = indexes[entry.Interface]
+			}
 			out = append(out, entry)
 		}
 	}
@@ -68,6 +72,82 @@ func parseRouteLine(line string) (RouteEntry, bool) {
 		Metric:      metric,
 		Proto:       routeFlags(uint32(flags)),
 	}, true
+}
+
+// addRoute 新增一条 IPv4 路由（非持久，重启后失效）。
+func addRoute(spec RouteSpec) error {
+	dest, gateway, err := validateRouteSpec(spec)
+	if err != nil {
+		return fmt.Errorf("添加路由失败: %w", err)
+	}
+	if os.Geteuid() != 0 {
+		return wrapErr(ErrPermission, "添加路由失败: 需要 root 权限")
+	}
+	iface, err := net.InterfaceByIndex(spec.InterfaceIndex)
+	if err != nil {
+		return fmt.Errorf("添加路由失败: 找不到接口 %d", spec.InterfaceIndex)
+	}
+	args := linuxAddRouteArgs(dest.String(), spec.PrefixLen, gateway.String(), iface.Name, spec.Metric)
+	if out, err := runRouteCmd("ip", args...); err != nil {
+		return routeCmdErr("添加路由失败", out, err)
+	}
+	return nil
+}
+
+// deleteRoute 删除一条 IPv4 路由。
+func deleteRoute(entry RouteEntry) error {
+	if os.Geteuid() != 0 {
+		return wrapErr(ErrPermission, "删除路由失败: 需要 root 权限")
+	}
+	if _, ok := parseIPv4(entry.Destination); !ok {
+		return fmt.Errorf("删除路由失败: 目的网络格式不正确: %q", entry.Destination)
+	}
+	if entry.PrefixLen < 0 || entry.PrefixLen > 32 {
+		return fmt.Errorf("删除路由失败: 前缀长度超出范围: %d", entry.PrefixLen)
+	}
+	if _, ok := parseIPv4(entry.Gateway); !ok {
+		return fmt.Errorf("删除路由失败: 网关格式不正确: %q", entry.Gateway)
+	}
+	ifaceName := entry.Interface
+	if entry.InterfaceIndex > 0 {
+		if iface, err := net.InterfaceByIndex(entry.InterfaceIndex); err == nil {
+			ifaceName = iface.Name
+		}
+	}
+	if ifaceName == "" {
+		return fmt.Errorf("删除路由失败: 缺少接口")
+	}
+	args := linuxDelRouteArgs(entry.Destination, entry.PrefixLen, entry.Gateway, ifaceName, entry.Metric)
+	if out, err := runRouteCmd("ip", args...); err != nil {
+		return routeCmdErr("删除路由失败", out, err)
+	}
+	return nil
+}
+
+// linuxAddRouteArgs 拼 `ip route add` 参数（直连路由 omit via）。
+func linuxAddRouteArgs(dest string, prefix int, gateway, iface string, metric int) []string {
+	args := []string{"route", "add", fmt.Sprintf("%s/%d", dest, prefix)}
+	if gateway != "" && gateway != "0.0.0.0" {
+		args = append(args, "via", gateway)
+	}
+	args = append(args, "dev", iface)
+	if metric > 0 {
+		args = append(args, "metric", strconv.Itoa(metric))
+	}
+	return args
+}
+
+// linuxDelRouteArgs 拼 `ip route del` 参数。
+func linuxDelRouteArgs(dest string, prefix int, gateway, iface string, metric int) []string {
+	args := []string{"route", "del", fmt.Sprintf("%s/%d", dest, prefix)}
+	if gateway != "" && gateway != "0.0.0.0" {
+		args = append(args, "via", gateway)
+	}
+	args = append(args, "dev", iface)
+	if metric > 0 {
+		args = append(args, "metric", strconv.Itoa(metric))
+	}
+	return args
 }
 
 // leIPv4 把小端十六进制地址转成点分字符串。

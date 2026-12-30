@@ -438,3 +438,114 @@ func TestPickerPickOrder(t *testing.T) {
 		t.Fatalf("多选顺序 = %+v", picked)
 	}
 }
+
+// resetFilePicker 关闭全局文件选择器并清掉回调，避免测试间互相影响。
+func resetFilePicker() {
+	filePicker.mu.Lock()
+	filePicker.open = false
+	filePicker.onPick = nil
+	filePicker.onPickMany = nil
+	filePicker.allowDirs = false
+	filePicker.mu.Unlock()
+}
+
+func TestPickerAllowDirsConfirmsSelectedDir(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var picked string
+	OpenFilePicker(FilePickerOptions{
+		InitialDir: dir,
+		AllowDirs:  true,
+		OnPick:     func(path string) { picked = path },
+	})
+	defer resetFilePicker()
+	waitPickerEntries(t, 2)
+
+	// 目录排在前面：选中 sub 后确认应直接回调目录本身，而不是进入它。
+	filePicker.mu.Lock()
+	if !filePicker.entries[0].Dir || filePicker.entries[0].Name != "sub" {
+		filePicker.mu.Unlock()
+		t.Fatalf("entries = %+v", filePicker.entries)
+	}
+	filePicker.selected = 0
+	filePicker.mu.Unlock()
+	filePicker.confirm()
+	if picked != sub {
+		t.Fatalf("picked = %q，期望目录 %q", picked, sub)
+	}
+	filePicker.mu.Lock()
+	open := filePicker.open
+	filePicker.mu.Unlock()
+	if open {
+		t.Fatal("确认后选择器应关闭")
+	}
+}
+
+func TestPickerAllowDirsConfirmCurrentFolder(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "a.txt")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var picked string
+	OpenFilePicker(FilePickerOptions{
+		InitialDir: dir,
+		AllowDirs:  true,
+		OnPick:     func(path string) { picked = path },
+	})
+	defer resetFilePicker()
+	waitPickerEntries(t, 1)
+
+	// 非目录不能作为「当前文件夹」确认。
+	filePicker.confirmDir(file)
+	if picked != "" {
+		t.Fatalf("非目录不应回调，得到 %q", picked)
+	}
+	filePicker.mu.Lock()
+	stillOpen := filePicker.open
+	filePicker.mu.Unlock()
+	if !stillOpen {
+		t.Fatal("选中非法目录后选择器应保持打开")
+	}
+
+	filePicker.confirmDir(dir)
+	if picked != dir {
+		t.Fatalf("picked = %q，期望当前目录 %q", picked, dir)
+	}
+}
+
+func TestPickerWithoutAllowDirsStillEntersDir(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var picked string
+	OpenFilePicker(FilePickerOptions{
+		InitialDir: dir,
+		OnPick:     func(path string) { picked = path },
+	})
+	defer resetFilePicker()
+	waitPickerEntries(t, 1)
+
+	filePicker.mu.Lock()
+	filePicker.selected = 0
+	filePicker.mu.Unlock()
+	filePicker.confirm()
+	if picked != "" {
+		t.Fatalf("未开启 AllowDirs 时确认目录不应回调，得到 %q", picked)
+	}
+	filePicker.mu.Lock()
+	navDir := filePicker.dir
+	open := filePicker.open
+	filePicker.mu.Unlock()
+	if navDir != sub || !open {
+		t.Fatalf("应进入目录 %q 且保持打开，实际 dir=%q open=%v", sub, navDir, open)
+	}
+}

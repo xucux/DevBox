@@ -45,6 +45,8 @@ func main() {
 	showVersion := flag.Bool("version", false, "打印版本后退出")
 	// -autostart 由开机自启项传入：启动后隐藏主窗口，只留在托盘。
 	startHidden := flag.Bool("autostart", false, "开机自启：启动后隐藏到托盘")
+	// -page 指定启动后直接打开的功能页（如 net.routes）；由「以管理员身份重启」传入。
+	startPage := flag.String("page", "", "启动后直接打开的功能页（如 net.routes）")
 	flag.Parse()
 	if *showVersion {
 		fmt.Printf("devbox %s\n", version)
@@ -98,6 +100,7 @@ func main() {
 		Version:     version,
 		Instance:    instance,
 		StartHidden: *startHidden,
+		StartPage:   *startPage,
 	}); err != nil {
 		logger.Error("界面退出", "err", err)
 		os.Exit(1)

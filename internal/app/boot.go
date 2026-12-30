@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 
 	vivaapp "github.com/vivaui/viva/app"
@@ -52,6 +53,9 @@ type Options struct {
 	Instance *Instance
 	// StartHidden 为真时窗口创建后立即隐藏，只留托盘（开机自启）。
 	StartHidden bool
+	// StartPage 是启动后直接打开的功能页（如 "net.routes"），空表示默认首页。
+	// 目前由「以管理员身份重启」携带 -page 传入，让提权副本回到原页面。
+	StartPage string
 }
 
 // Boot 打开主窗口、迷你面板与托盘，进入事件循环，直到用户从托盘退出。
@@ -76,21 +80,24 @@ func Boot(o Options) error {
 	// elevating 防重复点击：系统确认框可能要等好几秒。
 	var elevating atomic.Bool
 	var quitApp func()
-	var requestElevate func()
+	// requestElevate 的 args 会原样传给管理员副本（如 "-page net.routes"）。
+	var requestElevate func(args ...string)
 
 	kit.SetFilePickerInvalidator(func() { invalidator.Invalidate() })
 	kit.SetFilePickerLabels(kit.FilePickerLabels{
-		Title:     i18n.T("filepicker.title"),
-		Up:        i18n.T("filepicker.up"),
-		Home:      i18n.T("filepicker.home"),
-		Desktop:   i18n.T("filepicker.desktop"),
-		Downloads: i18n.T("filepicker.downloads"),
-		Computer:  i18n.T("filepicker.computer"),
-		Open:      i18n.T("filepicker.open"),
-		Cancel:    i18n.T("filepicker.cancel"),
-		Empty:     i18n.T("filepicker.empty"),
-		Loading:   i18n.T("filepicker.loading"),
-		Error:     i18n.T("filepicker.error"),
+		Title:        i18n.T("filepicker.title"),
+		Up:           i18n.T("filepicker.up"),
+		Home:         i18n.T("filepicker.home"),
+		Desktop:      i18n.T("filepicker.desktop"),
+		Downloads:    i18n.T("filepicker.downloads"),
+		Computer:     i18n.T("filepicker.computer"),
+		Open:         i18n.T("filepicker.open"),
+		Cancel:       i18n.T("filepicker.cancel"),
+		Select:       i18n.T("filepicker.select"),
+		SelectFolder: i18n.T("filepicker.selectFolder"),
+		Empty:        i18n.T("filepicker.empty"),
+		Loading:      i18n.T("filepicker.loading"),
+		Error:        i18n.T("filepicker.error"),
 
 		EmptyImages: i18n.T("filepicker.emptyImages"),
 		NotImage:    i18n.T("filepicker.notImage"),
@@ -316,11 +323,21 @@ func Boot(o Options) error {
 	views["process"] = processFeature
 	handoff.RegisterNamed("process", processFeature, "process.tab.fileLock")
 
-	// 端口与路由：只读查询，无自动刷新（切走即无开销）。
-	netFeature := net.New(net.Deps{
+	// 端口与路由：端口只读；路由增删需要管理员权限，非管理员给站内提权入口。
+	netDeps := net.Deps{
 		I18n:       i18n,
 		Invalidate: func() { invalidator.Invalidate() },
-	})
+		Elevated:   platform.IsElevated(),
+		RelaunchElevated: func() {
+			if requestElevate != nil {
+				requestElevate("-page", "net.routes")
+			}
+		},
+	}
+	if o.StartPage == "net.routes" {
+		netDeps.StartTab = net.TabRoutes
+	}
+	netFeature := net.New(netDeps)
 	views["net"] = netFeature
 
 	// 环境变量：用户级读写 + 写前快照。系统 Path 只读（D-18）。
@@ -616,7 +633,7 @@ func Boot(o Options) error {
 	//   - 先释放单实例端口，否则副本启动时会把自己当成第二实例直接退出；
 	//   - 用户拒绝（ErrElevationDeclined）时抢回端口，界面照常可用；
 	//   - 副本起来了就结束自己：两个进程同时写配置与数据库会互相锁死。
-	requestElevate = func() {
+	requestElevate = func(args ...string) {
 		if !elevate.Supported() || elevate.Running() {
 			return
 		}
@@ -625,7 +642,7 @@ func Boot(o Options) error {
 		}
 		go func() {
 			_ = o.Instance.Close()
-			err := elevate.Restart()
+			err := elevate.Restart(args...)
 			if err != nil {
 				elevating.Store(false)
 				_ = o.Instance.Reacquire()
@@ -691,6 +708,14 @@ func Boot(o Options) error {
 			return openErr
 		}
 		win = opened
+		if o.StartPage != "" {
+			// 只看功能 ID（"net.routes" → "net"）；子 tab 由各 feature 的装配项决定。
+			featureID := o.StartPage
+			if idx := strings.IndexByte(featureID, '.'); idx > 0 {
+				featureID = featureID[:idx]
+			}
+			sh.Activate(featureID)
+		}
 		if o.StartHidden {
 			// 开机自启：不闪主窗口，直接留在托盘。
 			win.Hide()

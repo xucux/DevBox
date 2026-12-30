@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
@@ -20,6 +21,7 @@ import (
 	"github.com/vivaui/viva/ui"
 
 	"github.com/xucux/devbox/internal/kit"
+	"github.com/xucux/devbox/internal/platform"
 )
 
 // shot 把当前帧写成 PNG。
@@ -52,7 +54,7 @@ func TestRenderNet(t *testing.T) {
 		t.Fatal(err)
 	}
 	theme := kit.Build(kit.ThemeDeepSeek, true)
-	feature := New(Deps{I18n: i18n})
+	feature := New(Deps{I18n: i18n, RelaunchElevated: func() {}})
 	feature.refreshPorts()
 
 	page := ui.NewPage(ui.PageConfig{View: feature.View, Theme: &theme})
@@ -90,5 +92,46 @@ func TestRenderNet(t *testing.T) {
 	if err := session.Frame(); err != nil {
 		t.Fatal(err)
 	}
+	// 非管理员：权限提示条 + 以管理员身份重启。
+	shot(t, session, "net-routes-need-admin.png")
+
+	// 管理员视角：新增/删除入口可用。
+	feature.deps.Elevated = true
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
 	shot(t, session, "net-routes.png")
+
+	// 新增路由弹窗：目检表单布局、下拉与提示文案。
+	feature.routeAddOpen = true
+	feature.routeAddErr = ""
+	feature.routeForm = routeForm{Mask: "24", Metric: "1"}
+	feature.routeIfaces, _ = platform.ListRouteInterfaces()
+	feature.routeForm.Iface = feature.defaultRouteInterface()
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Wait(200 * time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Frame(); err != nil {
+		t.Fatal(err)
+	}
+	shot(t, session, "net-routes-add.png")
+
+	// 删除确认弹窗：展示完整条目。
+	feature.routeAddOpen = false
+	if len(feature.routes) > 0 {
+		feature.askDeleteRoute(feature.routes[0])
+		if err := session.Frame(); err != nil {
+			t.Fatal(err)
+		}
+		if err := session.Wait(200 * time.Millisecond); err != nil {
+			t.Fatal(err)
+		}
+		if err := session.Frame(); err != nil {
+			t.Fatal(err)
+		}
+		shot(t, session, "net-routes-delete.png")
+	}
 }
