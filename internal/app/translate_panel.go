@@ -11,7 +11,8 @@ import (
 	"github.com/xucux/devbox/internal/shell"
 )
 
-// openTranslatePanel 创建快速翻译面板，并注册全局快捷键 Ctrl+Alt+T。
+// openTranslatePanel 创建快速翻译面板；全局快捷键（默认 Ctrl+Alt+T）由调用方
+// 在窗口就绪后统一注册，设置页改键走同一条通路。
 //
 // 窗口配方与迷你便签一致：自定义标题栏（能拖动）+ 1px 标题栏 + 全透明窗口按钮
 // + 逐像素透明。两条踩过的坑见 fixdoc/2026-12-06-迷你面板透明度无法到100 与
@@ -24,8 +25,6 @@ func openTranslatePanel(
 	cfg core.TranslatePanelCfg,
 	target **vivaapp.Window,
 	o Options,
-	invalidator *vivaapp.Invalidator,
-	toggle func(),
 ) {
 	transparent := gfx.Color{}
 	panelCfg := translatePanelWindowConfig(cfg)
@@ -59,24 +58,6 @@ func openTranslatePanel(
 	*target = win
 	_ = win.SetAlwaysOnTop(cfg.AlwaysOnTop)
 	win.Hide()
-
-	// 系统级注册：回调不在窗口线程，交给 invalidator 投递。
-	stop, hkErr := vivaapp.RegisterGlobalShortcut(vivaapp.GlobalShortcut{
-		Modifiers: gfx.ModifierControl | gfx.ModifierAlt,
-		Key:       "T",
-	}, toggle)
-	if hkErr != nil {
-		// 被其它程序占用是常见情况（IDEA 的 Surround With 就是 Ctrl+Alt+T）。
-		// 托盘菜单仍能打开面板，所以这里只记日志、不打断启动。
-		if o.Logger != nil {
-			o.Logger.Warn("全局快捷键 Ctrl+Alt+T 注册失败（可能被占用），面板仍可从托盘打开", "err", hkErr)
-		}
-		return
-	}
-	_ = stop
-	if o.Logger != nil {
-		o.Logger.Info("翻译面板就绪", "hotkey", "Ctrl+Alt+T")
-	}
 }
 
 // translatePanelWindowConfig 是翻译面板的窗口配置。

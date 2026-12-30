@@ -515,6 +515,8 @@ func Boot(o Options) error {
 	// togglePanel 显示/收起迷你便签面板：先声明再赋实现，因为外壳的标题栏按钮
 	// 要引用它（Deps.ToggleMiniPanel），而面板窗口在 sh 之后才创建。
 	var togglePanel func()
+	// onShortcuts 是设置页保存全局快捷键后的回调，实现要等窗口与面板就绪才可用。
+	var onShortcuts func(core.ShortcutSettings) string
 
 	sh := shell.New(shell.Deps{
 		I18n:           i18n,
@@ -621,6 +623,22 @@ func Boot(o Options) error {
 				o.Logger.Warn("保存剪贴板偏好失败", "err", err)
 			}
 			clipFeature.Apply(cfg)
+		},
+		Shortcuts: core.ShortcutSettings{
+			MiniPanel: core.ShortcutBinding{
+				Keys:    o.Config.UI.MiniPanel.Hotkey,
+				Enabled: o.Config.UI.MiniPanel.HotkeyEnabled,
+			},
+			Translate: core.ShortcutBinding{
+				Keys:    o.Config.Translate.Hotkey,
+				Enabled: o.Config.Translate.HotkeyEnabled,
+			},
+		},
+		OnShortcuts: func(s core.ShortcutSettings) string {
+			if onShortcuts == nil {
+				return ""
+			}
+			return onShortcuts(s)
 		},
 		OnPrefs: func(themeID kit.ThemeID, mode kit.Mode, lang kit.Lang) {
 			// 窗口线程上的回调不做重活：config 只有几百字节，一次原子写是微秒级。
@@ -738,7 +756,7 @@ func Boot(o Options) error {
 			win.Hide()
 		}
 
-		openPanel(application, panel, sh, i18n, mini, &panelWin, o, &invalidator, togglePanel)
+		openPanel(application, panel, sh, i18n, mini, &panelWin, o)
 		// 唤出：先 Prepare（读剪贴板 + 抢焦点）再显示；收起时记位置。
 		toggleTranslate = func() {
 			if translatePanelWin == nil {
@@ -755,11 +773,52 @@ func Boot(o Options) error {
 			translatePanelWin.Hide()
 		}
 		openTranslatePanel(application, translatePanel, sh, i18n, translateMini,
-			&translatePanelWin, o, &invalidator, func() {
-				if toggleTranslate != nil {
-					invalidator.Post(toggleTranslate)
+			&translatePanelWin, o)
+
+		// 两个面板窗口就绪后注册系统级热键；设置页改键时走同一条 applyHotkeys。
+		miniHotkey := &globalHotkey{}
+		translateHotkey := &globalHotkey{}
+		applyHotkeys := func() string {
+			problems := make([]string, 0, 2)
+			if err := miniHotkey.bind(o.Config.UI.MiniPanel.Hotkey, o.Config.UI.MiniPanel.HotkeyEnabled, func() {
+				invalidator.Post(togglePanel)
+			}); err != nil {
+				problems = append(problems, err.Error())
+				if o.Logger != nil {
+					o.Logger.Warn("迷你便签全局快捷键注册失败",
+						"hotkey", o.Config.UI.MiniPanel.Hotkey, "err", err)
 				}
-			})
+			}
+			if err := translateHotkey.bind(o.Config.Translate.Hotkey, o.Config.Translate.HotkeyEnabled, func() {
+				invalidator.Post(toggleTranslate)
+			}); err != nil {
+				problems = append(problems, err.Error())
+				if o.Logger != nil {
+					o.Logger.Warn("快速翻译全局快捷键注册失败",
+						"hotkey", o.Config.Translate.Hotkey, "err", err)
+				}
+			}
+			return strings.Join(problems, "；")
+		}
+		onShortcuts = func(s core.ShortcutSettings) string {
+			o.Config.UI.MiniPanel.Hotkey = s.MiniPanel.Keys
+			o.Config.UI.MiniPanel.HotkeyEnabled = s.MiniPanel.Enabled
+			o.Config.Translate.Hotkey = s.Translate.Keys
+			o.Config.Translate.HotkeyEnabled = s.Translate.Enabled
+			if err := core.Save(o.Paths, o.Config); err != nil && o.Logger != nil {
+				o.Logger.Warn("保存快捷键配置失败", "err", err)
+			}
+			return applyHotkeys()
+		}
+		if problem := applyHotkeys(); problem != "" {
+			if o.Logger != nil {
+				o.Logger.Info("全局快捷键未全部生效", "problems", problem)
+			}
+		} else if o.Logger != nil {
+			o.Logger.Info("全局快捷键就绪",
+				"miniPanel", o.Config.UI.MiniPanel.Hotkey,
+				"translate", o.Config.Translate.Hotkey)
+		}
 
 		// 窗口就绪后再接管剪贴板：先收录当前内容，再订阅变化（回调线程未定义，
 		// 内部会 Post 回窗口线程）。
@@ -864,7 +923,8 @@ func (s lanchatNotesSource) ReadNote(rel string) (string, error) {
 	return body, err
 }
 
-// openPanel 创建迷你面板窗口并注册全局快捷键 Ctrl+Alt+N。
+// openPanel 创建迷你面板窗口；全局快捷键由调用方在窗口就绪后统一注册
+// （默认 Ctrl+Alt+N，可在设置里改）。
 //
 // 面板是「逐像素透明 + 无系统标题栏」的窗口：纸面透明度由页面自己画，
 // 关闭只隐藏，位置在隐藏时写回配置。
@@ -876,8 +936,6 @@ func openPanel(
 	mini core.MiniPanelConfig,
 	target **vivaapp.Window,
 	o Options,
-	invalidator *vivaapp.Invalidator,
-	toggle func(),
 ) {
 	transparent := gfx.Color{}
 	panelCfg := panelWindowConfig(mini)
@@ -911,24 +969,6 @@ func openPanel(
 	*target = win
 	_ = win.SetAlwaysOnTop(mini.AlwaysOnTop)
 	win.Hide()
-
-	// 全局快捷键的回调可能不在窗口线程：回到窗口线程再动窗口。
-	stop, hkErr := vivaapp.RegisterGlobalShortcut(vivaapp.GlobalShortcut{
-		Modifiers: gfx.ModifierControl | gfx.ModifierAlt,
-		Key:       "N",
-	}, func() {
-		invalidator.Post(toggle)
-	})
-	if hkErr != nil {
-		if o.Logger != nil {
-			o.Logger.Warn("全局快捷键 Ctrl+Alt+N 注册失败", "err", hkErr)
-		}
-		return
-	}
-	_ = stop
-	if o.Logger != nil {
-		o.Logger.Info("迷你面板就绪", "hotkey", "Ctrl+Alt+N")
-	}
 }
 
 // panelWindowConfig 是迷你面板的窗口配置。

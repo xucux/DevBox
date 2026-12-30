@@ -580,3 +580,55 @@ func TestNormalizeTitlebarTools(t *testing.T) {
 		t.Fatalf("applyDefaults 未归一化标题栏工具：%v", cfg.UI.TitlebarTools)
 	}
 }
+
+// 全局热键写法：别名/顺序/大小写都归一，裸按键与残缺写法判非法。
+func TestNormalizeHotkey(t *testing.T) {
+	for input, want := range map[string]string{
+		" Ctrl + Alt + N ": "ctrl+alt+n",
+		"alt+control+n":    "ctrl+alt+n",
+		"shift+meta+f12":   "shift+meta+f12",
+		"cmd+option+space": "alt+meta+space",
+		"ctrl+shift+p":     "ctrl+shift+p",
+	} {
+		if got := NormalizeHotkey(input); got != want {
+			t.Fatalf("NormalizeHotkey(%q) = %q，想要 %q", input, got, want)
+		}
+	}
+	for _, bad := range []string{"", "n", "ctrl", "ctrl+", "ctrl+a+b", "ctrl+f25", "ctrl+中文", "hyper+n"} {
+		if got := NormalizeHotkey(bad); got != "" {
+			t.Fatalf("NormalizeHotkey(%q) = %q，应为空串", bad, got)
+		}
+	}
+}
+
+// 迷你面板热键的默认值与「用户关掉不复活」语义。
+func TestMiniPanelHotkeyDefaults(t *testing.T) {
+	def := Default().UI.MiniPanel
+	if def.Hotkey != DefaultMiniPanelHotkey || !def.HotkeyEnabled {
+		t.Fatalf("迷你面板默认热键不对: %+v", def)
+	}
+	// 旧配置没有 hotkey 字段：补默认并启用。
+	cfg := &Config{}
+	applyDefaults(cfg)
+	if cfg.UI.MiniPanel.Hotkey != DefaultMiniPanelHotkey || !cfg.UI.MiniPanel.HotkeyEnabled {
+		t.Fatalf("旧配置未补迷你面板热键: %+v", cfg.UI.MiniPanel)
+	}
+	// 显式关掉后再次归一化不能打开。
+	cfg2 := &Config{UI: UIConfig{MiniPanel: MiniPanelConfig{
+		Width: 340, Height: 460, Opacity: 0.92,
+		Hotkey: DefaultMiniPanelHotkey, HotkeyEnabled: false,
+	}}}
+	applyDefaults(cfg2)
+	if cfg2.UI.MiniPanel.HotkeyEnabled {
+		t.Fatal("用户关掉的迷你面板热键被重新打开了")
+	}
+	// 手改配置写成非法组合：回落默认键。
+	cfg3 := &Config{UI: UIConfig{MiniPanel: MiniPanelConfig{
+		Width: 340, Height: 460, Opacity: 0.92,
+		Hotkey: "ctrl+中文", HotkeyEnabled: true,
+	}}}
+	applyDefaults(cfg3)
+	if cfg3.UI.MiniPanel.Hotkey != DefaultMiniPanelHotkey {
+		t.Fatalf("非法热键未回落默认：%q", cfg3.UI.MiniPanel.Hotkey)
+	}
+}

@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DevBox · 图片压缩/改尺寸 增加裁剪 设计稿</title>
+<style>
+  :root, html[data-theme="dark"] {
+    --bg: #070A12;
+    --page: #101623;
+    --card: #1A2233;
+    --card-2: #212B3F;
+    --hover: #283349;
+    --border: #34405A;
+    --border-soft: #253047;
+    --fg: #ECEEF2;
+    --muted: #8A93A0;
+    --faint: #5E6A7C;
+    --accent: #4A67F4;
+    --accent-bright: #6C83FF;
+    --accent-weak: rgba(91,118,255,.16);
+    --accent-line: rgba(91,118,255,.48);
+    --danger: #F87171;
+    --success: #4ADE80;
+    --shadow: 0 26px 64px rgba(0,0,0,.5);
+    --shadow-sm: 0 8px 22px rgba(0,0,0,.35);
+    --mono: "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
+  }
+  html[data-theme="light"] {
+    --bg: #E5E9F6;
+    --page: #F3F5FC;
+    --card: #FBFCFE;
+    --card-2: #EDF1FA;
+    --hover: #DCE2F1;
+    --border: #C4CEE4;
+    --border-soft: #DDE3F2;
+    --fg: #14171C;
+    --muted: #5B6470;
+    --faint: #8A93A0;
+    --accent: #3B5BE0;
+    --accent-bright: #4A67F4;
+    --accent-weak: rgba(74,103,244,.12);
+    --accent-line: rgba(74,103,244,.42);
+    --shadow: 0 26px 64px rgba(30,44,90,.22);
+    --shadow-sm: 0 8px 22px rgba(30,44,90,.14);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 13px/1.55 "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+    padding: 28px 24px 64px;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  header.top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
+  h1 { font-size: 20px; margin: 0 0 4px; letter-spacing: .2px; }
+  .sub { color: var(--muted); font-size: 12px; }
+  .theme-btn {
+    background: var(--card); color: var(--fg); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 12px; font-size: 12px; cursor: pointer;
+  }
+  .theme-btn:hover { background: var(--hover); }
+
+  .section-title { display: flex; align-items: center; gap: 10px; margin: 30px 0 12px; font-size: 14px; font-weight: 600; }
+  .section-title .num {
+    width: 22px; height: 22px; border-radius: 6px; background: var(--accent-weak);
+    color: var(--accent-bright); display: inline-flex; align-items: center; justify-content: center;
+    font: 600 12px/1 var(--mono);
+  }
+  .section-title small { font-weight: 400; color: var(--muted); font-size: 12px; }
+
+  .note-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; margin-top: 14px; }
+  .note {
+    display: flex; gap: 10px; background: var(--card); border: 1px solid var(--border-soft);
+    border-radius: 10px; padding: 10px 12px; font-size: 12px; color: var(--muted);
+  }
+  .note b { color: var(--fg); font-weight: 600; }
+  .badge {
+    flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--accent);
+    color: #fff; font: 600 11px/18px var(--mono); text-align: center; margin-top: 1px;
+  }
+
+  /* ============ 模拟应用窗口 ============ */
+  .app {
+    background: var(--page); border: 1px solid var(--border-soft); border-radius: 14px;
+    overflow: hidden; box-shadow: var(--shadow);
+  }
+  .app-bar {
+    height: 34px; background: var(--card); border-bottom: 1px solid var(--border-soft);
+    display: flex; align-items: center; gap: 8px; padding: 0 12px; color: var(--muted); font-size: 11px;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border); }
+  .app-body { padding: 14px 16px 18px; position: relative; }
+
+  .row { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+  .btn {
+    height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid transparent;
+    background: var(--accent); color: #fff; font-size: 12px; display: inline-flex;
+    align-items: center; gap: 6px; white-space: nowrap; user-select: none;
+  }
+  .btn.soft { background: var(--card-2); color: var(--fg); border-color: var(--border); }
+  .btn.ghost { background: transparent; color: var(--fg); border-color: var(--border); }
+  .btn.small { height: 26px; padding: 0 10px; font-size: 11px; border-radius: 7px; }
+  .btn.disabled { opacity: .42; }
+  .btn .ico { width: 13px; height: 13px; display: inline-block; }
+  .field {
+    height: 30px; flex: 1; min-width: 0; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--card); padding: 0 10px; display: flex; align-items: center;
+    color: var(--fg); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .field.mono { font-family: var(--mono); font-size: 11px; }
+  .field.w80 { flex: none; width: 78px; }
+  .label { color: var(--muted); font-size: 11px; }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; height: 28px; }
+  .seg span { padding: 0 12px; display: inline-flex; align-items: center; font-size: 11px; color: var(--muted); }
+  .seg span.on { background: var(--card-2); color: var(--fg); }
+  .spacer { flex: 1; }
+  .select {
+    height: 28px; min-width: 62px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--card); padding: 0 8px; display: inline-flex; align-items: center;
+    justify-content: space-between; gap: 8px; font-size: 11px; color: var(--fg);
+  }
+  .caret { width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid var(--muted); }
+  .check {
+    width: 14px; height: 14px; border-radius: 4px; background: var(--accent);
+    display: inline-flex; align-items: center; justify-content: center; color: #fff; font-size: 10px;
+  }
+  .chip {
+    height: 26px; padding: 0 9px; border-radius: 999px; background: var(--accent-weak);
+    border: 1px solid var(--accent-line); color: var(--accent-bright);
+    font-size: 11px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  }
+
+  .preview-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; margin-top: 4px; }
+  .pv-title { color: var(--muted); font-size: 11px; margin-bottom: 4px; }
+  .pv-box {
+    height: 230px; display: flex; align-items: center; justify-content: center;
+    background:
+      linear-gradient(45deg, var(--card-2) 25%, transparent 25%, transparent 75%, var(--card-2) 75%),
+      linear-gradient(45deg, var(--card-2) 25%, transparent 25%, transparent 75%, var(--card-2) 75%);
+    background-size: 16px 16px; background-position: 0 0, 8px 8px;
+    border: 1px dashed var(--border-soft); border-radius: 10px;
+  }
+  .pv-meta { color: var(--muted); font-size: 10px; margin-top: 4px; }
+  .pv-meta b { color: var(--accent-bright); font-weight: 500; }
+
+  /* 示意图片（纯 CSS/SVG 画一张风景占位） */
+  .pic { border-radius: 6px; overflow: hidden; display: block; }
+  .pic.orig { width: 110px; height: 196px; }
+  .pic.out { width: 184px; height: 168px; }
+
+  /* 带标注的入口 */
+  .callout-anchor { position: relative; }
+  .callout-anchor .pin {
+    position: absolute; top: -22px; right: 50%; transform: translateX(50%);
+    font: 600 10px/1 var(--mono); color: #fff; background: var(--accent);
+    padding: 3px 6px; border-radius: 6px; white-space: nowrap;
+    box-shadow: 0 4px 10px rgba(74,103,244,.35);
+  }
+  .callout-anchor .pin::after {
+    content: ""; position: absolute; left: 50%; bottom: -4px; transform: translateX(-50%);
+    border: 4px solid transparent; border-top-color: var(--accent); border-bottom: 0;
+  }
+
+  /* ============ 裁剪弹窗 ============ */
+  .stage { position: relative; border-radius: 14px; overflow: hidden; }
+  .backdrop {
+    position: absolute; inset: 0; background: rgba(4,7,14,.62);
+  }
+  html[data-theme="light"] .backdrop { background: rgba(23,32,60,.34); }
+  .modal {
+    position: relative; margin: 26px auto 30px; width: min(780px, 94%);
+    background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+    box-shadow: var(--shadow); overflow: hidden;
+  }
+  .modal-head {
+    height: 42px; padding: 0 14px; display: flex; align-items: center; gap: 8px;
+    border-bottom: 1px solid var(--border-soft); font-size: 13px; font-weight: 600;
+  }
+  .modal-head .x { margin-left: auto; color: var(--muted); font-size: 15px; line-height: 1; }
+  .modal-body { padding: 14px; display: flex; gap: 16px; }
+  .modal-foot {
+    padding: 0 14px 14px; display: flex; justify-content: flex-end; gap: 8px;
+  }
+
+  .crop-view {
+    position: relative; width: 500px; height: 400px; flex: none;
+    border-radius: 12px; background: #0B0F18; overflow: hidden;
+    outline: 1px solid var(--border-soft);
+  }
+  html[data-theme="light"] .crop-view { background: #DCE2F0; }
+  .crop-img {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+    width: 240px; height: 370px;
+  }
+  .crop-box {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -54%);
+    width: 252px; height: 236px;
+    outline: 1.5px dashed transparent;
+  }
+  /* 蒙层：用超大 box-shadow 遮住框外 */
+  .crop-box .shade {
+    position: absolute; inset: 0; box-shadow: 0 0 0 999px rgba(4,7,14,.62);
+    pointer-events: none;
+  }
+  html[data-theme="light"] .crop-box .shade { box-shadow: 0 0 0 999px rgba(23,32,60,.4); }
+  .crop-box .edge { position: absolute; inset: 0; border: 2px solid #fff; border-radius: 1px; pointer-events: none; }
+  .crop-box .grid-i { position: absolute; background: rgba(255,255,255,.42); }
+  .crop-box .grid-i.v { top: 0; bottom: 0; width: 1px; }
+  .crop-box .grid-i.h { left: 0; right: 0; height: 1px; }
+  .handle {
+    position: absolute; width: 10px; height: 10px; background: #fff; border-radius: 2px;
+    box-shadow: 0 1px 4px rgba(0,0,0,.45);
+  }
+  .handle.tl { left: -6px; top: -6px; }
+  .handle.tc { left: 50%; top: -6px; transform: translateX(-50%); }
+  .handle.tr { right: -6px; top: -6px; }
+  .handle.ml { left: -6px; top: 50%; transform: translateY(-50%); }
+  .handle.mr { right: -6px; top: 50%; transform: translateY(-50%); }
+  .handle.bl { left: -6px; bottom: -6px; }
+  .handle.bc { left: 50%; bottom: -6px; transform: translateX(-50%); }
+  .handle.br { right: -6px; bottom: -6px; }
+  .size-tip {
+    position: absolute; left: 50%; bottom: -26px; transform: translateX(-50%);
+    background: rgba(10,14,22,.82); color: #fff; font: 500 10px/1 var(--mono);
+    padding: 4px 7px; border-radius: 5px; white-space: nowrap;
+  }
+
+  .crop-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+  .side-title { color: var(--muted); font-size: 11px; }
+  .prop-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .prop-grid .cell { display: flex; align-items: center; gap: 6px; }
+  .prop-grid .cell .label { width: 12px; flex: none; }
+  .prop-grid .field { height: 28px; }
+  .crop-preview {
+    display: flex; flex-direction: column; gap: 5px;
+  }
+  .crop-preview-box {
+    height: 128px; border-radius: 10px; border: 1px solid var(--border-soft);
+    background:
+      linear-gradient(45deg, var(--card-2) 25%, transparent 25%, transparent 75%, var(--card-2) 75%),
+      linear-gradient(45deg, var(--card-2) 25%, transparent 25%, transparent 75%, var(--card-2) 75%);
+    background-size: 12px 12px; background-position: 0 0, 6px 6px;
+    display: flex; align-items: center; justify-content: center; overflow: hidden;
+  }
+  .crop-preview-box .slice { width: 168px; height: 110px; border-radius: 4px; overflow: hidden; }
+  .hint { color: var(--muted); font-size: 11px; line-height: 1.7; }
+  .hint kbd {
+    font: 600 10px/1 var(--mono); background: var(--card-2); border: 1px solid var(--border);
+    border-radius: 4px; padding: 2px 4px; color: var(--fg);
+  }
+  .side-foot { margin-top: auto; display: flex; align-items: center; gap: 8px; }
+  .out-meta { color: var(--muted); font-size: 11px; }
+  .out-meta b { color: var(--fg); font-weight: 600; }
+
+  /* 弹窗内标注圆点 */
+  .npin {
+    position: absolute; width: 18px; height: 18px; border-radius: 50%; background: var(--accent);
+    color: #fff; font: 600 10px/18px var(--mono); text-align: center;
+    box-shadow: 0 0 0 3px rgba(74,103,244,.25); z-index: 5;
+  }
+
+  /* 比例下拉展开态示意 */
+  .dropdown {
+    position: absolute; width: 168px; border-radius: 10px; border: 1px solid var(--border);
+    background: var(--card-2); box-shadow: var(--shadow-sm); overflow: hidden; z-index: 6;
+    font-size: 11px;
+  }
+  .dropdown .opt { padding: 7px 10px; display: flex; justify-content: space-between; color: var(--fg); }
+  .dropdown .opt.on { background: var(--accent-weak); color: var(--accent-bright); }
+  .dropdown .opt small { color: var(--muted); font-family: var(--mono); }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 10px; color: var(--muted); font-size: 11px; }
+  .legend span b { color: var(--fg); }
+  @media (max-width: 860px) {
+    .note-grid { grid-template-columns: 1fr; }
+    .modal-body { flex-direction: column; }
+    .crop-view { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>图片压缩 / 改尺寸 · 增加裁剪</h1>
+      <div class="sub">计划：plan/2026-12-30-图片压缩改尺寸增加裁剪.md ｜ 设计稿为静态示意，交互以文字说明为准</div>
+    </div>
+    <button class="theme-btn" id="themeBtn">切换明 / 暗</button>
+  </header>
+
+  <!-- ========== 1. 主界面 ========== -->
+  <div class="section-title"><span class="num">1</span> 主界面：新增裁剪入口与裁剪状态 <small>其余行、预览区保持现状</small></div>
+
+  <div class="app">
+    <div class="app-bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span style="margin-left:6px">DevBox — 工具箱 / 图片压缩·改尺寸</span></div>
+    <div class="app-body">
+      <div class="row">
+        <span class="btn">选择图片</span>
+        <div class="field mono">C:\Users\xuux\Mk2kfnYtUUsWfb2ffff5f20e1dac76df4e953596e19.jpg</div>
+        <span class="btn">生成预览</span>
+        <span class="btn soft">保存</span>
+      </div>
+      <div class="row">
+        <span class="label">格式</span>
+        <div class="seg"><span class="on">JPEG</span><span>PNG</span></div>
+        <span class="label">质量</span>
+        <div class="select" style="min-width:70px">85 <i class="caret"></i></div>
+        <span class="spacer"></span>
+        <span class="label">预设</span>
+        <span class="btn ghost small">25%</span>
+        <span class="btn ghost small">50%</span>
+        <span class="btn ghost small">75%</span>
+        <span class="btn ghost small">100%</span>
+      </div>
+      <div class="row" style="margin-bottom: 14px">
+        <span class="check">✓</span><span class="label">等比例</span>
+        <span class="label">宽</span><div class="field w80 mono">540</div>
+        <span class="label">高</span><span class="label" style="font-family:var(--mono)">500</span>
+        <span class="callout-anchor">
+          <span class="pin">新增 ①</span>
+          <span class="btn ghost small" style="height:28px">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M4.5 2v3.5M4.5 2H8M11.5 14v-3.5M11.5 14H8M2 4.5h3.5M2 4.5V8M14 11.5h-3.5M14 11.5V8" stroke-linecap="round"/>
+            </svg>
+            裁剪…
+          </span>
+        </span>
+        <span class="chip" title="已应用裁剪，可重新编辑或清除">裁剪 540×500 <span style="opacity:.7">×</span></span>
+        <span class="spacer"></span>
+      </div>
+
+      <div class="preview-pair">
+        <div>
+          <div class="pv-title">原图</div>
+          <div class="pv-box">
+            <svg class="pic orig" viewBox="0 0 110 196" preserveAspectRatio="xMidYMid slice">
+              <defs>
+                <linearGradient id="sky1" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#243a63"/><stop offset=".55" stop-color="#5f7fae"/><stop offset="1" stop-color="#d9c3a8"/>
+                </linearGradient>
+                <linearGradient id="lake1" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#8aa4c4"/><stop offset="1" stop-color="#243247"/>
+                </linearGradient>
+              </defs>
+              <rect width="110" height="196" fill="url(#sky1)"/>
+              <circle cx="78" cy="46" r="14" fill="#ffe6bd" opacity=".85"/>
+              <path d="M0 118 L26 88 L44 106 L66 74 L92 108 L110 94 L110 196 L0 196Z" fill="#2f4566"/>
+              <path d="M0 132 L20 112 L40 132 L62 108 L88 134 L110 120 L110 196 L0 196Z" fill="#1e2e47"/>
+              <rect y="150" width="110" height="46" fill="url(#lake1)"/>
+              <path d="M26 88 L35 97 L30 99 L28 94Z" fill="#e9eef6" opacity=".6"/>
+              <path d="M66 74 L78 88 L72 90 L69 83Z" fill="#e9eef6" opacity=".55"/>
+              <!-- 裁剪区域指示（半透明遮罩压暗上下） -->
+              <rect width="110" height="58" fill="#04070e" opacity=".55"/>
+              <rect y="142" width="110" height="54" fill="#04070e" opacity=".55"/>
+              <rect x="0.75" y="58.75" width="108.5" height="82.5" fill="none" stroke="#fff" stroke-opacity=".85" stroke-width="1.5"/>
+            </svg>
+          </div>
+          <div class="pv-meta">原 <b>1080×2160</b> → 裁剪 <b>540×500</b> · 190.6 KB</div>
+        </div>
+        <div>
+          <div class="pv-title">输出</div>
+          <div class="pv-box">
+            <svg class="pic out" viewBox="0 0 184 168" preserveAspectRatio="xMidYMid slice">
+              <rect width="184" height="168" fill="#7d97bd"/>
+              <circle cx="128" cy="40" r="16" fill="#ffe6bd" opacity=".85"/>
+              <path d="M0 96 L46 58 L78 86 L116 48 L152 88 L184 66 L184 168 L0 168Z" fill="#2f4566"/>
+              <path d="M0 116 L40 92 L72 118 L112 88 L154 120 L184 102 L184 168 L0 168Z" fill="#1e2e47"/>
+              <rect y="132" width="184" height="36" fill="#3a4c68"/>
+              <path d="M46 58 L62 72 L54 75 L51 68Z" fill="#e9eef6" opacity=".6"/>
+              <path d="M116 48 L136 68 L127 71 L121 61Z" fill="#e9eef6" opacity=".55"/>
+            </svg>
+          </div>
+          <div class="pv-meta">540×500 · 49.2 KB（示例，点「生成预览」后得到）</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="note-grid">
+    <div class="note"><span class="badge">①</span><div><b>裁剪… 按钮</b>：放在「等比例 / 宽 / 高」行末；未选图时禁用。选中图片后才可点。</div></div>
+    <div class="note"><span class="badge">②</span><div><b>裁剪状态标签</b>：应用裁剪后出现「裁剪 宽×高 ×」，点 × 或重新打开弹窗即可清除 / 修改；宽高与预设百分比都按裁剪后的尺寸算。</div></div>
+    <div class="note"><span class="badge">③</span><div><b>原图信息行</b>：有裁剪时显示「原 W×H → 裁剪 w×h · 大小」，无裁剪时保持现状。</div></div>
+    <div class="note"><span class="badge">④</span><div><b>非破坏式</b>：裁剪只决定导出区域，不改原文件；应用后旧输出清空，需重新点「生成预览」。</div></div>
+  </div>
+
+  <!-- ========== 2. 裁剪弹窗 ========== -->
+  <div class="section-title" style="margin-top: 38px"><span class="num">2</span> 裁剪弹窗 <small>左侧取景框 + 右侧比例 / 精确尺寸 / 预览</small></div>
+
+  <div class="stage">
+    <div class="backdrop"></div>
+    <div class="modal">
+      <div class="modal-head">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4.5 2v3.5M4.5 2H8M11.5 14v-3.5M11.5 14H8M2 4.5h3.5M2 4.5V8M14 11.5h-3.5M14 11.5V8" stroke-linecap="round"/></svg>
+        裁剪图片
+        <span class="x">×</span>
+      </div>
+      <div class="modal-body">
+        <div class="crop-view" id="cropView">
+          <svg class="crop-img" id="cropImg" viewBox="0 0 240 370" preserveAspectRatio="xMidYMid slice">
+            <defs>
+              <linearGradient id="sky2" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#1f3558"/><stop offset=".5" stop-color="#54749f"/><stop offset="1" stop-color="#e2c9a6"/>
+              </linearGradient>
+              <linearGradient id="lake2" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#93abc9"/><stop offset="1" stop-color="#1f2c40"/>
+              </linearGradient>
+            </defs>
+            <rect width="240" height="370" fill="url(#sky2)"/>
+            <circle cx="172" cy="88" r="30" fill="#ffe6bd" opacity=".88"/>
+            <path d="M0 226 L58 164 L96 198 L142 138 L198 202 L240 176 L240 370 L0 370Z" fill="#2c4262"/>
+            <path d="M0 258 L42 214 L86 258 L134 206 L188 260 L240 230 L240 370 L0 370Z" fill="#1b2a41"/>
+            <rect y="292" width="240" height="78" fill="url(#lake2)"/>
+            <path d="M58 164 L78 184 L66 188 L62 178Z" fill="#edf2fa" opacity=".62"/>
+            <path d="M142 138 L166 166 L152 171 L146 155Z" fill="#edf2fa" opacity=".58"/>
+            <path d="M198 202 L218 224 L206 228 L201 215Z" fill="#edf2fa" opacity=".5"/>
+          </svg>
+
+          <div class="crop-box" id="cropBox">
+            <div class="shade"></div>
+            <div class="edge"></div>
+            <div class="grid-i v" style="left:33.333%"></div>
+            <div class="grid-i v" style="left:66.666%"></div>
+            <div class="grid-i h" style="top:33.333%"></div>
+            <div class="grid-i h" style="top:66.666%"></div>
+            <span class="handle tl"></span><span class="handle tc"></span><span class="handle tr"></span>
+            <span class="handle ml"></span><span class="handle mr"></span>
+            <span class="handle bl"></span><span class="handle bc"></span><span class="handle br"></span>
+            <span class="size-tip" id="sizeTip">540 × 500</span>
+          </div>
+
+          <span class="npin" style="left: 14px; top: 12px">⑤</span>
+          <span class="npin" style="right: 10px; bottom: 10px">⑥</span>
+        </div>
+
+        <div class="crop-side">
+          <div class="side-title">比例</div>
+          <div class="select" style="height:30px; width:100%" id="ratioBtn">
+            <span id="ratioLabel">1 : 1</span><i class="caret"></i>
+          </div>
+          <div class="prop-grid">
+            <div class="cell"><span class="label">X</span><div class="field mono">56</div></div>
+            <div class="cell"><span class="label">Y</span><div class="field mono">230</div></div>
+            <div class="cell"><span class="label">宽</span><div class="field mono" id="wField">540</div></div>
+            <div class="cell"><span class="label">高</span><div class="field mono" id="hField">500</div></div>
+          </div>
+          <div class="crop-preview">
+            <div class="side-title">裁剪预览</div>
+            <div class="crop-preview-box">
+              <div class="slice">
+                <svg viewBox="0 0 168 130" preserveAspectRatio="xMidYMid slice" width="168" height="110">
+                  <rect width="168" height="130" fill="url(#sky2)"/>
+                  <circle cx="120" cy="32" r="18" fill="#ffe6bd" opacity=".88"/>
+                  <path d="M0 84 L40 54 L70 74 L100 44 L140 78 L168 62 L168 130 L0 130Z" fill="#2c4262"/>
+                  <path d="M0 98 L34 78 L66 100 L100 74 L140 102 L168 88 L168 130 L0 130Z" fill="#1b2a41"/>
+                  <rect y="108" width="168" height="22" fill="#2c3c55"/>
+                </svg>
+              </div>
+            </div>
+          </div>
+          <div class="hint">
+            拖动框内移动，拖 8 个手柄缩放；框外拖动可拉出新框。<br>
+            <kbd>→</kbd> 方向键微调 1px · <kbd>Shift</kbd> 10px（可选）
+          </div>
+          <div class="side-foot">
+            <span class="btn ghost small" style="height:28px">重置</span>
+            <span class="out-meta">选区 <b id="metaSel">540 × 500</b> / 原图 <b>1080 × 2160</b></span>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <span class="btn ghost">取消</span>
+        <span class="btn">应用裁剪</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 比例下拉展开态示意 -->
+  <div style="margin-top: 26px; display: flex; gap: 28px; align-items: flex-start; flex-wrap: wrap;">
+    <div>
+      <div class="side-title" style="margin-bottom: 8px">比例下拉展开（示意）</div>
+      <div class="dropdown" style="position: relative">
+        <div class="opt"><span>自由</span><small>free</small></div>
+        <div class="opt"><span>原图比例</span><small>orig</small></div>
+        <div class="opt on"><span>1 : 1</span><small>✓</small></div>
+        <div class="opt"><span>4 : 3</span><small></small></div>
+        <div class="opt"><span>3 : 4</span><small></small></div>
+        <div class="opt"><span>16 : 9</span><small></small></div>
+        <div class="opt"><span>9 : 16</span><small></small></div>
+      </div>
+    </div>
+    <div style="flex:1; min-width: 320px">
+      <div class="note-grid" style="margin-top:0">
+        <div class="note"><span class="badge">⑤</span><div><b>取景视口</b>：整图 fit 居中；框外蒙层暗化，框内保持原亮度；三等分参考线；拖拽实时更新选区与尺寸提示。</div></div>
+        <div class="note"><span class="badge">⑥</span><div><b>8 个手柄 + 新建选区</b>：框内拖动平移；拖四角/四边改大小；框外拖动拉新框。悬停切换对应光标。</div></div>
+        <div class="note"><span class="badge">⑦</span><div><b>比例锁定</b>：选固定比例后，调整手柄/数字/新建都保持比例，并夹在图片范围内；选「原图比例」对应整图宽高比。</div></div>
+        <div class="note"><span class="badge">⑧</span><div><b>精确输入</b>：X / Y / 宽 / 高 与原图像素一致，输入即生效并夹紧；拖拽时字段反向同步。</div></div>
+        <div class="note"><span class="badge">⑨</span><div><b>裁剪预览</b>：GPU 直接绘制框内画面（不重采样、不占 CPU），保证拖拽流畅。</div></div>
+        <div class="note"><span class="badge">⑩</span><div><b>底部动作</b>：取消 / Esc / 点遮罩不改主界面；应用后主界面记录选区、按裁剪后尺寸重写宽高并清空旧输出。</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="legend">
+    <span><b>说明：</b>设计图为静态示意，实际弹窗尺寸与间距按 Viva 布局微调；照片为占位插画，非真实素材。</span>
+  </div>
+</div>
+
+<script>
+  const themeBtn = document.getElementById('themeBtn');
+  themeBtn.addEventListener('click', () => {
+    const root = document.documentElement;
+    root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  });
+
+  // 比例切换示意：1:1 / 4:3 / 16:9 / 自由 改变裁剪框比例
+  const ratioBtn = document.getElementById('ratioBtn');
+  const ratioLabel = document.getElementById('ratioLabel');
+  const box = document.getElementById('cropBox');
+  const tip = document.getElementById('sizeTip');
+  const wField = document.getElementById('wField');
+  const hField = document.getElementById('hField');
+  const metaSel = document.getElementById('metaSel');
+  const seq = [
+    { label: '1 : 1', w: 540, h: 500, cssW: 252, cssH: 233 },
+    { label: '4 : 3', w: 660, h: 495, cssW: 300, cssH: 225 },
+    { label: '16 : 9', w: 720, h: 405, cssW: 320, cssH: 180 },
+    { label: '自由', w: 480, h: 520, cssW: 220, cssH: 240 },
+  ];
+  let i = 0;
+  ratioBtn.style.cursor = 'pointer';
+  ratioBtn.addEventListener('click', () => {
+    i = (i + 1) % seq.length;
+    const s = seq[i];
+    ratioLabel.textContent = s.label;
+    box.style.width = s.cssW + 'px';
+    box.style.height = s.cssH + 'px';
+    tip.textContent = s.w + ' × ' + s.h;
+    wField.textContent = s.w;
+    hField.textContent = s.h;
+    metaSel.textContent = s.w + ' × ' + s.h;
+  });
+</script>
+</body>
+</html>

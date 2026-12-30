@@ -41,6 +41,10 @@ type Deps struct {
 	// Clipboard 是剪贴板偏好的当前值；OnClipboard 在用户改动后回调（落盘 + 热应用）。
 	Clipboard   core.ClipboardConfig
 	OnClipboard func(core.ClipboardConfig)
+	// Shortcuts 是两条系统级全局快捷键的当前值；OnShortcuts 在用户保存后回调
+	// （落盘 + 重新注册），返回非空字符串表示已保存但注册失败（如组合被占用）。
+	Shortcuts   core.ShortcutSettings
+	OnShortcuts func(core.ShortcutSettings) string
 	// AutoStart 是系统里的开机自启状态；SetAutoStart 负责写系统并返回失败原因。
 	AutoStart    bool
 	AutoStartErr string
@@ -146,6 +150,15 @@ type Shell struct {
 	clip       core.ClipboardConfig
 	ignoreText string
 
+	// 全局快捷键：已保存的值、编辑草稿与最近一次保存结果。
+	shortcuts     core.ShortcutSettings
+	miniHotkey    string
+	miniHotkeyOn  bool
+	transHotkey   string
+	transHotkeyOn bool
+	shortcutErr   string
+	shortcutNote  string
+
 	// 开机自启：状态以系统为准，写入失败时回滚并保留原因。
 	autoStart    bool
 	autoStartErr string
@@ -233,6 +246,8 @@ func New(d Deps) *Shell {
 		active:         items()[0].ID,
 	}
 	s.ignoreText = strings.Join(s.clip.IgnoreApps, ", ")
+	s.shortcuts = normalizeShortcutSettings(d.Shortcuts)
+	s.applyShortcutDrafts()
 	s.toolEntries = s.loadToolEntries()
 	s.titlebarTools = s.normalizePinned(d.TitlebarTools)
 	s.initUpdateProxy(d.UpdateProxy)
@@ -424,6 +439,9 @@ func (s *Shell) OpenSettings() {
 	if s.settingsOpen {
 		return
 	}
+	// 快捷键草稿不跨次保留：上次没点「应用」就关掉，重新打开应回到已保存值。
+	s.applyShortcutDrafts()
+	s.shortcutErr, s.shortcutNote = "", ""
 	s.settingsOpen = true
 	s.invalidate()
 }

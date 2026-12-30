@@ -21,6 +21,7 @@ type settingsTab int
 const (
 	tabAppearance settingsTab = iota // 外观：配色 + 明暗
 	tabGeneral                       // 通用：开机自启等
+	tabShortcuts                     // 快捷键：两条系统级全局热键
 	tabTitlebar                      // 标题栏：固定到标题栏的工具清单
 	tabClipboard                     // 剪贴板：记录开关、保留条数、忽略应用、敏感过滤
 	tabLanguage                      // 语言
@@ -36,6 +37,7 @@ var settingsTabs = []struct {
 }{
 	{tabAppearance, "settings.tab.appearance", kit.IconToolPalette},
 	{tabGeneral, "settings.tab.general", kit.IconNavSettings},
+	{tabShortcuts, "settings.tab.shortcuts", kit.IconToolKey},
 	{tabTitlebar, "settings.tab.titlebar", kit.IconNavTools},
 	{tabClipboard, "settings.tab.clipboard", kit.IconNavClipboard},
 	{tabLanguage, "settings.tab.language", kit.IconNavNet},
@@ -79,6 +81,13 @@ const (
 	keyUpdateMirrorPreset = 3732
 	keyUpdDlgSource       = 3740
 	keyUpdDlgChannel      = 3741
+	// 快捷键分类的控件：两条热键各自一个输入框与开关，外加应用/恢复默认。
+	keyShortcutMiniField   = 3800
+	keyShortcutMiniSwitch  = 3801
+	keyShortcutTransField  = 3802
+	keyShortcutTransSwitch = 3803
+	keyShortcutApply       = 3810
+	keyShortcutReset       = 3811
 )
 
 // clipEntriesStep 是保留条数每次增减的步长；范围限制在 200–20000。
@@ -139,6 +148,8 @@ func (s *Shell) settingsBody(c ui.C) {
 				switch s.settingsTab {
 				case tabGeneral:
 					s.generalPane(c)
+				case tabShortcuts:
+					s.shortcutsPane(c)
 				case tabTitlebar:
 					s.titlebarPane(c)
 				case tabClipboard:

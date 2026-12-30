@@ -740,8 +740,10 @@ const (
 	TranslateEngineTencent = "tencent"
 	TranslateEngineDeepL   = "deepl"
 
-	// DefaultTranslateHotkey 是唤出迷你面板的默认组合键（归一化写法）。
+	// DefaultTranslateHotkey 是唤出迷你翻译面板的默认组合键（归一化写法）。
 	DefaultTranslateHotkey = "ctrl+alt+t"
+	// DefaultMiniPanelHotkey 是唤出迷你便签面板的默认组合键。
+	DefaultMiniPanelHotkey = "ctrl+alt+n"
 )
 
 // 腾讯云机器翻译的地域；只有这三个在界面上出现。
@@ -839,7 +841,12 @@ func (c TranslateConfig) WithDefaults() TranslateConfig {
 		c.Hotkey = DefaultTranslateHotkey
 		c.HotkeyEnabled = true
 	}
-	c.Hotkey = strings.ToLower(strings.TrimSpace(c.Hotkey))
+	if key := NormalizeHotkey(c.Hotkey); key != "" {
+		c.Hotkey = key
+	} else {
+		// 手改配置写进了不支持的组合：回落默认键，避免注册必然失败。
+		c.Hotkey = DefaultTranslateHotkey
+	}
 
 	if c.Panel.Width == 0 && c.Panel.Height == 0 {
 		// 整个 panel 段从未写过：连布尔开关一起补默认（缺省即开启）。
@@ -1123,13 +1130,16 @@ type MiniPanelConfig struct {
 	Width       int     `json:"width"`   // 逻辑像素
 	Height      int     `json:"height"`
 	AlwaysOnTop bool    `json:"alwaysOnTop"`
+	// Hotkey/HotkeyEnabled 是唤出迷你面板的系统级快捷键。
+	Hotkey        string `json:"hotkey"`
+	HotkeyEnabled bool   `json:"hotkeyEnabled"`
 	// X/Y 是上次的屏幕坐标；HasPos 为 false 时交给系统摆放。
 	X      int  `json:"x"`
 	Y      int  `json:"y"`
 	HasPos bool `json:"hasPos"`
 }
 
-// WithDefaults 补齐越界/缺失的面板参数。
+// WithDefaults 补齐越界/缺失的面板参数与热键。
 func (m MiniPanelConfig) WithDefaults() MiniPanelConfig {
 	if m.Opacity < 0.5 || m.Opacity > 1 {
 		m.Opacity = 0.92
@@ -1140,7 +1150,34 @@ func (m MiniPanelConfig) WithDefaults() MiniPanelConfig {
 	if m.Height < 240 || m.Height > 1200 {
 		m.Height = 460
 	}
+	if strings.TrimSpace(m.Hotkey) == "" {
+		// 同翻译面板：没写过 = 没关过，补默认键并视为启用。
+		m.Hotkey = DefaultMiniPanelHotkey
+		m.HotkeyEnabled = true
+	}
+	if key := NormalizeHotkey(m.Hotkey); key != "" {
+		m.Hotkey = key
+	} else {
+		m.Hotkey = DefaultMiniPanelHotkey
+	}
 	return m
+}
+
+// ShortcutBinding 是一条系统级全局快捷键的当前值。
+//
+// Keys 用 core.NormalizeHotkey 的规范写法；Enabled 为 false 时不注册但仍保留文本，
+// 这样设置页能显示「Ctrl+Alt+T（已关闭）」。
+type ShortcutBinding struct {
+	Keys    string
+	Enabled bool
+}
+
+// ShortcutSettings 是设置页「快捷键」分类展示的两条系统级热键。
+//
+// 应用内的 Primary 快捷键（Ctrl+K、Ctrl+S 等）固定，不进入这里。
+type ShortcutSettings struct {
+	MiniPanel ShortcutBinding
+	Translate ShortcutBinding
 }
 
 // LogConfig 是日志设置。
@@ -1156,7 +1193,10 @@ func Default() *Config {
 			Lang:      "zh-CN",
 			Theme:     "mono",
 			Mode:      "dark",
-			MiniPanel: MiniPanelConfig{Opacity: 0.92, Width: 340, Height: 460, AlwaysOnTop: true},
+			MiniPanel: MiniPanelConfig{
+				Opacity: 0.92, Width: 340, Height: 460, AlwaysOnTop: true,
+				Hotkey: DefaultMiniPanelHotkey, HotkeyEnabled: true,
+			},
 		},
 		Clipboard: ClipboardConfig{MaxEntries: 2000, MaxTextKB: 1024},
 		Recommend: RecommendConfig{URL: DefaultRecommendURL},
