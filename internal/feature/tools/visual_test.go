@@ -557,3 +557,65 @@ func TestRenderToolSearch(t *testing.T) {
 	}
 	writeToolsShot(t, session, "tools-missing.png")
 }
+
+// TestRenderSymCrypto 截对称加密/解密页：算法列表、参数区与加解密结果都在。
+func TestRenderSymCrypto(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := New(Deps{I18n: i18n})
+	feature.active = toolSym
+	feature.sym.algo = symAES
+	feature.sym.key = "0123456789abcdef"
+	feature.sym.iv = "0123456789abcdef"
+	feature.sym.mode = symModeCBC
+	feature.sym.input = "Hello, DevBox! 你好"
+	feature.runSym(true)
+	renderToolsSize(t, feature, "tools-sym.png", 760,
+		"对称加密/解密", "AES", "Triple DES", "摩斯密码", "凯撒密码", "Hello, DevBox! 你好")
+}
+
+// TestRenderAsymCrypto 截非对称加密/解密页（SM2 生成密钥）。
+func TestRenderAsymCrypto(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := New(Deps{I18n: i18n})
+	feature.active = toolRSA
+	feature.asym.algo = asymSM2
+	feature.runSM2Keygen()
+	renderToolsSize(t, feature, "tools-asym-sm2.png", 760,
+		"非对称加密/解密", "RSA", "SM2", "私钥（PKCS#8）", "公钥（PKIX）")
+}
+
+// TestRenderAsymSM2Sign 截非对称页的 SM2 签名标签与验签结果。
+func TestRenderAsymSM2Sign(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := New(Deps{I18n: i18n})
+	feature.active = toolRSA
+	feature.asym.algo = asymSM2
+	feature.asym.tab = 3
+	priv, pub, err := generateSM2Key()
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature.asym.sm2.privPEM, feature.asym.sm2.pubPEM = priv, pub
+	feature.asym.sm2.signPrivKey = priv
+	feature.asym.sm2.signMsg = "Hello, DevBox!"
+	feature.runSM2Sign()
+	renderToolsSize(t, feature, "tools-asym-sm2-sign.png", 760,
+		"非对称加密/解密", "SM2", "签名", "验签", "用户 ID", "消息")
+
+	feature.asym.tab = 4
+	feature.asym.sm2.verifyPubKey = pub
+	feature.asym.sm2.verifyMsg = "Hello, DevBox!"
+	feature.asym.sm2.verifySig = feature.asym.sm2.signature
+	feature.runSM2Verify()
+	renderToolsSize(t, feature, "tools-asym-sm2-verify.png", 760,
+		"验签", "验签通过", "公钥 PEM", "消息", "签名")
+}

@@ -53,7 +53,8 @@ type Feature struct {
 	uuid   uuidState
 	snow   snowState
 	jwt    jwtState
-	rsa    rsaState
+	sym    symState
+	asym   asymState
 	image  imageState
 	qr     qrState
 	cron   cronState
@@ -81,7 +82,8 @@ func New(d Deps) *Feature {
 		hex:    hexStateZero(),
 		snow:   snowState{count: 1},
 		hexgen: hexGenState{digitsText: "16"},
-		rsa:    rsaState{size: 2048},
+		sym:    symState{shift: 3},
+		asym:   asymState{rsa: rsaState{size: 2048}, sm2: sm2State{uid: sm2DefaultUID, sigFmt: symOutHex}},
 		qr:     qrState{size: 256},
 		cron:   cronState{expr: "*/15 * * * *", count: 5},
 		pass:   passwordState{length: 16, upper: true, lower: true, digits: true, symbols: true, count: 1},
@@ -346,8 +348,10 @@ func (f *Feature) toolView(c ui.C) {
 			f.snowflakeView(c)
 		case toolJWT:
 			f.jwtView(c)
+		case toolSym:
+			f.symView(c)
 		case toolRSA:
-			f.rsaView(c)
+			f.asymView(c)
 		case toolImage:
 			f.imageBody(c)
 		case toolQR:

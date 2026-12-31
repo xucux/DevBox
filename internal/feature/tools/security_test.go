@@ -112,8 +112,8 @@ func TestRSAEncryptDecrypt(t *testing.T) {
 // TestRSAGeneratedFeature 确认界面默认状态可生成并落回 PEM。
 func TestRSAGeneratedFeature(t *testing.T) {
 	f := New(Deps{I18n: mustI18n(t)})
-	if f.rsa.size != 2048 {
-		t.Fatalf("默认密钥长度 = %d", f.rsa.size)
+	if f.asym.rsa.size != 2048 {
+		t.Fatalf("默认密钥长度 = %d", f.asym.rsa.size)
 	}
 }
 

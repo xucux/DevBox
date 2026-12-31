@@ -27,6 +27,7 @@ const (
 	toolUUID     toolID = "uuid"
 	toolSnow     toolID = "snowflake"
 	toolJWT      toolID = "jwt"
+	toolSym      toolID = "sym"
 	toolRSA      toolID = "rsa"
 	toolImage    toolID = "image"
 	toolQR       toolID = "qr"
@@ -80,7 +81,8 @@ var toolCatalog = []toolInfo{
 	{toolHexGen, "tools.tool.hexgen", "tools.tool.hexgen.desc", kit.IconToolHexGen, groupSecurity},
 	{toolSnow, "tools.tool.snowflake", "tools.tool.snowflake.desc", kit.IconToolSnowflake, groupSecurity},
 	{toolJWT, "tools.tool.jwt", "tools.tool.jwt.desc", kit.IconToolKey, groupSecurity},
-	{toolRSA, "tools.tool.rsa", "tools.tool.rsa.desc", kit.IconToolLock, groupSecurity},
+	{toolSym, "tools.tool.sym", "tools.tool.sym.desc", kit.IconToolLock, groupSecurity},
+	{toolRSA, "tools.tool.rsa", "tools.tool.rsa.desc", kit.IconToolShield, groupSecurity},
 	{toolQR, "tools.tool.qr", "tools.tool.qr.desc", kit.IconToolQR, groupSecurity},
 	{toolPassword, "tools.tool.password", "tools.tool.password.desc", kit.IconToolPassword, groupSecurity},
 

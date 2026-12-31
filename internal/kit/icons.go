@@ -413,11 +413,17 @@ var (
 		line(16, 16, 18, 14),
 		line(18.5, 18.5, 20.5, 16.5),
 	)...)
-	// IconToolLock RSA：挂锁。
+	// IconToolLock 对称加密/解密：挂锁。
 	IconToolLock = icon(join(
 		poly(true, 5, 11, 19, 11, 19, 21, 5, 21),
 		poly(false, 8, 11, 8, 7, 16, 7, 16, 11),
 		line(12, 15, 12, 18),
+	)...)
+	// IconToolShield 非对称加密/解密：盾牌 + 加号（密钥对与加密）。
+	IconToolShield = icon(join(
+		poly(true, 12, 3, 19, 6, 19, 12, 17, 17, 12, 21, 7, 17, 5, 12, 5, 6),
+		line(12, 8, 12, 14),
+		line(9, 11, 15, 11),
 	)...)
 	// IconToolImage 图片：相框 + 山与太阳。
 	IconToolImage = icon(join(
