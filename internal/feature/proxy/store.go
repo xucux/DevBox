@@ -91,6 +91,24 @@ func (s *Store) Update(id uint64, fn func(*Flow)) bool {
 	return false
 }
 
+// Remove 删除一条记录（ID 不存在时忽略）；返回是否删除成功。
+func (s *Store) Remove(id uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := len(s.flows) - 1; i >= 0; i-- {
+		if s.flows[i].ID != id {
+			continue
+		}
+		s.used -= flowCost(s.flows[i])
+		if s.used < 0 {
+			s.used = 0
+		}
+		s.flows = append(s.flows[:i], s.flows[i+1:]...)
+		return true
+	}
+	return false
+}
+
 // Snapshot 返回按「最新在前」排列的记录副本（正文/头切片只读共享，调用方不得修改）。
 func (s *Store) Snapshot() []Flow {
 	s.mu.Lock()

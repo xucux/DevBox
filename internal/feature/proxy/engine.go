@@ -36,15 +36,17 @@ type Engine struct {
 	bodyLimit int
 	notify    func()
 
-	mu      sync.Mutex
-	srv     *http.Server
-	ln      net.Listener
-	tr      *http.Transport
-	mitmTr  *http.Transport
-	stopCh  chan struct{}
-	ca      *CA
-	decrypt bool
-	pass    []string
+	mu         sync.Mutex
+	srv        *http.Server
+	ln         net.Listener
+	tr         *http.Transport
+	mitmTr     *http.Transport // HTTPS 中间人转发（不校验上游，兼容自签）
+	mitmStrict *http.Transport // 严格校验上游证书时使用
+	stopCh     chan struct{}
+	ca         *CA
+	decrypt    bool
+	strict     bool
+	pass       []string
 
 	certMu    sync.Mutex
 	certCache map[string]CertInfo
@@ -68,6 +70,13 @@ func (e *Engine) SetCA(ca *CA) {
 func (e *Engine) SetHTTPS(on bool) {
 	e.mu.Lock()
 	e.decrypt = on
+	e.mu.Unlock()
+}
+
+// SetStrictUpstream 开关「严格校验上游证书」：开启后上游证书不受信任的请求会失败（默认关闭）。
+func (e *Engine) SetStrictUpstream(on bool) {
+	e.mu.Lock()
+	e.strict = on
 	e.mu.Unlock()
 }
 
@@ -111,13 +120,25 @@ func (e *Engine) Start(bindHost string) (string, error) {
 		IdleConnTimeout:       90 * time.Second,
 		MaxIdleConnsPerHost:   8,
 	}
+	// 严格校验模式：上游证书按系统根正常校验（自签/过期/域名不符都会失败）。
+	mitmStrict := &http.Transport{
+		Proxy:                 nil,
+		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		ForceAttemptHTTP2:     false,
+		DisableCompression:    true,
+		TLSClientConfig:       &tls.Config{NextProtos: []string{"http/1.1"}},
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 60 * time.Second,
+		IdleConnTimeout:       90 * time.Second,
+		MaxIdleConnsPerHost:   8,
+	}
 	srv := &http.Server{
 		Handler:  http.HandlerFunc(e.serveHTTP),
 		ErrorLog: log.New(io.Discard, "", 0),
 	}
 	stopCh := make(chan struct{})
 	e.mu.Lock()
-	e.ln, e.tr, e.mitmTr, e.srv, e.stopCh = ln, tr, mitmTr, srv, stopCh
+	e.ln, e.tr, e.mitmTr, e.mitmStrict, e.srv, e.stopCh = ln, tr, mitmTr, mitmStrict, srv, stopCh
 	e.mu.Unlock()
 	go e.notifyLoop(stopCh)
 	go func() { _ = srv.Serve(ln) }()
@@ -127,8 +148,8 @@ func (e *Engine) Start(bindHost string) (string, error) {
 // Stop 关闭监听与在途连接；可重复调用。
 func (e *Engine) Stop() {
 	e.mu.Lock()
-	srv, tr, mitmTr, stopCh := e.srv, e.tr, e.mitmTr, e.stopCh
-	e.srv, e.ln, e.tr, e.mitmTr, e.stopCh = nil, nil, nil, nil, nil
+	srv, tr, mitmTr, mitmStrict, stopCh := e.srv, e.tr, e.mitmTr, e.mitmStrict, e.stopCh
+	e.srv, e.ln, e.tr, e.mitmTr, e.mitmStrict, e.stopCh = nil, nil, nil, nil, nil, nil
 	e.mu.Unlock()
 	if stopCh != nil {
 		close(stopCh)
@@ -141,6 +162,9 @@ func (e *Engine) Stop() {
 	}
 	if mitmTr != nil {
 		mitmTr.CloseIdleConnections()
+	}
+	if mitmStrict != nil {
+		mitmStrict.CloseIdleConnections()
 	}
 }
 
@@ -240,6 +264,9 @@ func (e *Engine) forward(w http.ResponseWriter, r *http.Request, opt forwardOpt)
 	tr := e.tr
 	if opt.tls {
 		tr = e.mitmTr
+		if e.strict {
+			tr = e.mitmStrict
+		}
 	}
 	e.mu.Unlock()
 	if tr == nil {

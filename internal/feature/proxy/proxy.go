@@ -28,9 +28,11 @@ type Deps struct {
 	Invalidate func()
 	// Post 把回调投递到窗口线程（抓包记录变化后的合并重绘）；为 nil 时直接调用。
 	Post func(func()) bool
-	// DataDir 是抓包数据目录（<数据目录>/proxy）：目前只存系统代理接管快照。
+	// DataDir 是抓包数据目录（<数据目录>/proxy）：系统代理接管快照与根证书。
 	DataDir string
 	Log     *core.Logger
+	// Version 是应用版本（导出 HAR 时写进 creator）。
+	Version string
 	// 平台能力，测试可替换；为 nil 时用 platform 下的实现。
 	ReadSysProxy    func() (platform.SystemProxy, error)
 	WriteSysProxy   func(string) error
@@ -79,6 +81,7 @@ type Feature struct {
 	hostFilter   string
 	selectedID   uint64
 	detailTab    int
+	moreOpen     bool
 
 	list    ui.ListState
 	hosts   ui.ListState
@@ -91,6 +94,7 @@ type Feature struct {
 	formMax      string
 	formBody     string
 	formPass     string
+	formStrict   bool
 	formErr      string
 
 	// detailText 是当前详情正文的展示文本（每帧按选中记录与 tab 重算）。
@@ -216,6 +220,10 @@ func (f *Feature) notify() {
 // View 声明整页：工具条 + 残留/错误提示 + 左列表右详情（未启动且无记录时为空态）。
 func (f *Feature) View(c ui.C) {
 	f.loadResidual()
+	// Delete：移除当前选中的记录（输入框里按 Delete 仍删除文字，不会走到这里）。
+	if f.selectedID != 0 && ui.Shortcut(c, 0, "delete") {
+		f.removeSelected()
+	}
 	ui.Column(c).Fill().Pad(kit.PagePad).Gap(8).Children(func() {
 		f.toolbar(c)
 		if f.residual != nil {
@@ -324,6 +332,7 @@ func (f *Feature) beginEngine(cfg core.ProxyConfig) error {
 	engine := NewEngine(f.store, cfg.Port, cfg.BodyLimitKB, f.notify)
 	engine.SetCA(f.ca)
 	engine.SetHTTPS(f.httpsOn)
+	engine.SetStrictUpstream(cfg.StrictUpstream)
 	engine.SetPassthrough(cfg.Passthrough)
 	// 监听 0.0.0.0 时给出的是通配地址，对外展示与系统代理统一写 127.0.0.1:<port>。
 	if _, err := engine.Start(bind); err != nil {

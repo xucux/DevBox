@@ -180,11 +180,10 @@ const (
 	bodyKindEncoded = "encoded" // 如 br：不引入解压库，只提示编码与大小
 )
 
-// displayBody 生成正文的展示文本（gzip/deflate 先解压，JSON 自动缩进）。
+// decodeBody 解压正文并判定文本/二进制（不格式化）：gzip/deflate 先解压，超长截断。
 //
 // 返回的形态由 bodyKind* 描述；encoded 时 text 是压缩编码名。
-// 解码超过 maxDisplayBody 时截断并标 truncated。
-func displayBody(m Message) (kind, text string, truncated bool) {
+func decodeBody(m Message) (kind, text string, truncated bool) {
 	if m.Trimmed {
 		return bodyKindTrimmed, "", false
 	}
@@ -231,12 +230,23 @@ func displayBody(m Message) (kind, text string, truncated bool) {
 	if !looksLikeText(m.ContentType, data) {
 		return bodyKindBinary, "", false
 	}
-	if strings.Contains(mediaType(m.ContentType), "json") || looksLikeJSON(data) {
-		if pretty, ok := prettyJSON(data); ok {
-			data = pretty
+	return bodyKindText, string(data), truncated
+}
+
+// displayBody 生成界面展示用的正文文本：decodeBody 的结果再对 JSON 做缩进（便于阅读）。
+//
+// 导出 HAR 用 decodeBody 保留原始文本，不套缩进。
+func displayBody(m Message) (kind, text string, truncated bool) {
+	kind, text, truncated = decodeBody(m)
+	if kind != bodyKindText {
+		return kind, text, truncated
+	}
+	if strings.Contains(mediaType(m.ContentType), "json") || looksLikeJSON([]byte(text)) {
+		if pretty, ok := prettyJSON([]byte(text)); ok {
+			text = string(pretty)
 		}
 	}
-	return bodyKindText, string(data), truncated
+	return kind, text, truncated
 }
 
 // looksLikeJSON 判断字节是否是一个合法 JSON 文档（对象/数组/标量）。

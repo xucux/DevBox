@@ -2771,5 +2771,19 @@
   "proxy.detail.upstreamTrusted": "受系统信任",
   "proxy.detail.upstreamUntrusted": "不受系统信任",
   "proxy.settings.passthrough": "透传域名（一行一个，支持 *.example.com）",
-  "proxy.settings.passthroughHint": "命中时不解密、只做隧道透传；关闭「HTTPS 解密」时全部只透传"
+  "proxy.settings.passthroughHint": "命中时不解密、只做隧道透传；关闭「HTTPS 解密」时全部只透传",
+  "proxy.more": "更多操作",
+  "proxy.menu.copyUrl": "复制 URL",
+  "proxy.menu.copied": "已复制 URL",
+  "proxy.menu.copyFailed": "复制失败：{err}",
+  "proxy.menu.exportHar": "导出 HAR…",
+  "proxy.export.title": "导出 HAR",
+  "proxy.export.empty": "没有可导出的记录",
+  "proxy.export.failed": "导出失败：{err}",
+  "proxy.export.done": "已导出 {n} 条记录到 {path}",
+  "proxy.host.copy": "复制域名",
+  "proxy.host.copied": "已复制域名",
+  "proxy.host.only": "只看此域名",
+  "proxy.settings.strict": "严格校验上游证书",
+  "proxy.settings.strictHint": "开启后上游证书不受信任的站点会请求失败；默认关闭（仅标注不受系统信任）"
 }

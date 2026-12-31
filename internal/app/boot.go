@@ -368,6 +368,7 @@ func Boot(o Options) error {
 		Post:       func(fn func()) bool { return invalidator.Post(fn) },
 		DataDir:    filepath.Join(o.Paths.Root, "proxy"),
 		Log:        o.Logger,
+		Version:    o.Version,
 	})
 	views["proxy"] = proxyFeature
 	defer proxyFeature.Close()

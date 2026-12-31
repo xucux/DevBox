@@ -10,6 +10,7 @@ import (
 	"github.com/vivaui/viva/ui"
 
 	"github.com/xucux/devbox/internal/kit"
+	"github.com/xucux/devbox/internal/platform/clip"
 )
 
 // 分栏两栏最小宽度（Splitter 约束）。
@@ -29,6 +30,7 @@ func (f *Feature) listPane(c ui.C, flows []Flow) {
 			return i18n.Tf("proxy.tab.all", "n", strconv.Itoa(len(flows)))
 		}).Line()
 
+		var moreBtn ui.Box
 		ui.Row(c).FillWidth().PadTop(6).Gap(6).Items(ui.Center).Children(func() {
 			ui.Select(c, &f.typeFilter,
 				[]int{typeAll, typeXHR, typeAsset, typeImage, typeDoc, typeOther},
@@ -36,6 +38,29 @@ func (f *Feature) listPane(c ui.C, flows []Flow) {
 			ui.Select(c, &f.statusFilter,
 				[]int{statusAll, status2xx, status3xx, status4xx, status5xx, statusFail},
 				func(v int) string { return statusFilterLabel(i18n, v) })
+			ui.Spacer(c)
+			label := i18n.T("proxy.more")
+			moreBtn = ui.Button(c, label).Icon(kit.IconActionMore).Ghost().Small().
+				IconOnly().Tooltip(label)
+			if moreBtn.Clicked() {
+				f.moreOpen = !f.moreOpen
+			}
+		})
+		// ⋮ 菜单：复制选中 URL / 导出 HAR / 清空。
+		ui.Menu(c, moreBtn, &f.moreOpen, func(menu *ui.MenuItems) {
+			if menu.Item(i18n.T("proxy.menu.copyUrl")).Icon(kit.IconActionCopy).
+				Disabled(f.selectedID == 0).Clicked() {
+				f.copySelectedURL()
+			}
+			if menu.Item(i18n.T("proxy.menu.exportHar")).Icon(kit.IconActionExport).
+				Disabled(f.store.Count() == 0).Clicked() {
+				f.exportHAR()
+			}
+			menu.Separator()
+			if menu.Item(i18n.T("proxy.clear")).Destructive().
+				Disabled(f.store.Count() == 0).Clicked() {
+				f.clearFlows()
+			}
 		})
 		if f.hostFilter != "" {
 			ui.Row(c).FillWidth().PadTop(4).Gap(6).Items(ui.Center).Children(func() {
@@ -55,8 +80,11 @@ func (f *Feature) listPane(c ui.C, flows []Flow) {
 		}
 
 		ui.Row(c).FillWidth().PadTop(8).Items(ui.Center).Children(func() {
-			ui.TextField(c, &f.search, "", i18n.T("proxy.search.placeholder")).
+			search := ui.TextField(c, &f.search, "", i18n.T("proxy.search.placeholder")).
 				FillWidth().Grow(1).Icon(kit.IconActionSearch)
+			if ui.Shortcut(c, ui.Primary, "f") {
+				search.RequestFocus()
+			}
 		})
 	})
 }
@@ -303,8 +331,17 @@ func (f *Feature) hostsList(c ui.C, flows []Flow) {
 		} else {
 			row = row.Hover(ui.Look{}.Background(theme.Hover))
 		}
+		host := st.Host
+		ui.ContextMenu(c, row, func(menu *ui.MenuItems) {
+			if menu.Item(i18n.T("proxy.host.copy")).Icon(kit.IconActionCopy).Clicked() {
+				f.copyHost(host)
+			}
+			if menu.Item(i18n.T("proxy.host.only")).Clicked() {
+				f.onlyHost(host)
+			}
+		})
 		row.Children(func() {
-			ui.Text(lr.C, st.Host).FontSize(12).Mono().Grow(1).Ellipsis()
+			ui.Text(lr.C, host).FontSize(12).Mono().Grow(1).Ellipsis()
 			ui.Text(lr.C, strconv.Itoa(st.Count)).FontSize(10.5).Mono().Muted()
 		})
 	}).Grow(1).FillWidth()
@@ -315,4 +352,47 @@ func (f *Feature) hostsList(c ui.C, flows []Flow) {
 			f.invalidate()
 		}
 	}
+}
+
+// removeSelected 移除当前选中的记录（Delete 快捷键）；只删这一条，不影响抓包。
+func (f *Feature) removeSelected() {
+	if f.selectedID == 0 {
+		return
+	}
+	if f.store.Remove(f.selectedID) {
+		f.selectedID = 0
+		f.invalidate()
+	}
+}
+
+// copySelectedURL 复制选中记录的完整 URL。
+func (f *Feature) copySelectedURL() {
+	fl, ok := f.store.Get(f.selectedID)
+	if !ok {
+		return
+	}
+	i18n := f.deps.I18n
+	if err := clip.SetClipboardText(fl.URL); err != nil {
+		f.toaster.Show(i18n.Tf("proxy.menu.copyFailed", "err", err.Error()), "", ui.ToastError)
+		return
+	}
+	f.toaster.Show(i18n.T("proxy.menu.copied"), "", ui.ToastSuccess)
+	f.invalidate()
+}
+
+// copyHost 复制域名（域名列表右键菜单）。
+func (f *Feature) copyHost(host string) {
+	if err := clip.SetClipboardText(host); err != nil {
+		f.toaster.Show(f.deps.I18n.Tf("proxy.menu.copyFailed", "err", err.Error()), "", ui.ToastError)
+		return
+	}
+	f.toaster.Show(f.deps.I18n.T("proxy.host.copied"), "", ui.ToastSuccess)
+	f.invalidate()
+}
+
+// onlyHost 只看某个域名：切回全部请求并设置域名筛选（域名列表右键菜单）。
+func (f *Feature) onlyHost(host string) {
+	f.hostFilter = host
+	f.listTab = listTabAll
+	f.invalidate()
 }

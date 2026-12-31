@@ -2771,5 +2771,19 @@
   "proxy.detail.upstreamTrusted": "trusted by system",
   "proxy.detail.upstreamUntrusted": "not trusted by system",
   "proxy.settings.passthrough": "Passthrough hosts (one per line, supports *.example.com)",
-  "proxy.settings.passthroughHint": "Matching hosts are tunnelled without decryption; turning off HTTPS decrypt tunnels everything"
+  "proxy.settings.passthroughHint": "Matching hosts are tunnelled without decryption; turning off HTTPS decrypt tunnels everything",
+  "proxy.more": "More actions",
+  "proxy.menu.copyUrl": "Copy URL",
+  "proxy.menu.copied": "URL copied",
+  "proxy.menu.copyFailed": "Copy failed: {err}",
+  "proxy.menu.exportHar": "Export HAR…",
+  "proxy.export.title": "Export HAR",
+  "proxy.export.empty": "No entries to export",
+  "proxy.export.failed": "Export failed: {err}",
+  "proxy.export.done": "Exported {n} entries to {path}",
+  "proxy.host.copy": "Copy host",
+  "proxy.host.copied": "Host copied",
+  "proxy.host.only": "Filter by this host",
+  "proxy.settings.strict": "Verify upstream certificates",
+  "proxy.settings.strictHint": "When on, sites with untrusted upstream certificates fail; off by default (only flagged as untrusted)"
 }

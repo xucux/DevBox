@@ -75,3 +75,24 @@ func TestStoreSetLimitsTrimsImmediately(t *testing.T) {
 		t.Fatalf("Limits() = (%d, %d)", max, limit)
 	}
 }
+
+func TestStoreRemove(t *testing.T) {
+	s := NewStore(10, 64)
+	id1 := s.Add(Flow{Method: "GET", URL: "http://a/1"})
+	id2 := s.Add(Flow{Method: "GET", URL: "http://a/2"})
+	if !s.Remove(id1) {
+		t.Fatal("Remove 已存在的记录应返回 true")
+	}
+	if s.Remove(9999) || s.Remove(id1) {
+		t.Fatal("Remove 不存在的记录应返回 false")
+	}
+	if s.Count() != 1 {
+		t.Fatalf("删除后条数 = %d", s.Count())
+	}
+	if _, ok := s.Get(id1); ok {
+		t.Fatal("被删记录不应还能取到")
+	}
+	if fl, ok := s.Get(id2); !ok || fl.URL != "http://a/2" {
+		t.Fatal("其它记录应保留")
+	}
+}

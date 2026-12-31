@@ -326,3 +326,45 @@ func TestHTTPSMITMWebSocketBridging(t *testing.T) {
 		t.Errorf("WebSocket 握手头未记录: %+v", fl.Req.Headers)
 	}
 }
+
+func TestHTTPSStrictUpstreamVerification(t *testing.T) {
+	upstream := newQuietTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "ok")
+	}))
+	defer upstream.Close()
+
+	store := NewStore(100, 64)
+	ca, err := LoadOrCreateCA(filepath.Join(t.TempDir(), "ca"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := NewEngine(store, freePort(t), 64, nil)
+	eng.SetCA(ca)
+	eng.SetHTTPS(true)
+	eng.SetStrictUpstream(true)
+	addr, err := eng.Start("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(eng.Stop)
+
+	// 客户端信任抓包根证书，但上游站点是自签证书：严格模式下请求应被代理拒绝（返回 502）。
+	client := mitmClient(t, addr, ca)
+	resp, err := client.Get(upstream.URL + "/strict")
+	if err != nil {
+		t.Fatalf("客户端与代理之间应能完成请求（代理回 502）: %v", err)
+	}
+	_, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("严格模式对不受信任上游应回 502，得到 %d", resp.StatusCode)
+	}
+	fl := waitFlow(t, store, func(f Flow) bool { return f.Decrypted && f.Err != "" })
+	if fl.Status != 0 {
+		t.Errorf("失败记录不应带状态码: %+v", fl)
+	}
+	lower := strings.ToLower(fl.Err)
+	if !strings.Contains(lower, "x509") && !strings.Contains(lower, "certificate") && !strings.Contains(lower, "tls") {
+		t.Errorf("严格模式失败原因不像证书校验失败: %q", fl.Err)
+	}
+}

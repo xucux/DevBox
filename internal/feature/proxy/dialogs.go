@@ -14,6 +14,7 @@ func (f *Feature) openSettings() {
 	f.formMax = strconv.Itoa(cfg.MaxRecords)
 	f.formBody = strconv.Itoa(cfg.BodyLimitKB)
 	f.formPass = strings.Join(cfg.Passthrough, "\n")
+	f.formStrict = cfg.StrictUpstream
 	f.formErr = ""
 	f.settingsOpen = true
 }
@@ -39,6 +40,13 @@ func (f *Feature) settingsModal(c ui.C) {
 			ui.Text(c, i18n.T("proxy.settings.bodyLimit")).FontSize(11).Muted().PadTop(6)
 			ui.TextField(c, &f.formBody, "", "64").FillWidth().Mono()
 			ui.Text(c, i18n.T("proxy.settings.bodyLimitHint")).FontSize(10).Muted()
+
+			ui.Text(c, i18n.T("proxy.settings.strict")).FontSize(11).Muted().PadTop(6)
+			var strictOn = f.formStrict
+			if ui.Switch(c, &strictOn, i18n.T("proxy.settings.strict")).Changed() && strictOn != f.formStrict {
+				f.formStrict = strictOn
+			}
+			ui.Text(c, i18n.T("proxy.settings.strictHint")).FontSize(10).Muted()
 
 			ui.Text(c, i18n.T("proxy.settings.passthrough")).FontSize(11).Muted().PadTop(6)
 			ui.TextArea(c, &f.formPass, "", "*.apple.com\n*.microsoft.com").FillWidth().Height(74).Mono()
@@ -75,6 +83,7 @@ func (f *Feature) saveSettings() {
 		cfg.MaxRecords = maxRec
 		cfg.BodyLimitKB = bodyKB
 		cfg.Passthrough = parsePassthrough(f.formPass)
+		cfg.StrictUpstream = f.formStrict
 		f.deps.Cfg.Proxy = cfg
 		if f.deps.SaveConfig != nil {
 			if err := f.deps.SaveConfig(); err != nil {
@@ -86,6 +95,7 @@ func (f *Feature) saveSettings() {
 	f.store.SetLimits(maxRec, bodyKB)
 	if f.engine != nil {
 		f.engine.SetPassthrough(parsePassthrough(f.formPass))
+		f.engine.SetStrictUpstream(f.formStrict)
 	}
 	f.settingsOpen = false
 	f.formErr = ""
