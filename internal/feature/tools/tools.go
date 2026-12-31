@@ -41,6 +41,11 @@ const (
 	toolCurl     toolID = "curl"
 	toolPort     toolID = "portcheck"
 	toolSubnet   toolID = "subnet"
+	// SSL 证书分组：检测、解析、PFX 转 PEM、自签证书生成。
+	toolSSLCheck   toolID = "sslcheck"
+	toolSSLExtract toolID = "sslextract"
+	toolPfxToPem   toolID = "pfxtopem"
+	toolSSLGen     toolID = "sslgen"
 	// toolManual 是跳转入口：点击进入独立的速查手册页（feature/manual），不在工具箱内部渲染。
 	toolManual toolID = "manual"
 )
@@ -55,6 +60,7 @@ var toolRoutes = map[toolID]string{
 const (
 	groupEncode = iota
 	groupSecurity
+	groupSSL
 	groupDevice
 	groupNet
 	groupOther
@@ -88,6 +94,11 @@ var toolCatalog = []toolInfo{
 	{toolQR, "tools.tool.qr", "tools.tool.qr.desc", kit.IconToolQR, groupSecurity},
 	{toolPassword, "tools.tool.password", "tools.tool.password.desc", kit.IconToolPassword, groupSecurity},
 
+	{toolSSLCheck, "tools.tool.sslcheck", "tools.tool.sslcheck.desc", kit.IconToolSSLCheck, groupSSL},
+	{toolSSLExtract, "tools.tool.sslextract", "tools.tool.sslextract.desc", kit.IconToolSSLExtract, groupSSL},
+	{toolPfxToPem, "tools.tool.pfxtopem", "tools.tool.pfxtopem.desc", kit.IconToolPfxToPem, groupSSL},
+	{toolSSLGen, "tools.tool.sslgen", "tools.tool.sslgen.desc", kit.IconToolSSLGen, groupSSL},
+
 	{toolADB, "tools.tool.adb", "tools.tool.adb.desc", kit.IconToolADB, groupDevice},
 
 	{toolCurl, "tools.tool.curl", "tools.tool.curl.desc", kit.IconToolCurl, groupNet},
@@ -110,6 +121,8 @@ func groupTitleKey(group int) string {
 		return "tools.group.encode"
 	case groupSecurity:
 		return "tools.group.security"
+	case groupSSL:
+		return "tools.group.ssl"
 	case groupDevice:
 		return "tools.group.device"
 	case groupNet:

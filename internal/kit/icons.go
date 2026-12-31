@@ -548,6 +548,32 @@ var (
 		poly(true, 3, 13, 11, 13, 11, 21, 3, 21),
 		poly(false, 13, 13, 21, 13, 21, 21, 13, 21),
 	)...)
+	// IconToolSSLCheck SSL 证书检测：盾牌 + 对勾。
+	IconToolSSLCheck = icon(join(
+		poly(true, 12, 3, 19, 6, 19, 12, 17, 17, 12, 21, 7, 17, 5, 12, 5, 6),
+		poly(false, 8.5, 12, 11, 14.5, 15.5, 9.5),
+	)...)
+	// IconToolSSLExtract SSL 证书解析：证书奖章（圆章 + 内圈 + 绶带）。
+	IconToolSSLExtract = icon(join(
+		circle(12, 9, 5.5),
+		circle(12, 9, 2),
+		poly(false, 8.5, 13.5, 7, 21, 12, 18.5, 17, 21, 15.5, 13.5),
+	)...)
+	// IconToolPfxToPem Pfx 转 PEM：密钥容器 + 导出箭头。
+	IconToolPfxToPem = icon(join(
+		poly(true, 3, 5, 11, 5, 11, 19, 3, 19),
+		circle(7, 9.5, 1.2),
+		line(7, 10.7, 7, 14),
+		line(13, 12, 21, 12),
+		poly(false, 17.5, 8.5, 21, 12, 17.5, 15.5),
+	)...)
+	// IconToolSSLGen SSL 证书生成：折角证书文件 + 加号。
+	IconToolSSLGen = icon(join(
+		poly(true, 6, 3, 14, 3, 19, 8, 19, 21, 6, 21),
+		poly(false, 14, 3, 14, 8, 19, 8),
+		line(10, 13.5, 15, 13.5),
+		line(12.5, 11, 12.5, 16),
+	)...)
 )
 
 // 操作（第二批）：笔记页导入/导出/目录栏。

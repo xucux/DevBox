@@ -640,3 +640,62 @@ func TestRenderAsymSM2Sign(t *testing.T) {
 	renderToolsSize(t, feature, "tools-asym-sm2-verify.png", 760,
 		"验签", "验签通过", "公钥 PEM", "消息", "签名")
 }
+
+// TestRenderSSL 截 SSL 证书四个工具页的结果态：解析示例、检测结果、生成结果、PFX 转换结果。
+func TestRenderSSL(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 解析页：示例证书明细。
+	extract := New(Deps{I18n: i18n})
+	extract.active = toolSSLExtract
+	extract.fillSSLExample()
+	renderToolsSize(t, extract, "tools-sslextract-result.png", 900,
+		"SSL 证书解析", "共解析到 1 张证书", "example.com", "DevBox Demo", "SHA-256 指纹")
+
+	// 检测页：用示例证书构造一份「有效且受信任」的结果。
+	check := New(Deps{I18n: i18n})
+	check.active = toolSSLCheck
+	check.sslcheck.host = "example.com"
+	certs, _, _ := parseCertificatePEMs(sampleCertPEM, i18n)
+	check.applySSLCheck(0, &sslCheckResult{
+		Host: "example.com", Port: "443", RemoteAddr: "93.184.216.34:443",
+		TLSVersion: "TLS 1.3", Cipher: "TLS_AES_256_GCM_SHA384",
+		Chain: certs, Status: sslCertValid, Days: 1080,
+		HostMatch: true, Verified: true, CheckedAt: time.Now(),
+	}, nil)
+	renderToolsSize(t, check, "tools-sslcheck-result.png", 900,
+		"SSL 证书检测", "证书有效", "受系统信任", "证书链（1 张）", "证书 #1")
+
+	// 生成页：生成一张 PKCS12 自签证书并展示结果。
+	gen := New(Deps{I18n: i18n})
+	gen.active = toolSSLGen
+	gen.sslGenLoadDefaults()
+	gen.sslgen.host = "localhost"
+	in, err := gen.sslgen.input(i18n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := generateSelfSigned(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen.applySSLGen(gen.sslgen.gen, out, nil)
+	renderToolsSize(t, gen, "tools-sslgen-result.png", 900,
+		"SSL 证书生成", "生成 SSL 证书", "已生成 PKCS12 容器", "保存 .pfx", "证书 (PEM)")
+
+	// Pfx To PEM：用生成页同一份数据转出三段 PEM。
+	pfx := New(Deps{I18n: i18n})
+	pfx.active = toolPfxToPem
+	pfx.pfx.path = "D://certs//ssl-demo.pfx"
+	pfx.pfx.password = "12345678"
+	res, err := convertPFX(out.PFX, pfx.pfx.password, i18n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pfx.pfx.certPEM, pfx.pfx.keyPEM, pfx.pfx.pubPEM = res.certPEM, res.keyPEM, res.pubPEM
+	renderToolsSize(t, pfx, "tools-pfxtopem-result.png", 900,
+		"Pfx To PEM", "证书 (PEM)", "私钥 (PEM)", "公钥 (PEM)")
+}

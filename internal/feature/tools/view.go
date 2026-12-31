@@ -69,6 +69,11 @@ type Feature struct {
 	pc     portCheckState
 	subnet subnetState
 
+	sslcheck   sslCheckState
+	sslextract sslExtractState
+	pfx        pfxToPemState
+	sslgen     sslGenState
+
 	// toaster 是操作反馈（已复制…）；errToasts 负责把工具错误去重后弹成 toast。
 	toaster   ui.Toaster
 	errToasts kit.ToasterOnce
@@ -93,6 +98,7 @@ func New(d Deps) *Feature {
 		curl:   curlState{method: "GET", timeoutS: curlDefaultTimeoutS},
 		pc:     portCheckState{host: "127.0.0.1", ports: "22,80,443,3306,6379", timeoutS: 3},
 		subnet: subnetState{ipText: subnetDefaultIP, maskText: subnetDefaultMask},
+		sslgen: sslGenState{rsaBits: 2048, storePwd: "12345678", alias: "ssl-demo", country: "CN"},
 	}
 	f.color.sv = ui.Handlers{Cursor: gfx.PointerCursorCrosshair, Pointer: f.pickSV}
 	f.color.hue = ui.Handlers{Cursor: gfx.PointerCursorCrosshair, Pointer: f.pickHue}
@@ -377,6 +383,14 @@ func (f *Feature) toolView(c ui.C) {
 			f.portCheckView(c)
 		case toolSubnet:
 			f.subnetView(c)
+		case toolSSLCheck:
+			f.sslCheckView(c)
+		case toolSSLExtract:
+			f.sslExtractView(c)
+		case toolPfxToPem:
+			f.pfxToPEMView(c)
+		case toolSSLGen:
+			f.sslGenView(c)
 		}
 	})
 }
