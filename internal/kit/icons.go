@@ -275,6 +275,29 @@ var (
 		circle(8, 9, 1.5),
 		poly(false, 3, 16, 8, 11, 13, 16, 16, 13, 21, 18),
 	)...)
+	// IconActionPlay 播放：向右的三角。
+	IconActionPlay = icon(poly(true, 8, 5, 19, 12, 8, 19)...)
+	// IconActionPause 暂停：两根竖条。
+	IconActionPause = icon(join(
+		line(9, 5, 9, 19), line(15, 5, 15, 19),
+	)...)
+	// IconActionMusic 音乐：一个带符杠的音符（音频消息图标）。
+	IconActionMusic = icon(join(
+		poly(false, 9, 18, 9, 5, 21, 3, 21, 16),
+		circle(6, 18, 3),
+		circle(18, 16, 3),
+	)...)
+	// IconActionVolume 音量：喇叭 + 两道声波。
+	IconActionVolume = icon(join(
+		poly(true, 4, 9, 8, 9, 13, 5, 13, 19, 8, 15, 4, 15),
+		[]gfx.PathCommand{gfx.MoveTo(16.5, 8.5), gfx.QuadTo(18.5, 12, 16.5, 15.5)},
+		[]gfx.PathCommand{gfx.MoveTo(19, 6), gfx.QuadTo(22, 12, 19, 18)},
+	)...)
+	// IconActionMute 静音：喇叭 + 叉。
+	IconActionMute = icon(join(
+		poly(true, 4, 9, 8, 9, 13, 5, 13, 19, 8, 15, 4, 15),
+		line(16.5, 9, 21.5, 15), line(21.5, 9, 16.5, 15),
+	)...)
 	// IconActionSend 发送：纸飞机。
 	IconActionSend = icon(join(
 		poly(false, 3, 11, 21, 3, 13, 21),

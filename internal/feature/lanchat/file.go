@@ -734,6 +734,13 @@ func (f *Feature) HandleFileDone(fromNode, msgID string) {
 			f.afterBurnDownload(msgID)
 			return
 		}
+		// 点了未下载的媒体卡片：下载完成后自动打开播放器（期间切走会话则作罢）。
+		if f.mediaAutoOpen == msgID {
+			f.mediaAutoOpen = ""
+			if msg.ConvID == f.activeConv {
+				f.openMediaMessage(msg)
+			}
+		}
 		f.noticeText = f.deps.I18n.Tf("lanchat.file.doneNotice", "path", target)
 		f.invalidate()
 	})
@@ -946,12 +953,29 @@ func (f *Feature) fileContent(c ui.C, msg Message, own bool) {
 	if file.MIME != "" {
 		meta += " · " + file.MIME
 	}
-	ui.Row(c).Gap(10).Items(ui.Center).Children(func() {
+	// mp4 / flv / mp3 的卡片整块可点击播放：图标换成媒体图标，悬浮有手型与提示。
+	media := mediaKindForMessage(msg)
+	cc := c.Key("lanchat.filecard." + msg.ID)
+	header := ui.Row(cc).Gap(10).Items(ui.Center)
+	if media != mediaNone {
+		label := i18n.Tf("lanchat.media.playFile", "name", file.Name)
+		header = header.HitWith(ui.ID(cc), label, gfx.HitOptions{Role: gfx.RoleButton, Cursor: gfx.PointerCursorHand}).
+			Tooltip(label)
+	}
+	headerClicked := header.Clicked()
+	header.Children(func() {
 		if msg.Kind != MsgKindImage {
 			theme := c.Theme()
+			icon := kit.IconActionFile
+			switch media {
+			case mediaVideo:
+				icon = kit.IconActionPlay
+			case mediaAudio:
+				icon = kit.IconActionMusic
+			}
 			ui.Column(c).Size(34, 36).Shrink(0).Radius(7).Background(theme.Secondary).
 				Justify(ui.Center).Items(ui.Center).Children(func() {
-				ui.Icon(c, kit.IconActionFile).Size(20, 20).Color(kit.EnsureContrast(theme.Primary, 4.5, theme.Secondary))
+				ui.Icon(c, icon).Size(20, 20).Color(kit.EnsureContrast(theme.Primary, 4.5, theme.Secondary))
 			})
 		}
 		ui.Column(c).Gap(3).Children(func() {
@@ -959,6 +983,9 @@ func (f *Feature) fileContent(c ui.C, msg Message, own bool) {
 			ui.Text(c, meta).MaxWidth(195).FontSize(11).Muted().Ellipsis().EllipsisTooltip(true)
 		})
 	})
+	if headerClicked && media != mediaNone {
+		f.openMediaMessage(msg)
+	}
 
 	if own {
 		if file.Burn {

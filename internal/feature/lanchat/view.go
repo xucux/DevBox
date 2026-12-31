@@ -17,6 +17,7 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 	"github.com/vivaui/viva/ui/imagepreview"
+	"github.com/vivaui/viva/ui/video"
 
 	"github.com/xucux/devbox/internal/core"
 	corestore "github.com/xucux/devbox/internal/core/store"
@@ -304,6 +305,15 @@ type Feature struct {
 	imagePreview    *imagepreview.Preview
 	previewBMP      *gfx.Bitmap
 	previewMsg      Message // 当前预览的图片消息；GIF 动图逐帧取它的画面
+
+	// 媒体播放弹窗（mp4 / flv / mp3）：播放器与界面状态只在窗口线程读写。
+	mediaOpen     bool
+	mediaMsg      Message
+	mediaKind     mediaKind
+	mediaPlayer   *video.Player
+	mediaMuted    bool
+	mediaSeek     ui.SliderState
+	mediaAutoOpen string // 点击了未下载的媒体文件：落盘后自动打开播放器
 	localImageCache *bitmapLRU
 	// gifCache 缓存解码好的 GIF 动图（键为 bubble:<id> / preview:<id>）；只在窗口线程读写。
 	gifCache map[string]gifCacheEntry
@@ -586,6 +596,7 @@ func (f *Feature) Close() {
 	f.stopEngine()
 	f.stopBurnTimers()
 	f.closeTransfers()
+	f.closeMedia()
 }
 
 // SetLANShare 更新「局域网共享更新包」开关（设置页切换时由 app 回调）。
@@ -628,6 +639,7 @@ func (f *Feature) View(c ui.C) {
 		f.chatView(c)
 	}
 	f.imagePreviewModal(c)
+	f.mediaDialog(c)
 	f.filesDialog(c)
 	f.searchDialog(c)
 	f.doodleDialog(c)
