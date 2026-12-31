@@ -63,7 +63,7 @@ DevBox 是一个 Windows / Linux 桌面端开发者工具箱：单进程、原�
 | **速查手册（工具箱内）** | 已从侧栏收进工具箱卡片：Linux / Windows / Docker / Git 四类命令，JSON 承载可随包更新，支持搜索、收藏、只复制不执行 |
 | **AI 助手** | OpenAI 兼容供应商配置（SSE / HTTP 可切换）、聊天、快速翻译（可改提示词）、供应商配置导入导出 |
 | **翻译** | 阿里云 / 腾讯云 / DeepL 三个专业翻译引擎，凭证存系统密钥链；文本翻译（可选语向、超长文本自动分片）、历史回填；`Ctrl+Alt+T` 唤出迷你面板，`Enter` 翻译、再按一次复制并收起；变量取名把中文描述转成 camelCase / PascalCase / snake_case 等候选，带 Java 关键字与 `java.lang` 同名检查 |
-| **工具箱** | 24 个工具与入口（含速查手册），涵盖编码、JSON、正则、加解密、密钥与二维码生成、图像处理、ADB 和网络工具等。**对称加密/解密**支持 SM4、DES、Triple DES、AES、RC2、RC4、RC5、RC6、Blowfish、Rabbit、异或、摩斯密码、凯撒密码（ECB / CBC / CFB / OFB / CTR / GCM、PKCS#7 / 零填充 / 不填充、Base64 / Hex）；**非对称加密/解密**支持 RSA（PKCS#1 v1.5 / OAEP-SHA256）与 SM2（PKCS#8 / PKIX 密钥、C1C3C2 / C1C2C3 密文，以及 SM3 签名 / 验签与自定义用户 ID），均只在本机计算。按 `Ctrl+F`（macOS 用 `⌘F`）搜索名称、说明或分组，只有一个结果时按回车直接打开。发送 cURL 请求和检测远程端口时会联网。 |
+| **工具箱** | 25 个工具与入口（含速查手册），涵盖编码、JSON、正则、加解密、密钥与二维码生成、图像处理、ADB 和网络工具等。**对称加密/解密**支持 SM4、DES、Triple DES、AES、RC2、RC4、RC5、RC6、Blowfish、Rabbit、异或、摩斯密码、凯撒密码（ECB / CBC / CFB / OFB / CTR / GCM、PKCS#7 / 零填充 / 不填充、Base64 / Hex）；**非对称加密/解密**支持 RSA（PKCS#1 v1.5 / OAEP-SHA256）与 SM2（PKCS#8 / PKIX 密钥、C1C3C2 / C1C2C3 密文，以及 SM3 签名 / 验签与自定义用户 ID）；**PQC 加密/解密**基于 ML-KEM（FIPS 203）+ HPKE（HKDF-SHA256 / AES-256-GCM）做后量子混合加密，支持 ML-KEM-768+X25519（X-Wing，默认）、ML-KEM-768、ML-KEM-1024+P384 与 ML-KEM-1024 的密钥生成 / 加密 / 解密（Base64 / Hex，可选上下文 info）。均只在本机计算。按 `Ctrl+F`（macOS 用 `⌘F`）搜索名称、说明或分组，只有一个结果时按回车直接打开。发送 cURL 请求和检测远程端口时会联网。 |
 
 ### 其他
 

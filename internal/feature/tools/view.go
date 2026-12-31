@@ -55,6 +55,7 @@ type Feature struct {
 	jwt    jwtState
 	sym    symState
 	asym   asymState
+	pqc    pqcState
 	image  imageState
 	qr     qrState
 	cron   cronState
@@ -352,6 +353,8 @@ func (f *Feature) toolView(c ui.C) {
 			f.symView(c)
 		case toolRSA:
 			f.asymView(c)
+		case toolPQC:
+			f.pqcView(c)
 		case toolImage:
 			f.imageBody(c)
 		case toolQR:

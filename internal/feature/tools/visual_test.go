@@ -576,6 +576,27 @@ func TestRenderSymCrypto(t *testing.T) {
 		"对称加密/解密", "AES", "Triple DES", "摩斯密码", "凯撒密码", "Hello, DevBox! 你好")
 }
 
+// TestRenderPQC 截 PQC 加密/解密页：算法列表、套件说明与生成出的公私钥都在。
+func TestRenderPQC(t *testing.T) {
+	i18n, err := kit.NewI18n(kit.LangZH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := New(Deps{I18n: i18n})
+	feature.active = toolPQC
+	feature.runPQCKeygen()
+	renderToolsSize(t, feature, "tools-pqc.png", 760,
+		"PQC 加密/解密", "ML-KEM-768+X25519", "公钥（封装密钥）", "私钥（解封装密钥）", "HKDF-SHA256")
+
+	// 加密标签：公钥带入、填明文并加密，结果区显示密文。
+	feature.pqc.tab = 1
+	feature.pqc.pubKey = feature.pqc.genPub
+	feature.pqc.plain = "Hello, DevBox! 你好"
+	feature.runPQCEncrypt()
+	renderToolsSize(t, feature, "tools-pqc-encrypt.png", 760,
+		"PQC 加密/解密", "上下文 info", "公钥", "明文", "密文")
+}
+
 // TestRenderAsymCrypto 截非对称加密/解密页（SM2 生成密钥）。
 func TestRenderAsymCrypto(t *testing.T) {
 	i18n, err := kit.NewI18n(kit.LangZH)

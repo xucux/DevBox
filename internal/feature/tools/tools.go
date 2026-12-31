@@ -29,6 +29,7 @@ const (
 	toolJWT      toolID = "jwt"
 	toolSym      toolID = "sym"
 	toolRSA      toolID = "rsa"
+	toolPQC      toolID = "pqc"
 	toolImage    toolID = "image"
 	toolQR       toolID = "qr"
 	toolCron     toolID = "cron"
@@ -83,6 +84,7 @@ var toolCatalog = []toolInfo{
 	{toolJWT, "tools.tool.jwt", "tools.tool.jwt.desc", kit.IconToolKey, groupSecurity},
 	{toolSym, "tools.tool.sym", "tools.tool.sym.desc", kit.IconToolLock, groupSecurity},
 	{toolRSA, "tools.tool.rsa", "tools.tool.rsa.desc", kit.IconToolShield, groupSecurity},
+	{toolPQC, "tools.tool.pqc", "tools.tool.pqc.desc", kit.IconToolQuantum, groupSecurity},
 	{toolQR, "tools.tool.qr", "tools.tool.qr.desc", kit.IconToolQR, groupSecurity},
 	{toolPassword, "tools.tool.password", "tools.tool.password.desc", kit.IconToolPassword, groupSecurity},
 

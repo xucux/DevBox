@@ -53,6 +53,18 @@ func circle(cx, cy, r float32) []gfx.PathCommand {
 	}
 }
 
+// ellipse 用四段三次曲线逼近轴对齐椭圆（k = 0.5523）。
+func ellipse(cx, cy, rx, ry float32) []gfx.PathCommand {
+	kx, ky := rx*0.5523, ry*0.5523
+	return []gfx.PathCommand{
+		gfx.MoveTo(cx, cy-ry),
+		gfx.CubicTo(cx+kx, cy-ry, cx+rx, cy-ky, cx+rx, cy),
+		gfx.CubicTo(cx+rx, cy+ky, cx+kx, cy+ry, cx, cy+ry),
+		gfx.CubicTo(cx-kx, cy+ry, cx-rx, cy+ky, cx-rx, cy),
+		gfx.CubicTo(cx-rx, cy-ky, cx-kx, cy-ry, cx, cy-ry),
+	}
+}
+
 // join 把多段路径拼成一条指令序列。
 func join(parts ...[]gfx.PathCommand) []gfx.PathCommand {
 	var out []gfx.PathCommand
@@ -424,6 +436,12 @@ var (
 		poly(true, 12, 3, 19, 6, 19, 12, 17, 17, 12, 21, 7, 17, 5, 12, 5, 6),
 		line(12, 8, 12, 14),
 		line(9, 11, 15, 11),
+	)...)
+	// IconToolQuantum PQC 加密/解密：原子轨道 + 原子核（后量子）。
+	IconToolQuantum = icon(join(
+		ellipse(12, 12, 9, 3.6),
+		ellipse(12, 12, 3.6, 9),
+		circle(12, 12, 1.4),
 	)...)
 	// IconToolImage 图片：相框 + 山与太阳。
 	IconToolImage = icon(join(
