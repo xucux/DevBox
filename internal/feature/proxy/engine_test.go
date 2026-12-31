@@ -135,8 +135,10 @@ func TestHTTPProxyCapturesRequestAndResponse(t *testing.T) {
 	if !foundUpstream {
 		t.Errorf("响应头里没有记录 X-Upstream: %+v", fl.Resp.Headers)
 	}
-	if fl.Duration <= 0 || fl.ClientAddr == "" || fl.RemoteAddr == "" || fl.Proto == "" {
-		t.Errorf("耗时/地址/协议记录不完整: %+v", fl)
+	// 不校验 Duration > 0：Windows 上 time.Now 的粒度约 0.5ms，本地回环请求可能测得 0，
+	// 断言它会在 Windows 上稳定假失败（fixdoc/2026-12-31-抓包耗时断言在Windows上为0.md）。
+	if fl.ClientAddr == "" || fl.RemoteAddr == "" || fl.Proto == "" {
+		t.Errorf("地址/协议记录不完整: %+v", fl)
 	}
 	// 正文展示：JSON 自动缩进并标为文本
 	kind, text, _ := displayBody(fl.Resp)
