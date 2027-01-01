@@ -83,3 +83,13 @@
 
 - AI Agent 模型池与本地网关：把已付费的 Claude、ChatGPT、Copilot、GLM、Kimi 等订阅和 API Key 汇到一起，任意 Agent（Claude Code、Codex 等）都能选用；额度用尽自动切换到下一个账号或供应商，记忆、技能与 MCP 跨 Agent 共享。
 - 地址：[github.com/yetone/magpie](https://github.com/yetone/magpie)
+
+### tinydroid
+
+- Rust 编写的 Android 兼容层（非虚拟机）：无需虚拟化、约 50 MB 内存即可在单进程运行 Android 11 应用，覆盖 Windows、Linux 与浏览器；拖入 APK 即用，支持 `adb` 连接调试，个人与独立开发者免费。
+- 地址：[github.com/zhinea/tinydroid](https://github.com/zhinea/tinydroid)
+
+### Rid Uninstaller
+
+- 开源 Windows 卸载与残留清理工具（Rust + Tauri 2）：卸载后扫描残留文件、注册表、服务、快捷方式与文件关联并逐项给出判定依据，支持隔离区按批恢复、ETW 安装追踪、启动项管理、多包管理器统一更新与 `rid.exe` 命令行；MIT 许可。
+- 地址：[github.com/Buggo404/RID-Uninstaller](https://github.com/Buggo404/RID-Uninstaller)
